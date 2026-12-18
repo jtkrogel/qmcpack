@@ -72,6 +72,13 @@ public:
     makeBounds();
   }
 
+  // Rebind the simulation reference while retaining the original reduced frame.
+  // Useful for an estimator whose crowd clone owns its lattice snapshot.
+  RectilinearGrid(const RectilinearGrid& other, const Lattice& simulation)
+      : simulation_(simulation), custom_(other.custom_), folding_(other.folding_),
+        parameters_(other.parameters_), corner_u_(other.corner_u_), folded_u_(other.folded_u_)
+  { validateCell(simulation); }
+
   const Parameters& parameters() const { return parameters_; }
   bool isFolded() const { return folding_; }
   bool hasCustomCell() const { return bool(custom_); }

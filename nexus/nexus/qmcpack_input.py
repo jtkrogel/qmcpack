@@ -2677,9 +2677,9 @@ class spindensity(QIxml):
 
 class magnetizationdensity(QIxml):
     tag = 'estimator'
-    attributes  = ('type','name','report')
-    parameters  = ('dr','grid','center','corner','integrator','samples')
-    write_types = obj(report=yesno)
+    attributes  = ('type','name','report','save_memory')
+    parameters  = ('dr','grid','cell','center','corner','folding','integrator','samples')
+    write_types = obj(report=yesno,save_memory=yesno,folding=yesno)
     identifier  = 'name'
 #end class magnetizationdensity
 

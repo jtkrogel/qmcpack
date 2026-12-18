@@ -20,6 +20,7 @@
 #include "StructureFactorInput.h"
 #include "EnergyDensityInput.h"
 #include "MomentumDistributionInput.h"
+#include "MagnetizationDensityInput.h"
 #include "OneBodyDensityMatricesInput.h"
 
 #include <stdio.h>
@@ -679,7 +680,7 @@ TEST_CASE("Nexus native estimator XML is accepted by C++ inputs", "[.][native_in
 {
   const char* directory = std::getenv("QMCPACK_ESTIMATOR_XML_CASES");
   REQUIRE(directory != nullptr);
-  for (const auto& label : {"structure", "energy_top", "energy_multi", "momentum", "rdm_shared", "rdm_species"})
+  for (const auto& label : {"structure", "energy_top", "energy_multi", "momentum", "magnetization", "rdm_shared", "rdm_species"})
   {
     const auto path = std::filesystem::path(directory) / (std::string(label) + ".xml");
     CAPTURE(path);
@@ -699,6 +700,12 @@ TEST_CASE("Nexus native estimator XML is accepted by C++ inputs", "[.][native_in
       EnergyDensityInput input(node);
       CHECK(input.usesDirectGrids());
       CHECK(input.get_measurement_grids().size() == (std::string(label) == "energy_top" ? 1 : 2));
+    }
+    else if (std::string(label) == "magnetization")
+    {
+      MagnetizationDensityInput input(node);
+      CHECK(input.get_nsamples() == 8);
+      CHECK(input.get_integrator() == MagnetizationDensityInput::Integrator::MONTECARLO);
     }
     else if (std::string(label) == "momentum")
     {

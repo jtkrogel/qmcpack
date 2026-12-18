@@ -63,6 +63,7 @@ set(SRCS
     test_OneBodyDensityMatrices.cpp
     test_EstimatorManagerCrowd.cpp
     test_MagnetizationDensityInput.cpp
+    test_MagnetizationDensityAnalytic.cpp
     test_MagnetizationDensity.cpp
     test_ParseGridInput.cpp
     test_PerParticleHamiltonianLogger.cpp

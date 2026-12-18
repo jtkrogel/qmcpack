@@ -34,7 +34,7 @@ constexpr std::array<std::string_view, 4> valid_mag_density_input_sections{
     R"XML(
 <estimator type="MagnetizationDensity" name="magdensity">
   <parameter name="integrator"   >  simpsons       </parameter>
-  <parameter name="samples"      >  64             </parameter>
+  <parameter name="samples"      >  65             </parameter>
   <parameter name="center"       >  0.0 0.0 0.1    </parameter>
   <parameter name="grid"         >  4 3 2          </parameter>
 </estimator>
@@ -48,7 +48,7 @@ constexpr std::array<std::string_view, 4> valid_mag_density_input_sections{
 )XML",
     R"XML(
 <estimator type="MagnetizationDensity" name="magdensity">
-  <parameter name="samples"      >  32            </parameter>
+  <parameter name="samples"      >  33            </parameter>
   <parameter name="corner"       >  0.0 0.0 0.1   </parameter>
   <parameter name="grid"         >  4 3 2         </parameter>
 </estimator>

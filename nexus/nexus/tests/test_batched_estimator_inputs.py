@@ -8,7 +8,7 @@ import pytest
 
 from ..qmcpack_input import (
     QIobj, onebodydensitymatrices, density_matrix_basis, momentumdistribution,
-    structurefactor, energydensity, measurement_grid, generate_estimators_batched,
+    structurefactor, energydensity, measurement_grid, magnetizationdensity, generate_estimators_batched,
     momentum, wavefunction, bspline_builder, sposet, make_collection,
 )
 from ..xmlreader import XMLreader
@@ -28,6 +28,8 @@ def native_cases():
         energy_multi=energydensity(type='EnergyDensity',name='ed_multi',measurement_grids=[
             measurement_grid(name='left',grid=[2,2,2],cell=np.diag([0.5,1,1]),corner=[0,0,0]),
             measurement_grid(name='right',dr=[0.1,0.2,0.3],cell=np.diag([0.5,1,1]),corner=[0.5,0,0])]),
+        magnetization=magnetizationdensity(type='MagnetizationDensity',name='mag',grid=[2,2,2],cell=np.eye(3),
+                                          corner=[0,0,0],integrator='montecarlo',samples=8),
         momentum=momentumdistribution(type='MomentumDistribution',name='nk',samples=8,kmax=2.5,spin_resolved=True),
         rdm_shared=onebodydensitymatrices(type='OneBodyDensityMatrices',name='shared',basis=['spo_up','spo_virtual'],
                                         integrator='density',samples=65,warmup=0,use_drift=True),

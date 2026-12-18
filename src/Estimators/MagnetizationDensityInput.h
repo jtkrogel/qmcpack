@@ -16,6 +16,8 @@
 #include "Configuration.h"
 #include "Containers/OhmmsPETE/TinyVector.h"
 #include "Estimators/InputSection.h"
+#include "Estimators/SpinDensityInput.h"
+#include <optional>
 namespace qmcplusplus
 {
 class MagnetizationDensity;
@@ -60,13 +62,8 @@ public:
   bool get_write_report() const { return write_report_; }
   bool get_save_memory() const { return save_memory_; }
 
-  struct DerivedParameters
-  {
-    PosType corner;
-    TinyVector<int, DIM> grid;
-    TinyVector<int, DIM> gdims;
-    size_t npoints;
-  };
+  using DerivedParameters = SpinDensityInput::DerivedParameters;
+  const SpinDensityInput& get_geometry() const { return geometry_.value(); }
 
   /** Derived parameters of SpinDensity
    *
@@ -85,11 +82,12 @@ public:
     {
       // clang-format off
       section_name  = type_tag;
-      attributes    = {"name"};
+      attributes    = {"name", "report", "save_memory"};
       parameters    = {"integrator",
-                       "corner", "center", "samples", "grid", "dr"
+                       "corner", "center", "samples", "grid", "dr", "cell", "folding"
                       };
-      bools         = {};
+      bools         = {"report", "save_memory", "folding"};
+      multi_reals   = {"cell"};
       enums         = {"integrator"};
       strings       = {"name"};
       multi_strings = {};
@@ -106,6 +104,7 @@ public:
 
 private:
   MagnetizationDensityInputSection input_section_;
+  std::optional<SpinDensityInput> geometry_;
   //Default Values
   std::string name_{type_tag};
   Integrator integrator_ = Integrator::SIMPSONS;

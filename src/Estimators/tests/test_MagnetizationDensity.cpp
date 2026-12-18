@@ -104,6 +104,10 @@ public:
       bool ok = (xgrid[i] >= start) && (xgrid[i] <= stop);
       CHECK(ok);
     }
+    magdens.generateRandomGrid(xgrid, rng, Real(2), Real(4));
+    for (const auto& x : xgrid)
+      CHECK(x == Approx(Real(3)));
+
   }
   int computeBinAccessor(const MagnetizationDensity& magdens, const Position& r, const int spin_index)
   { return magdens.computeBin(r, spin_index); }
@@ -247,19 +251,17 @@ TEST_CASE("MagnetizationDensity::integralAPI", "[estimators]")
   MagnetizationDensity magdens_mc(std::move(mdi_mc), lattice);
 
 
-  std::vector<Value> ygrid = {0, 1, 8, 27, 64, 125, 216, 343, 512};
-  Value result_simpsons(0.0);
-  Value result_mc(0.0);
+  std::vector<Value> ygrid(65);
+  for (size_t s = 0; s < ygrid.size(); ++s)
+  {
+    const double x = 2 * M_PI * s / (ygrid.size() - 1);
+    ygrid[s] = x * x * x;
+  }
+  CHECK(std::real(magdens_simpsons.integrateMagnetizationDensity(ygrid)) == Approx(2 * M_PI * M_PI * M_PI));
+  std::vector<Value> constants(128, Value(2));
+  CHECK(std::real(magdens_mc.integrateMagnetizationDensity(constants)) == Approx(2));
+  CHECK_THROWS_AS(magdens_mc.integrateMagnetizationDensity(ygrid), UniformCommunicateError);
 
-
-  result_simpsons = magdens_simpsons.integrateMagnetizationDensity(ygrid);
-  result_mc       = magdens_mc.integrateMagnetizationDensity(ygrid);
-
-  CHECK(std::real(result_simpsons) ==
-        Approx(Real(16.2539682539)));                  //From scipy.integrate.  Note, this input file has 64 samples.
-                                                       //Since I only use 9 entries, this integral is internally treated
-                                                       //as from [0 to 2pi*8/63]
-  CHECK(std::real(result_mc) == Approx(Real(10.125))); //Divide sum(ygrid) by nsamples=128
 }
 
 TEST_CASE("MagnetizationDensity::IntegrationTest", "[estimators]")

@@ -1574,6 +1574,37 @@ loading. Multiple instances require an explicit name. Species blocks are loaded
 with their names (``up/down`` map to ``u/d``); ``pol`` is formed from the blockwise
 ``u-d`` difference so its error retains covariance.
 
+Batched magnetization density
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``MagnetizationDensity`` requires a complex spinor calculation. It measures
+voxel integrals of the Pauli x, y and z operators, with auxiliary-spin measure
+``ds/(2*pi)``. No angular-momentum factor of one half or magnetic-moment
+conversion is applied. The output remains interleaved
+``name/value[block,3*voxel+component]``; cell, grid, coordinate frame, spin measure
+and integration metadata are recorded under the configured name.
+
+``integrator=simpsons`` uses an odd number of points, at least three (default
+nine), including both spin-interval endpoints. Even point counts are rejected
+instead of applying an invalid Simpson rule. Resolution must still be sufficient
+for the supported wavefunction. ``integrator=montecarlo`` accepts any positive
+sample count and draws uniform spin angles from the supplied crowd RNG; the
+normalization is their arithmetic mean. Both methods retain the same Pauli signs
+and factors and support weighted, repeated blocks.
+
+Spatial ``grid``/``dr``, ``cell``, ``corner``/``center`` and ``folding`` have the
+same direct geometry as SpinDensity. Periodic axes wrap and open axes have finite
+bounds. Fully open simulations require an explicit measurement cell. Walkers
+outside the measured region remain in the block denominator. Explicit nonfolded
+cells stay fixed in Cartesian coordinates; implicit/folded cells co-move in
+reduced coordinates. ``save_memory=yes`` is an explicit unsupported-mode error.
+
+The CPU kernel precomputes Simpson nodes, weights and trigonometric constants,
+reuses crowd scratch, and reuses virtual particles within one physical walker's
+particle loop. It does not retain virtual distance-table sources across walkers.
+No analytic spin-integration shortcut is assumed for arbitrary wavefunction
+components. Monte Carlo comparisons must account for their statistical error.
+
 Batched one-body density matrices
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

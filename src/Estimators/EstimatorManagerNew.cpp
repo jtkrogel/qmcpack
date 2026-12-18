@@ -111,7 +111,7 @@ void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
           createEstimator<SelfHealingOverlapInput>(est_input, twf) ||
           createEstimator<OneBodyDensityMatricesInput>(est_input, pset.getLattice(), pset.getSpeciesSet(),
                                                        twf.getSPOMap(), pset) ||
-          createEstimator<MagnetizationDensityInput>(est_input, pset.getLattice()) ||
+          createEstimator<MagnetizationDensityInput>(est_input, pset) ||
           createEstimator<PerParticleHamiltonianLoggerInput>(est_input, my_comm_.rank()) ||
           createEstimator<EnergyDensityInput>(est_input, pset_pool) ||
           createEstimator<StructureFactorInput>(est_input, pset_pool) ||

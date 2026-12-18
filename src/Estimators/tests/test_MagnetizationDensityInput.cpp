@@ -13,6 +13,7 @@
 #include "Utilities/for_testing/Catch2Approx.h"
 
 #include "MagnetizationDensityInput.h"
+#include "MagnetizationDensity.h"
 #include "ValidMagnetizationDensityInput.h"
 #include "InvalidMagnetizationDensityInput.h"
 #include "EstimatorTesting.h"
@@ -71,7 +72,7 @@ TEST_CASE("MagnetizationDensityInput::from_xml", "[estimators]")
     app_log() << "GRID = " << grid << std::endl;
     app_log() << "DR   = " << dr << std::endl;
 
-    CHECK(nsamples == 64);
+    CHECK(nsamples == 65);
     CHECK(integrator == 0);
     CHECK(grid[0] == Approx(4));
     CHECK(grid[1] == Approx(3));
@@ -85,4 +86,65 @@ TEST_CASE("MagnetizationDensityInput::from_xml", "[estimators]")
   }
 }
 
+
+TEST_CASE("Magnetization quadrature and direct geometry inputs are checked", "[estimators][magnetization_contract]")
+{
+  Libxml2Document doc;
+  for (int samples : {0, 1, 2, 4, 64, 128})
+  {
+    const auto xml = "<estimator type='MagnetizationDensity' name='m'><parameter name='grid'>2 2 2</parameter>"
+        "<parameter name='samples'>" + std::to_string(samples) + "</parameter></estimator>";
+    REQUIRE(doc.parseFromString(xml));
+    CHECK_THROWS_AS(MagnetizationDensityInput(doc.getRoot()), UniformCommunicateError);
+  }
+  for (const auto& body : {"<parameter name='grid'>1.5 2 2</parameter>",
+                           "<parameter name='dr'>0 1 1</parameter>",
+                           "<parameter name='grid'>2 2 2</parameter><parameter name='cell'>1 0 0 0 0 0 0 0 1</parameter>"})
+  {
+    REQUIRE(doc.parseFromString(std::string("<estimator type='MagnetizationDensity' name='m'>") + body + "</estimator>"));
+    CHECK_THROWS_AS(MagnetizationDensityInput(doc.getRoot()), UniformCommunicateError);
+  }
+  REQUIRE(doc.parseFromString("<estimator type='MagnetizationDensity' name='m'><parameter name='grid'>2 2 2</parameter>"
+      "<parameter name='samples'>1</parameter><parameter name='integrator'>montecarlo</parameter></estimator>"));
+  CHECK_NOTHROW(MagnetizationDensityInput(doc.getRoot()));
+  Lattice open;
+  open.R.diagonal(2);
+  open.reset();
+  CHECK_THROWS_AS(MagnetizationDensity(MagnetizationDensityInput(doc.getRoot()), open), UniformCommunicateError);
+  REQUIRE(doc.parseFromString("<estimator type='MagnetizationDensity' name='m'><parameter name='grid'>2 2 2</parameter>"
+      "<parameter name='cell'>2 0 0 0 2 0 0 0 2</parameter><parameter name='corner'>0 0 0</parameter></estimator>"));
+  CHECK_NOTHROW(MagnetizationDensity(MagnetizationDensityInput(doc.getRoot()), open));
+}
+
+TEST_CASE("Magnetization named output resets descriptors in a new file", "[estimators][magnetization_contract]")
+{
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='MagnetizationDensity' name='m'><parameter name='grid'>1 1 1</parameter></estimator>"));
+  MagnetizationDensity estimator(MagnetizationDensityInput(doc.getRoot()), testing::makeTestLattice());
+  estimator.get_data() = {1, 2, 3};
+  hdf_archive file;
+  REQUIRE(file.create("magnetization_blocks.h5"));
+  file.push("parent", true);
+  estimator.registerOperatorEstimator(file);
+  estimator.write(file);
+  estimator.write(file);
+  CHECK(file.group_path_as_string() == "parent");
+  file.close();
+  REQUIRE(file.open("magnetization_blocks.h5"));
+  std::vector<double> values;
+  REQUIRE_NOTHROW(file.readSlabReshaped(values, std::array<size_t, 2>{{2, 3}}, "parent/m/value"));
+  CHECK(values == std::vector<double>{1, 2, 3, 1, 2, 3});
+  file.close();
+  REQUIRE(file.create("magnetization_blocks_second.h5"));
+  estimator.registerOperatorEstimator(file);
+  estimator.write(file);
+  file.close();
+  REQUIRE(file.open("magnetization_blocks_second.h5"));
+  values.clear();
+  REQUIRE_NOTHROW(file.readSlabReshaped(values, std::array<size_t, 2>{{1, 3}}, "m/value"));
+  CHECK(values == std::vector<double>{1, 2, 3});
+  auto clone = estimator.spawnCrowdClone();
+  CHECK(clone->get_walkers_weight() == 0);
+  CHECK(std::all_of(clone->get_data().begin(), clone->get_data().end(), [](double v) { return v == 0; }));
+}
 } // namespace qmcplusplus

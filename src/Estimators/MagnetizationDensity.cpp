@@ -1,254 +1,203 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-//
-// Copyright (c) 2025 QMCPACK developers.
-//
-// File developed by: Raymond Clay, rclay@sandia.gov, Sandia National Laboratories
-//
-// File created by: Raymond Clay, rclay@sandia.gov, Sandia National Laboratories
+// Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
-#include "Estimators/MagnetizationDensity.h"
-#include "Estimators/MagnetizationDensityInput.h"
+#include "MagnetizationDensity.h"
+#include "TrialWaveFunction.h"
 
 namespace qmcplusplus
 {
-MagnetizationDensity::MagnetizationDensity(MagnetizationDensityInput&& minput, const Lattice& lat)
-    : OperatorEstBase(DataLocality::crowd, minput.get_name(), std::string{MagnetizationDensityInput::type_tag}),
-      input_(minput),
-      lattice_(lat)
+MagnetizationDensity::MagnetizationDensity(MagnetizationDensityInput&& input, const Lattice& lattice)
+    : OperatorEstBase(DataLocality::crowd, input.get_name(), std::string(MagnetizationDensityInput::type_tag)),
+      input_(std::move(input)), integrator_(input_.get_integrator()), lattice_(lattice),
+      geometry_(input_.get_geometry(), lattice_), grid_(geometry_.parameters().grid),
+      gdims_(geometry_.parameters().gdims), npoints_(geometry_.parameters().npoints), nsamples_(input_.get_nsamples())
 {
-  //Pull consistent corner, grids, etc., from already inititalized input.
-  //DerivedParameters does the sanity checks and consistent initialization of these variables.
-  MagnetizationDensityInput::DerivedParameters derived = minput.calculateDerivedParameters(lat);
-
-  //If DerivedParameters does its job, these are all correct, so we pull them and keep them in the class.
-  npoints_ = derived.npoints;
-  grid_    = derived.grid;
-  gdims_   = derived.gdims;
-
-  rcorner_ = derived.corner;
-  center_  = rcorner_ + lattice_.Center;
-
-  nsamples_   = input_.get_nsamples();
-  integrator_ = input_.get_integrator();
-
-  //Resize the data arrays.
-  data_.resize(getFullDataSize(), 0);
-}
-
-MagnetizationDensity::MagnetizationDensity(const MagnetizationDensity& magdens, DataLocality dl)
-    : MagnetizationDensity(magdens)
-{
-  data_locality_ = dl;
-}
-void MagnetizationDensity::startBlock(int steps) {};
-
-size_t MagnetizationDensity::getFullDataSize() const { return npoints_ * DIM; }
-
-void MagnetizationDensity::accumulate(const RefVector<MCPWalker>& walkers,
-                                      const RefVector<ParticleSet>& psets,
-                                      const RefVector<TrialWaveFunction>& wfns,
-                                      const RefVector<QMCHamiltonian>& hams,
-                                      RandomBase<FullPrecReal>& rng)
-{
-  for (int iw = 0; iw < walkers.size(); ++iw)
+  if (npoints_ > static_cast<size_t>(std::numeric_limits<int>::max()) / DIM)
+    throw UniformCommunicateError("MagnetizationDensity: grid data exceeds supported output size");
+  rcorner_ = Position(geometry_.corner());
+  center_ = rcorner_ + Position(geometry_.lattice().Center);
+  data_.assign(getFullDataSize(), 0);
+  spin_nodes_.resize(nsamples_);
+  spin_displacements_.resize(nsamples_);
+  position_displacements_.assign(nsamples_, Position(0));
+  ratios_.resize(nsamples_);
+  quadrature_weights_.assign(nsamples_, FullPrecReal(1) / nsamples_);
+  sin_nodes_.resize(nsamples_);
+  cos_nodes_.resize(nsamples_);
+  if (integrator_ == Integrator::SIMPSONS)
   {
-    MCPWalker& walker      = walkers[iw];
-    ParticleSet& pset      = psets[iw];
-    TrialWaveFunction& wfn = wfns[iw];
-
-    FullPrecReal weight = walker.Weight;
-    std::vector<Value> sxgrid(nsamples_, 0.0);
-    std::vector<Value> sygrid(nsamples_, 0.0);
-    std::vector<Value> szgrid(nsamples_, 0.0);
-
-    //Temporary variables to hold the integrated sx, sy, sz estimates.
-    //These are overwritten as needed in the loop over particles.
-    Value sx(0.0);
-    Value sy(0.0);
-    Value sz(0.0);
-
-    const int np = pset.getTotalNum();
-    assert(weight >= 0);
-
-    walkers_weight_ += weight;
-    for (int p = 0; p < np; ++p)
-    {
-      size_t sxindex = computeBin(pset.R[p], 0);
-      generateSpinIntegrand(pset, wfn, p, sxgrid, sygrid, szgrid);
-      sx = integrateMagnetizationDensity(sxgrid);
-      sy = integrateMagnetizationDensity(sygrid);
-      sz = integrateMagnetizationDensity(szgrid);
-
-      data_[sxindex] += weight * std::real(sx);
-      data_[sxindex + 1] += weight * std::real(sy);
-      data_[sxindex + 2] += weight * std::real(sz);
-    }
+    for (int s = 0; s < nsamples_; ++s)
+      quadrature_weights_[s] = (s == 0 || s == nsamples_ - 1 ? 1 : (s % 2 ? 4 : 2)) /
+          (FullPrecReal(3) * (nsamples_ - 1));
+    prepareNodes();
   }
-};
-
-void MagnetizationDensity::collect(const RefVector<OperatorEstBase>& type_erased_operator_estimators)
-{
-  if (data_locality_ == DataLocality::crowd)
-  {
-    OperatorEstBase::collect(type_erased_operator_estimators);
-  }
-  else
-  {
-    throw std::runtime_error("You cannot call collect on MagnetizationDensity with this DataLocality");
-  }
+  if (input_.get_write_report())
+    app_log() << "MagnetizationDensity " << my_name_ << ": grid " << grid_ << ", samples " << nsamples_ << '\n';
 }
-
-size_t MagnetizationDensity::computeBin(const QMCT::PosType& r, const unsigned int component) const
+MagnetizationDensity::MagnetizationDensity(MagnetizationDensityInput&& input, const ParticleSet& particles)
+    : MagnetizationDensity(std::move(input), particles.getLattice())
 {
-  assert(component < QMCT::DIM);
-  QMCT::PosType u = lattice_.toUnit(r - rcorner_);
-  size_t point    = 0; //This establishes the real space grid point.
-  for (int d = 0; d < QMCT::DIM; ++d)
-    point += gdims_[d] * ((int)(grid_[d] * (u[d] - std::floor(u[d])))); //periodic only
-
-  //We now have the real space grid point.  For each grid point, we store sx[point],sy[point],sz[point].
-  //Thus, the actual position in array is DIM*point+component.
-  return DIM * point + component;
+#ifndef QMC_COMPLEX
+  throw UniformCommunicateError("MagnetizationDensity requires a complex spinor calculation");
+#endif
+  if (!particles.isSpinor())
+    throw UniformCommunicateError("MagnetizationDensity requires a spinor ParticleSet");
 }
-
+MagnetizationDensity::MagnetizationDensity(const MagnetizationDensity& other)
+    : OperatorEstBase(other), input_(other.input_), integrator_(other.integrator_), lattice_(other.lattice_),
+      geometry_(other.geometry_, lattice_), rcorner_(other.rcorner_), center_(other.center_), grid_(other.grid_), gdims_(other.gdims_),
+      npoints_(other.npoints_), nsamples_(other.nsamples_), spin_nodes_(other.spin_nodes_),
+      spin_displacements_(other.spin_displacements_), position_displacements_(other.position_displacements_),
+      ratios_(other.ratios_), quadrature_weights_(other.quadrature_weights_), sin_nodes_(other.sin_nodes_),
+      cos_nodes_(other.cos_nodes_)
+{ data_.assign(getFullDataSize(), 0); }
+MagnetizationDensity::MagnetizationDensity(const MagnetizationDensity& other, DataLocality locality)
+    : MagnetizationDensity(other)
+{ data_locality_ = locality; }
 std::unique_ptr<OperatorEstBase> MagnetizationDensity::spawnCrowdClone() const
 {
-  std::size_t data_size    = data_.size();
-  auto spawn_data_locality = data_locality_;
-
-  //Everyone else has this attempt to set up a non-implemented memory saving optimization.
-  //We won't rock the boat.
-  if (data_locality_ == DataLocality::rank)
-  {
-    // This is just a stub until a memory saving optimization is deemed necessary
-    spawn_data_locality = DataLocality::queue;
-    data_size           = 0;
-    throw std::runtime_error("There is no memory savings implementation for MagnetizationDensity");
-  }
-
-  UPtr<MagnetizationDensity> spawn(std::make_unique<MagnetizationDensity>(*this, spawn_data_locality));
-  spawn->get_data().resize(data_size);
-  return spawn;
-};
-
-void MagnetizationDensity::generateSpinIntegrand(ParticleSet& pset_target,
-                                                 TrialWaveFunction& psi_target,
-                                                 const int iat,
-                                                 std::vector<Value>& sxgrid,
-                                                 std::vector<Value>& sygrid,
-                                                 std::vector<Value>& szgrid)
-
+  if (data_locality_ != DataLocality::crowd)
+    throw UniformCommunicateError("MagnetizationDensity: only crowd storage is implemented");
+  return std::make_unique<MagnetizationDensity>(*this, DataLocality::crowd);
+}
+void MagnetizationDensity::prepareNodes(RandomBase<FullPrecReal>* rng)
 {
-  std::vector<Real> sgrid(nsamples_);
-  std::vector<Real> ds(nsamples_, 0.0);
-  std::vector<Value> ratios(nsamples_, 0);
-  generateGrid(sgrid);
-  for (int samp = 0; samp < nsamples_; samp++)
-    ds[samp] = sgrid[samp] - pset_target.spins[iat];
-
-  VirtualParticleSet vp(pset_target);
-  std::vector<Position> dV(nsamples_, 0);
-  vp.makeMovesWithSpin(pset_target, iat, dV, ds);
-  psi_target.evaluateRatios(vp, ratios);
-
-  const std::complex<Real> eye(0, 1.0);
-
-  for (int samp = 0; samp < nsamples_; samp++)
+  if (integrator_ == Integrator::SIMPSONS)
+    for (int s = 0; s < nsamples_; ++s)
+      spin_nodes_[s] = FullPrecReal(2) * M_PI * s / (nsamples_ - 1);
+  else
   {
-    sxgrid[samp] = std::real(Real(2.0) * Real(std::cos(sgrid[samp] + pset_target.spins[iat])) * ratios[samp]);
-    sygrid[samp] = std::real(Real(2.0) * Real(std::sin(sgrid[samp] + pset_target.spins[iat])) * ratios[samp]);
-    szgrid[samp] = std::real(Real(-2.0) * eye * std::sin(ds[samp]) * ratios[samp]);
+    if (!rng)
+      throw UniformCommunicateError("MagnetizationDensity: Monte Carlo nodes require the crowd RNG");
+    for (auto& node : spin_nodes_)
+      node = FullPrecReal(2) * M_PI * (*rng)();
+  }
+  for (int s = 0; s < nsamples_; ++s)
+  {
+    sin_nodes_[s] = std::sin(FullPrecReal(spin_nodes_[s]));
+    cos_nodes_[s] = std::cos(FullPrecReal(spin_nodes_[s]));
   }
 }
-
-void MagnetizationDensity::generateUniformGrid(std::vector<Real>& sgrid, const Real start, const Real stop) const
+TinyVector<MagnetizationDensity::FullPrecReal, 3> MagnetizationDensity::spinIntegral(
+    ParticleSet& particles, TrialWaveFunction& psi, VirtualParticleSet& virtuals, int p, RandomBase<FullPrecReal>& rng)
 {
-  size_t num_gridpoints = sgrid.size();
-  Real delta            = (stop - start) / (num_gridpoints - 1.0);
-  for (int i = 0; i < num_gridpoints; i++)
-    sgrid[i] = start + i * delta;
-}
-
-void MagnetizationDensity::generateGrid(std::vector<Real>& sgrid) const
-{
-  sgrid.resize(nsamples_);
-  Real start = 0.0;
-  Real stop  = 2 * M_PI;
-
-  switch (integrator_)
+  if (integrator_ == Integrator::MONTECARLO)
+    prepareNodes(&rng);
+  for (int s = 0; s < nsamples_; ++s)
+    spin_displacements_[s] = spin_nodes_[s] - particles.spins[p];
+  virtuals.makeMovesWithSpin(particles, p, position_displacements_, spin_displacements_);
+  // Set the canonical native nodes exactly: subtract/add rounding otherwise
+  // depends on the reference particle's spin and would misalign cached phases.
+  for (int s = 0; s < nsamples_; ++s)
+    virtuals.spins[s] = spin_nodes_[s];
+  psi.evaluateRatios(virtuals, ratios_);
+  const FullPrecReal ci = std::cos(FullPrecReal(particles.spins[p]));
+  const FullPrecReal si = std::sin(FullPrecReal(particles.spins[p]));
+  FullPrecReal mx = 0, my = 0, mz = 0;
+#pragma omp simd reduction(+ : mx, my, mz)
+  for (int s = 0; s < nsamples_; ++s)
   {
-  case Integrator::SIMPSONS:
-    generateUniformGrid(sgrid, start, stop);
-    break;
-  case Integrator::MONTECARLO:
-    throw std::runtime_error("Monte Carlo sampling not implemented yet");
-    break;
+    const FullPrecReal a = std::real(ratios_[s]), b = std::imag(ratios_[s]);
+    const FullPrecReal cs = cos_nodes_[s], ss = sin_nodes_[s];
+    const FullPrecReal w = 2 * quadrature_weights_[s];
+    mx += w * (cs * ci - ss * si) * a;
+    my += w * (ss * ci + cs * si) * a;
+    mz += w * (ss * ci - cs * si) * b;
+  }
+  return {mx, my, mz};
+}
+void MagnetizationDensity::accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
+                                      const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>&,
+                                      RandomBase<FullPrecReal>& rng)
+{
+  if (walkers.size() != psets.size() || walkers.size() != wfns.size())
+    throw UniformCommunicateError("MagnetizationDensity: inconsistent walker/ParticleSet/wavefunction counts");
+  for (size_t iw = 0; iw < walkers.size(); ++iw)
+  {
+    auto& particles = psets[iw].get();
+    if (!particles.isSpinor())
+      throw UniformCommunicateError("MagnetizationDensity requires a spinor ParticleSet");
+#ifndef QMC_COMPLEX
+    throw UniformCommunicateError("MagnetizationDensity requires a complex spinor calculation");
+#endif
+    const auto& current = particles.getLattice();
+    if (!qmcplusplus::isfinite(det(current.R)) || det(current.R) == 0 ||
+        (geometry_.isFolded() && current.SuperCellEnum != SUPERCELL_BULK) ||
+        (!geometry_.hasCustomCell() && current.SuperCellEnum == SUPERCELL_OPEN))
+      throw UniformCommunicateError("MagnetizationDensity: invalid changed simulation cell");
+    lattice_ = current;
+    const auto bounds = geometry_.makeBounds();
+    const FullPrecReal weight = walkers[iw].get().Weight;
+    walkers_weight_ += weight;
+    // Distance tables may refer to this physical walker. Reuse within its
+    // particle loop, then destroy before switching to another walker/source.
+    std::unique_ptr<VirtualParticleSet> virtuals;
+    for (int p = 0; p < particles.getTotalNum(); ++p)
+      if (const auto bin = geometry_.index(RectilinearGrid::Position(particles.R[p]), bounds))
+      {
+        if (!virtuals)
+          virtuals = std::make_unique<VirtualParticleSet>(particles);
+        const auto integral = spinIntegral(particles, wfns[iw], *virtuals, p, rng);
+        for (int d = 0; d < DIM; ++d)
+          data_[DIM * *bin + d] += weight * integral[d];
+      }
   }
 }
-
+void MagnetizationDensity::collect(const RefVector<OperatorEstBase>& estimators)
+{
+  if (data_locality_ != DataLocality::crowd)
+    throw UniformCommunicateError("MagnetizationDensity: collection requires crowd storage");
+  OperatorEstBase::collect(estimators);
+}
+size_t MagnetizationDensity::computeBin(const Position& r, unsigned int component) const
+{
+  if (component >= DIM)
+    throw UniformCommunicateError("MagnetizationDensity: component index is out of range");
+  const auto bin = geometry_.index(RectilinearGrid::Position(r), geometry_.makeBounds());
+  return bin ? DIM * *bin + component : getFullDataSize();
+}
+void MagnetizationDensity::generateUniformGrid(std::vector<Real>& nodes, Real start, Real stop) const
+{
+  if (nodes.size() < 2 || !qmcplusplus::isfinite(start) || !qmcplusplus::isfinite(stop) || stop <= start)
+    throw UniformCommunicateError("MagnetizationDensity: invalid uniform integration interval");
+  for (size_t s = 0; s < nodes.size(); ++s)
+    nodes[s] = FullPrecReal(start) + (FullPrecReal(stop) - start) * s / (nodes.size() - 1);
+}
+void MagnetizationDensity::generateRandomGrid(std::vector<Real>& nodes, RandomBase<FullPrecReal>& rng,
+                                             Real start, Real stop) const
+{
+  if (!qmcplusplus::isfinite(start) || !qmcplusplus::isfinite(stop) || stop <= start)
+    throw UniformCommunicateError("MagnetizationDensity: invalid Monte Carlo integration interval");
+  for (auto& node : nodes)
+    node = FullPrecReal(start) + (FullPrecReal(stop) - start) * rng();
+}
 void MagnetizationDensity::registerOperatorEstimator(hdf_archive& file)
 {
-  std::vector<size_t> my_indexes;
-
-  std::vector<int> ng(1, getFullDataSize());
-
-  hdf_path hdf_name{my_name_};
-  h5desc_.emplace_back(hdf_name);
-  auto& oh = h5desc_.back();
-  oh.set_dimensions(ng, 0);
+  h5desc_.clear();
+  h5desc_.emplace_back(hdf_path(my_name_));
+  auto& descriptor = h5desc_.back();
+  descriptor.set_dimensions({static_cast<int>(getFullDataSize())}, 0);
+  file.push(my_name_, true);
+  std::string type = "MagnetizationDensity";
+  std::string convention = "voxel-integrated Pauli x,y,z; no factor 1/2 or magnetic-moment conversion";
+  std::string spin_measure = "ds/(2*pi)";
+  std::string integration = integrator_ == Integrator::SIMPSONS ? "simpsons" : "montecarlo";
+  std::string frame = geometry_.hasCustomCell() && !geometry_.isFolded() ? "fixed Cartesian" : "reference reduced coordinates; cell co-moves";
+  auto cell = geometry_.lattice().R;
+  auto corner = geometry_.corner();
+  auto grid = grid_;
+  auto samples = nsamples_;
+  file.write(type, "type");
+  file.write(convention, "normalization");
+  file.write(spin_measure, "spin_measure");
+  file.write(integration, "integrator");
+  file.write(samples, "spin_samples");
+  file.write(grid, "grid");
+  file.write(cell, "cell");
+  file.write(corner, "corner");
+  file.write(frame, "coordinate_frame");
+  file.pop();
 }
-
-MagnetizationDensity::Value MagnetizationDensity::integrateBySimpsonsRule(const std::vector<Value>& fgrid,
-                                                                          Real gridDx) const
-{
-  Value sint(0.0);
-  int gridsize = fgrid.size();
-  for (int is = 1; is < gridsize - 1; is += 2)
-    sint += Real(4. / 3.) * gridDx * fgrid[is];
-
-  for (int is = 2; is < gridsize - 1; is += 2)
-    sint += Real(2. / 3.) * gridDx * fgrid[is];
-
-  sint += Real(1. / 3.) * gridDx * fgrid[0];
-  sint += Real(1. / 3.) * gridDx * fgrid[gridsize - 1];
-
-  return sint;
-}
-
-MagnetizationDensity::Value MagnetizationDensity::integrateMagnetizationDensity(const std::vector<Value>& fgrid) const
-{
-  Real start  = 0.0;
-  Real stop   = 2 * M_PI;
-  Real deltax = (stop - start) / (nsamples_ - 1.0);
-  Value val   = 0.0;
-  switch (integrator_)
-  {
-  case Integrator::SIMPSONS:
-    //There's a normalizing 2pi factor in this integral.  Take care of it here.
-    val = integrateBySimpsonsRule(fgrid, deltax) / Real(2.0 * M_PI);
-
-    break;
-  case Integrator::MONTECARLO:
-    //Integrand has form that can be monte carlo sampled.  This means the 2*PI
-    //is taken care of if the integrand is uniformly sampled between [0,2PI),
-    //which it is.  The following is just an average.
-    val = std::accumulate(fgrid.begin(), fgrid.end(), Value(0));
-    val /= Real(nsamples_);
-    break;
-  }
-  return val;
-}
-
-void MagnetizationDensity::generateRandomGrid(std::vector<Real>& sgrid,
-                                              RandomBase<FullPrecReal>& rng,
-                                              Real start,
-                                              Real stop) const
-{
-  size_t npoints = sgrid.size();
-  for (int i = 0; i < npoints; i++)
-    sgrid[i] = (stop - start) * rng();
-}
-
-} //namespace qmcplusplus
+} // namespace qmcplusplus
