@@ -101,6 +101,8 @@ public:
                                            const Position& twist = {})
   {
     validate(lattice, twist);
+    if (points.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+      throw UniformCommunicateError("Estimator k grid: too many explicit points");
     EstimatorKSpaceGrid grid;
     std::set<std::array<int, 3>> seen;
     grid.integers.reserve(points.size());
@@ -110,7 +112,10 @@ public:
       if (!seen.insert({point[0], point[1], point[2]}).second)
         throw UniformCommunicateError("Estimator k grid: duplicate reciprocal integer vector");
       grid.integers.push_back(point);
-      grid.cartesian.push_back(lattice.k_cart(Position(point) + twist));
+      const auto cartesian = lattice.k_cart(Position(point) + twist);
+      if (!qmcplusplus::isfinite(dot(cartesian, cartesian)))
+        throw UniformCommunicateError("Estimator k grid: Cartesian vector is not representable");
+      grid.cartesian.push_back(cartesian);
     }
     return grid;
   }

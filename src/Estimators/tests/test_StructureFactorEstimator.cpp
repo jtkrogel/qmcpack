@@ -58,6 +58,9 @@ TEST_CASE("StructureFactorEstimator::StructureFactorEstimator", "[estimators]")
   StructureFactorEstimator sfe{
       testing::StructureFactorAccess::makeStructureFactorEstimator(*sf_in, pset_ions, pset_elec)};
   CHECK(sfe.getMyName() == "sk1");
+  REQUIRE(doc.parseFromString(Input::getXml(Input::valid::SK)));
+  StructureFactorEstimator default_target(StructureFactorInput(doc.getRoot()), particle_pool.getPool());
+  CHECK(default_target.getNumKPoints() == sfe.getNumKPoints());
 }
 
 TEST_CASE("StructureFactorEstimator::Accumulate", "[estimators]")
@@ -360,5 +363,165 @@ TEST_CASE("StructureFactorEstimator::Accumulate", "[estimators]")
 
 }
 
+
+TEST_CASE("StructureFactor independent Fourier moments and species cross terms", "[estimators][sfgrid]")
+{
+  Lattice lattice;
+  lattice.R.diagonal(2 * M_PI);
+  lattice.BoxBConds = 1;
+  lattice.reset();
+  SimulationCell cell(lattice);
+  ParticleSet particles(cell);
+  particles.setName("e");
+  particles.getSpeciesSet().addSpecies("u");
+  particles.getSpeciesSet().addSpecies("d");
+  particles.create({2, 1});
+  particles.R = {{0, 0, 0}, {0.7, 0.2, -0.1}, {1.4, -0.3, 0.8}};
+  FakeRandom<OHMMS_PRECISION_FULL> rng;
+  for (const auto& parameters : {
+      "<parameter name='kmax'>1.1</parameter><parameter name='include_k0'>yes</parameter>",
+      "<parameter name='kpoints'>0 0 0 1 0 0 -1 0 0 9999 -1 2</parameter>"})
+  {
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString(std::string("<estimator type='StructureFactor' name='spin_sk' spin_resolved='yes' writerho='yes'>") +
+                               parameters + "</estimator>"));
+    StructureFactorInput input(doc.getRoot());
+    auto estimator = testing::StructureFactorAccess::makeStructureFactorEstimator(input, particles, particles);
+    CHECK_FALSE(particles.hasSK());
+    const auto nk = estimator.getNumKPoints();
+    std::vector<std::array<std::complex<double>, 2>> reference(nk);
+    std::vector<double> total(nk, 0);
+    std::vector<std::array<std::complex<double>, 3>> pairs(nk);
+    for (int block = 0; block < 3; ++block)
+    {
+      estimator.zero();
+      for (int sample = 0; sample < 2; ++sample)
+      {
+        particles.R[0][0] = sample * 0.31;
+        OperatorEstBase::MCPWalker walker(3);
+        walker.Weight = sample ? 3.25 : 0.75;
+        estimator.accumulate({walker}, {particles}, {}, {}, rng);
+        if (block == 0)
+        {
+          for (std::size_t k = 0; k < nk; ++k)
+          {
+            std::array<std::complex<double>, 2> rho{};
+            for (int species = 0; species < 2; ++species)
+              for (int p = particles.first(species); p < particles.last(species); ++p)
+              {
+                const double phase = dot(estimator.getGrid().cartesian[k], StructureFactorEstimator::KPt(particles.R[p]));
+                rho[species] += std::polar(1.0, phase);
+              }
+            reference[k][0] += walker.Weight * rho[0];
+            reference[k][1] += walker.Weight * rho[1];
+            total[k] += walker.Weight * std::norm(rho[0] + rho[1]);
+            pairs[k][0] += walker.Weight * std::norm(rho[0]);
+            pairs[k][1] += walker.Weight * std::conj(rho[0]) * rho[1];
+            pairs[k][2] += walker.Weight * std::norm(rho[1]);
+          }
+        }
+      }
+      REQUIRE(estimator.get_walkers_weight() == Approx(4));
+      estimator.normalize(0.25);
+      for (std::size_t k = 0; k < nk; ++k)
+      {
+        CHECK(estimator.getSKElecElec()[k] == Approx(total[k] / 4).margin(1e-10));
+        CHECK(estimator.getRhoKElec()[k] == ComplexApprox((reference[k][0] + reference[k][1]) / 4.0).epsilon(1e-10));
+        for (int pair = 0; pair < 3; ++pair)
+          CHECK(estimator.getSpeciesPairs()(pair, k) == ComplexApprox(pairs[k][pair] / 4.0).epsilon(1e-10));
+        for (int species = 0; species < 2; ++species)
+          CHECK(estimator.getSpeciesRho()(species, k) == ComplexApprox(reference[k][species] / 4.0).epsilon(1e-10));
+        const auto reconstructed = estimator.getSpeciesPairs()(0, k).real() +
+                                  2 * estimator.getSpeciesPairs()(1, k).real() +
+                                  estimator.getSpeciesPairs()(2, k).real();
+        CHECK(reconstructed == Approx(estimator.getSKElecElec()[k]).margin(1e-10));
+      }
+      auto clone = estimator.spawnCrowdClone();
+      CHECK(clone->get_walkers_weight() == 0);
+      auto& cloned = dynamic_cast<StructureFactorEstimator&>(*clone);
+      CHECK(cloned.getSKElecElec()[0] == 0);
+      CHECK(cloned.getSKElecElec().data() != estimator.getSKElecElec().data());
+      PooledData<double> packet;
+      estimator.packData(packet);
+      REQUIRE(packet.size() == estimator.getFullDataSize());
+      packet.rewind();
+      cloned.unpackData(packet);
+      CHECK(cloned.getSpeciesPairs()(1, 0) == estimator.getSpeciesPairs()(1, 0));
+    }
+    hdf_archive file;
+    REQUIRE(file.create("structure_factor_species.h5"));
+    file.push("parent", true);
+    const auto parent = file.group_path_as_string();
+    estimator.registerOperatorEstimator(file);
+    CHECK(file.group_path_as_string() == parent);
+    estimator.write(file);
+    estimator.write(file);
+    CHECK(file.group_path_as_string() == parent);
+    CHECK(file.is_group("spin_sk/kpoints"));
+    file.pop();
+    file.close();
+    REQUIRE(file.open("structure_factor_species.h5"));
+    std::vector<double> output;
+    std::array<std::size_t, 4> shape{{2, 3, nk, 2}};
+    REQUIRE_NOTHROW(file.readSlabReshaped(output, shape, "parent/spin_sk/species_pair"));
+    CHECK(output.size() == 2 * 3 * nk * 2);
+    CHECK(output[0] == Approx(estimator.getSpeciesPairs()(0, 0).real()));
+    CHECK(output[3 * nk * 2] == Approx(output[0]));
+  }
+}
+
+TEST_CASE("StructureFactor total only and empty species do not require ion or SK caches", "[estimators][sfgrid]")
+{
+  Lattice lattice;
+  lattice.R.diagonal(2 * M_PI);
+  lattice.BoxBConds = 1;
+  lattice.reset();
+  SimulationCell cell(lattice);
+  ParticleSet particles(cell);
+  particles.getSpeciesSet().addSpecies("u");
+  particles.getSpeciesSet().addSpecies("d");
+  particles.create({1, 0});
+  particles.R[0] = {0.2, 0.4, 0.6};
+  FakeRandom<OHMMS_PRECISION_FULL> rng;
+  for (const auto spin : {"no", "yes"})
+  {
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString(std::string("<estimator type='StructureFactor' spin_resolved='") + spin +
+        "'><parameter name='kpoints'>0 0 0 2 0 0</parameter></estimator>"));
+    auto estimator = testing::StructureFactorAccess::makeStructureFactorEstimator(StructureFactorInput(doc.getRoot()), particles, particles);
+    OperatorEstBase::MCPWalker walker(1);
+    walker.Weight = 1.75;
+    estimator.accumulate({walker}, {particles}, {}, {}, rng);
+    estimator.normalize(1 / walker.Weight);
+    CHECK(estimator.getSKElecElec()[0] == Approx(1));
+    CHECK(estimator.getSKElecElec()[1] == Approx(1));
+    CHECK(estimator.getRhoKElec().size() == 0);
+    if (estimator.getSpeciesPairs().size())
+      CHECK(estimator.getSpeciesPairs()(2, 0) == std::complex<double>(0));
+  }
+}
+
+TEST_CASE("StructureFactor rejects changed lattice or species metadata", "[estimators][sfgrid]")
+{
+  Lattice lattice;
+  lattice.R.diagonal(2 * M_PI);
+  lattice.BoxBConds = 1;
+  lattice.reset();
+  SimulationCell cell(lattice);
+  ParticleSet particles(cell), different_partition(cell);
+  particles.getSpeciesSet().addSpecies("u");
+  particles.getSpeciesSet().addSpecies("d");
+  particles.create({2, 1});
+  different_partition.create({1, 2});
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='StructureFactor' spin_resolved='yes'><parameter name='kpoints'>0 0 0 1 0 0</parameter></estimator>"));
+  auto estimator = testing::StructureFactorAccess::makeStructureFactorEstimator(StructureFactorInput(doc.getRoot()), particles, particles);
+  OperatorEstBase::MCPWalker walker(3);
+  FakeRandom<OHMMS_PRECISION_FULL> rng;
+  CHECK_THROWS_AS(estimator.accumulate({walker}, {different_partition}, {}, {}, rng), UniformCommunicateError);
+  cell.getLattice().R *= 2;
+  cell.getLattice().reset();
+  CHECK_THROWS_AS(estimator.accumulate({walker}, {particles}, {}, {}, rng), UniformCommunicateError);
+}
 
 } // namespace qmcplusplus

@@ -2061,19 +2061,39 @@ class StructureFactorAnalyzer(HDFAnalyzer):
 
     def load_data_local(self,data=None):
         if data is None:
-            msg = 'attempted load without data'
-            raise ValueError(msg)
-        #end if
+            raise ValueError('attempted load without data')
         name = self.info.name
-        if name in data:
-            hdata = data[name]
-            hdata._remove_hidden()
-            self.data = QAHDFdata()
-            self.data.update(**hdata)
-            del data[name]
-        else:
+        if name not in data:
             self.info.should_remove = True
-        #end if
+            return
+        hdata = data[name]
+        hdata._remove_hidden()
+        self.data = QAHDFdata()
+        self.metadata = obj()
+        observables = {'sfk_e_e', 'rhok_e', 'rhok_e_e', 'total',
+                       'species_pair', 'species_rho'}
+        for key,value in hdata.items():
+            if key in observables:
+                if isinstance(value,HDFgroup):
+                    group = value
+                else:
+                    group = HDFgroup()
+                    group.value = value
+                    group._remove_hidden()
+                if 'value' not in group or np.asarray(group.value).ndim < 2:
+                    raise ValueError('invalid structure-factor block data: '+key)
+                self.data[key] = group
+            elif key != 'value':
+                self.metadata[key] = value
+        # Legacy total-only estimators store value directly in the named group.
+        if 'value' in hdata:
+            group = HDFgroup()
+            group.value = hdata.value
+            if 'value_squared' in hdata:
+                group.value_squared = hdata.value_squared
+            group._remove_hidden()
+            self.data.total = group
+        del data[name]
     #end def load_data_local
 
 

@@ -150,7 +150,10 @@ void InputSection::readXML(xmlNodePtr cur)
       }
 
       std::istringstream stream(XMLNodeString{element});
-      setFromStream(name, stream);
+      if (isCustom(name))
+        setFromStreamCustom(ename, name, stream);
+      else
+        setFromStream(name, stream);
       readAttributes(element, name, {"name"});
     }
     else if (ename != "text")

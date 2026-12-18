@@ -22,7 +22,7 @@ class ValidStructureFactorInput
   /** The first will produce the legacy sk estimator behavior
    *  The second will produce the skall behavior
    */
-  static constexpr std::array<std::string_view, 3> xml{
+  static constexpr std::array<std::string_view, 4> xml{
       R"XML(
 <estimator type="StructureFactor" name="sk1" hdf5="yes"/>
 )XML",
@@ -31,7 +31,8 @@ class ValidStructureFactorInput
 )XML",
       R"XML(
 <estimator type="StructureFactor" name="sk1" source="ion0" target="e" hdf5="yes" writerho="yes" writeionion="yes"/>
-)XML"};
+)XML",
+      R"XML(<estimator type="StructureFactor" writerho="yes"/>)XML"};
 
 public:
   enum class valid
@@ -48,12 +49,12 @@ public:
 class InvalidStructureFactorInput
 {
   /** Invalid input sections
-   *  writerho without explicit source and target
+   *  hdf5 explicitly disabled
    *  writeionion without explicit source and target
    */
   static constexpr std::array<std::string_view, 2> xml{
       R"XML(
-<estimator type="StructureFactor" name="sk1" writerho="yes" hdf5="yes"/>
+<estimator type="StructureFactor" name="sk1" hdf5="no"/>
 )XML",
       R"XML(
 <estimator type="StructureFactor" name="sk1" hdf5="yes" writeionion="yes"/>

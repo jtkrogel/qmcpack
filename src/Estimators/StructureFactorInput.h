@@ -12,6 +12,7 @@
 #define QMCPLUSPLUS_STRUCTUREFACTORINPUT_H
 
 #include "InputSection.h"
+#include <vector>
 
 namespace qmcplusplus
 {
@@ -28,6 +29,7 @@ class StructureFactorInput
 public:
   using Consumer = StructureFactorEstimator;
   using Real     = QMCTraits::FullPrecRealType;
+  using IntegerVector = TinyVector<int, OHMMS_DIM>;
 
   static constexpr std::string_view type_tag{"StructureFactor"};
   class StructureFactorInputSection : public InputSection
@@ -37,12 +39,17 @@ public:
     StructureFactorInputSection()
     {
       section_name = type_tag;
-      attributes   = {"name", "source", "target", "hdf5", "writerho", "writeionion"};
+      attributes   = {"name", "source", "target", "hdf5", "writerho", "writeionion", "spin_resolved"};
+      parameters   = {"kmax", "kpoints", "include_k0", "spin_resolved"};
       strings      = {"name", "source", "target"};
-      bools        = {"hdf5", "writerho", "writeionion"};
+      bools        = {"hdf5", "writerho", "writeionion", "spin_resolved", "include_k0"};
+      reals        = {"kmax"};
+      custom       = {"kpoints"};
     }
     // clang-format: on
     void checkParticularValidity() override;
+    void setFromStreamCustom(const std::string& ename, const std::string& name,
+                             std::istringstream& stream) override;
   };
 
   StructureFactorInput(xmlNodePtr cur);
@@ -56,10 +63,16 @@ private:
 
   std::string name_{type_tag};
   std::string source_;
-  std::string target_;
-  bool write_hdf5_{false};
+  std::string target_{"e"};
+  bool write_hdf5_{true};
   bool write_rho_{false};
   bool write_ion_ion_{false};
+  bool spin_resolved_{false};
+  bool include_k0_{false};
+  bool have_kmax_{false};
+  bool have_kpoints_{false};
+  Real kmax_{0};
+  std::vector<IntegerVector> kpoints_;
 
 public:
   std::string get_name() const { return name_; }
@@ -68,6 +81,12 @@ public:
   bool get_write_hdf5() const { return write_hdf5_; }
   bool get_write_rho() const { return write_rho_; }
   bool get_write_ion_ion() const { return write_ion_ion_; }
+  bool get_spin_resolved() const { return spin_resolved_; }
+  bool get_include_k0() const { return include_k0_; }
+  bool has_kmax() const { return have_kmax_; }
+  bool has_kpoints() const { return have_kpoints_; }
+  Real get_kmax() const { return kmax_; }
+  const std::vector<IntegerVector>& get_kpoints() const { return kpoints_; }
 };
 } // namespace qmcplusplus
 #endif /* QMCPLUSPLUS_STRUCTUREFACTORINPUT_H */

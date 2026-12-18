@@ -10,6 +10,9 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include "StructureFactorInput.h"
+#include "CPU/math.hpp"
+#include <set>
+#include <array>
 
 namespace qmcplusplus
 {
@@ -21,25 +24,61 @@ StructureFactorInput::StructureFactorInput(xmlNodePtr cur)
 
   auto setIfInInput = [&](auto& var, const std::string& tag) -> bool { return input_section_.setIfInInput(var, tag); };
   setIfInInput(name_, "name");
-  setIfInInput(write_hdf5_, "writehdf5");
+  setIfInInput(write_hdf5_, "hdf5");
   setIfInInput(write_rho_, "writerho");
   setIfInInput(write_ion_ion_, "writeionion");
   setIfInInput(source_, "source");
   setIfInInput(target_, "target");
+  setIfInInput(spin_resolved_, "spin_resolved");
+  setIfInInput(include_k0_, "include_k0");
+  have_kmax_ = setIfInInput(kmax_, "kmax");
+  have_kpoints_ = setIfInInput(kpoints_, "kpoints");
+}
+
+void StructureFactorInput::StructureFactorInputSection::setFromStreamCustom(
+    const std::string&, const std::string& name, std::istringstream& stream)
+{
+  if (has(name))
+    throw UniformCommunicateError("StructureFactor input: duplicate kpoints parameter");
+  std::vector<IntegerVector> points;
+  std::set<std::array<int, 3>> seen;
+  stream >> std::ws;
+  while (!stream.eof())
+  {
+    IntegerVector point;
+    if (!(stream >> point[0] >> point[1] >> point[2]))
+      throw UniformCommunicateError("StructureFactor input: kpoints must contain complete integer triples");
+    if (!seen.insert({point[0], point[1], point[2]}).second)
+      throw UniformCommunicateError("StructureFactor input: duplicate reciprocal vector");
+    points.push_back(point);
+    stream >> std::ws;
+  }
+  if (points.empty())
+    throw UniformCommunicateError("StructureFactor input: kpoints cannot be empty");
+  values_[name] = std::move(points);
 }
 
 void StructureFactorInput::StructureFactorInputSection::checkParticularValidity()
 {
   const std::string error_tag{"StructureFactor input: "};
-  if (has("writerho"))
-    if (get<bool>("writerho"))
-      if (!(has("source") && has("target")))
-        throw UniformCommunicateError(error_tag + " writerho requires explicit source and target definition!");
-
-  if (has("writeionion"))
-    if (get<bool>("writeionion"))
-      if (!(has("source") && has("target")))
-        throw UniformCommunicateError(error_tag + " writerionion requires explicit source and target definition!");
+  if (has("hdf5") && !get<bool>("hdf5"))
+    throw UniformCommunicateError(error_tag + "the batched estimator requires HDF5 output");
+  if (has("writeionion") && get<bool>("writeionion") &&
+      (!has("source") || get<std::string>("source").empty()))
+    throw UniformCommunicateError(error_tag + "writeionion requires a static source particle set");
+  if (has("kmax") && has("kpoints"))
+    throw UniformCommunicateError(error_tag + "kmax and kpoints are mutually exclusive");
+  if (has("include_k0") && !has("kmax"))
+    throw UniformCommunicateError(error_tag + "include_k0 requires kmax; explicit kpoints specify zero directly");
+  if (has("kmax"))
+  {
+    const Real cutoff = get<Real>("kmax");
+    if (!qmcplusplus::isfinite(cutoff) || cutoff <= 0 || !qmcplusplus::isfinite(cutoff * cutoff))
+      throw UniformCommunicateError(error_tag + "kmax must be finite, positive and representable");
+  }
+  for (const auto& tag : {"name", "target"})
+    if (has(tag) && get<std::string>(tag).empty())
+      throw UniformCommunicateError(error_tag + tag + " cannot be empty");
 }
 
 } // namespace qmcplusplus

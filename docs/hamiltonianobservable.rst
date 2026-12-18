@@ -1237,6 +1237,52 @@ Additional information:
 
     <estimator type="sk" name="sk" hdf5="yes"/>
 
+CPU batched structure factor
+----------------------------
+
+For the batched driver, ``type="StructureFactor"`` measures electron density
+Fourier moments. ``target`` defaults to ``e``. An ion source is required only
+when ``writeionion="yes"`` requests static ion moments. HDF5 output is enabled
+by default; explicitly disabling it is unsupported by the batched estimator.
+
+An estimator-owned reciprocal grid can be selected independently of the
+Hamiltonian long-range cutoff::
+
+  <estimator type="StructureFactor" name="sk_measure" spin_resolved="yes"
+             writerho="yes">
+    <parameter name="kmax">6.0</parameter>
+    <parameter name="include_k0">no</parameter>
+  </estimator>
+
+``kmax`` is a Cartesian reciprocal radius in inverse Bohr. Alternatively,
+``kpoints`` accepts a whitespace-separated list of integer reciprocal triples;
+it preserves the supplied order, includes an explicitly listed zero, and
+rejects duplicates. The two specifications are mutually exclusive. Generated
+lists order vectors by squared norm and then integer components. Omitting both
+retains the Hamiltonian's existing grid and ordering. Explicit grids do not
+change the Hamiltonian cutoff. Structure-factor vectors are transfers ``G``
+without the wavefunction twist. Only periodic directions can have nonzero
+reciprocal indices. A cutoff selecting no vectors is rejected.
+
+With ``rho_a(G) = sum(i in species a) exp(+i G.r_i)``, output under the estimator
+instance name contains the weighted block means:
+
+* ``sfk_e_e``: the legacy raw ``|sum_a rho_a|^2``.
+* ``total``: ``sfk_e_e / N``.
+* ``rhok_e``: complex total density, when ``writerho="yes"``.
+* ``species_pair``: complex ``conj(rho_a) rho_b`` for ``a <= b``, when
+  ``spin_resolved="yes"``. The reverse pair is its complex conjugate.
+* ``species_rho``: complex species means, when both options are enabled.
+
+Species names, populations, pair indices, reciprocal integer/Cartesian vectors,
+units, phase sign and normalization are recorded as metadata. Complex data has
+a final real/imaginary axis. Species-pair moments have no population divisor;
+they reconstruct the total raw moment by summing diagonal moments and twice
+the real parts of cross moments. Empty species contribute zero. These are
+collinear species correlations; continuous-spin matrix observables are not
+provided. Connected correlations can be formed from ensemble density means,
+without centering individual configurations.
+
 Static structure factor, ``SkAll``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
