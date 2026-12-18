@@ -347,3 +347,49 @@ def test_defined_attribute_base():
         da.get_attribute('c')
 
 #end def test_defined_attribute_base
+
+
+def test_momentum_named_species_and_legacy_reader(tmp_path):
+    import h5py
+    import numpy as np
+    from ..observables import MomentumDistributionQMC, StatFile
+
+    path = tmp_path/'momentum.h5'
+    kpoints = np.array([[0.,0.,0.],[1.,0.,0.]])
+    up = np.array([[1.,0.],[2.,1.],[3.,2.],[4.,3.]])
+    down = up/2
+    with h5py.File(path,'w') as f:
+        for name in ('custom','another'):
+            g = f.create_group(name)
+            g['type'] = 'MomentumDistribution'
+            g['kpoints'] = kpoints
+            g['value'] = up+down
+            g['species_names'] = np.array(['u','d'],dtype='S')
+            g['species/0/value'] = up
+            g['species/1/value'] = down
+        #end for
+    #end with
+    momentum = MomentumDistributionQMC()
+    with pytest.raises(ValueError,match='multiple'):
+        momentum.read_stat_h5(str(path))
+    #end with
+    momentum.read_stat_h5(str(path),name='custom',equil=1)
+    raw = momentum.get_raw_data()
+    np.testing.assert_allclose(raw.tot.nk,(up+down)[1:].mean(axis=0))
+    np.testing.assert_allclose(raw.u.nk,up[1:].mean(axis=0))
+    np.testing.assert_allclose(raw.d.nk,down[1:].mean(axis=0))
+    np.testing.assert_allclose(raw.pol.nk,(up-down)[1:].mean(axis=0))
+    # Perfectly correlated blocks: error of (u-d) equals error(u)/2.
+    np.testing.assert_allclose(raw.pol.nk_err,raw.u.nk_err/2)
+    with pytest.raises(ValueError,match='was not found'):
+        momentum.read_stat_h5(str(path),name='missing')
+    #end with
+    legacy = tmp_path/'legacy_momentum.h5'
+    with h5py.File(legacy,'w') as f:
+        f['nofk/kpoints'] = kpoints
+        f['nofk/value'] = up
+    #end with
+    momentum.read_stat_h5(str(legacy))
+    assert set(momentum.get_raw_data().keys())=={'tot'}
+    np.testing.assert_allclose(momentum.get_raw_data().tot.nk,up.mean(axis=0))
+#end def test_momentum_named_species_and_legacy_reader

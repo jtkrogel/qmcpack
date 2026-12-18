@@ -73,4 +73,31 @@ TEST_CASE("Estimator reciprocal explicit points and invalid requests", "[estimat
                               std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::max()})
     CHECK_THROWS_AS(EstimatorKSpaceGrid::spherical(lattice, cutoff), UniformCommunicateError);
 }
+
+TEST_CASE("Estimator directional reciprocal box covers skew twists", "[estimators][kgrid]")
+{
+  Lattice lattice;
+  lattice.R = Lattice::Tensor_t(2 * M_PI, 0, 0, 0.8 * M_PI, 2 * M_PI, 0, 0.7 * M_PI, 0, 2 * M_PI);
+  lattice.reset();
+  const EstimatorKSpaceGrid::Position twist{2.25, -1.25, 0.5}, cutoffs{1.5, 0.8, 0.6};
+  const auto grid = EstimatorKSpaceGrid::reciprocalBox(lattice, cutoffs, twist);
+  std::set<std::array<int, 3>> actual, expected;
+  for (const auto& n : grid.integers)
+    actual.insert({n[0], n[1], n[2]});
+  for (int i = -6; i <= 6; ++i)
+    for (int j = -6; j <= 6; ++j)
+      for (int k = -6; k <= 6; ++k)
+      {
+        const EstimatorKSpaceGrid::Position q = EstimatorKSpaceGrid::Position{double(i), double(j), double(k)} + twist;
+        bool inside = true;
+        for (int d = 0; d < 3; ++d)
+          inside &= std::abs(q[d]) * 2 * M_PI * std::sqrt(dot(lattice.Gv[d], lattice.Gv[d])) <= cutoffs[d] + 1e-12;
+        if (inside)
+          expected.insert({i, j, k});
+      }
+  REQUIRE_FALSE(expected.empty());
+  CHECK(actual == expected);
+  CHECK_THROWS_AS(EstimatorKSpaceGrid::reciprocalBox(lattice, {-1, 1, 1}), UniformCommunicateError);
+  CHECK_THROWS_AS(EstimatorKSpaceGrid::reciprocalBox(lattice, {std::numeric_limits<double>::max(), 1, 1}), UniformCommunicateError);
+}
 } // namespace qmcplusplus

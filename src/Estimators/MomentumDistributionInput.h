@@ -35,7 +35,9 @@ public:
     MomentumDistributionInputSection()
     {
       section_name = type_tag;
-      attributes   = {"name", "samples", "kmax", "kmax0", "kmax1", "kmax2"};
+      attributes   = {"name", "samples", "kmax", "kmax0", "kmax1", "kmax2", "spin_resolved"};
+      parameters   = {"samples", "kmax", "kmax0", "kmax1", "kmax2", "spin_resolved"};
+      bools        = {"spin_resolved"};
       strings      = {"name"};
       integers     = {"samples"};
       reals        = {"kmax", "kmax0", "kmax1", "kmax2"};
@@ -54,7 +56,8 @@ public:
 private:
   MomentumDistributionInputSection input_section_;
 
-  std::string name_{type_tag};
+  std::string name_{"nofk"};
+  bool spin_resolved_ = false;
   ///number of samples
   int samples_ = 40;
   //maximum k-value in the k-grid in cartesian coordinates
@@ -66,6 +69,7 @@ private:
 
 public:
   const std::string& get_name() const { return name_; }
+  bool get_spin_resolved() const { return spin_resolved_; }
   const int& get_samples() const { return samples_; }
   const Real& get_kmax() const { return kmax_; }
   const Real& get_kmax0() const { return kmax0_; }

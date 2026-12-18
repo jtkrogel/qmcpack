@@ -1,332 +1,370 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-//
-// Copyright (c) 2025 QMCPACK developers.
-//
-// File developed by: Jaron T. Krogel, krogeljt@ornl.gov, Oak Ridge National Laboratory
-//
-// File refactored from: MomentumEstimator.cpp
+// Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
-
 #include "MomentumDistribution.h"
-#include "CPU/e2iphi.h"
 #include "TrialWaveFunction.h"
-
-#include <iostream>
+#include "CPU/BLAS.hpp"
+#include "CPU/e2iphi.h"
 #include <numeric>
-
 
 namespace qmcplusplus
 {
-MomentumDistribution::MomentumDistribution(MomentumDistributionInput&& mdi,
-                                           size_t np,
-                                           const PosType& twist_in,
-                                           const Lattice& lattice_in,
-                                           DataLocality dl)
-    : OperatorEstBase(dl, mdi.get_name(), std::string{MomentumDistributionInput::type_tag}),
-      input_(std::move(mdi)),
-      twist(twist_in),
-      lattice(lattice_in),
-      norm_nofK(1.0 / RealType(mdi.get_samples()))
+namespace
 {
-  psi_ratios.resize(np);
+void checkProduct(size_t a, size_t b)
+{
+  if (a == 0 || b == 0 || a > static_cast<size_t>(std::numeric_limits<int>::max()) / b)
+    throw UniformCommunicateError("MomentumDistribution: empty or excessive array extent");
+}
+std::shared_ptr<const EstimatorKSpaceGrid> makeGrid(const MomentumDistributionInput& input,
+                                                 size_t np, const Lattice& lattice,
+                                                 const EstimatorKSpaceGrid::Position& twist)
+{
+  const bool directional = input.get_kmax0() > 0 || input.get_kmax1() > 0 || input.get_kmax2() > 0;
+  const bool sphere = input.get_kmax() > 0 || !directional;
+  std::set<std::array<int, 3>> integers;
+  const auto insert = [&](const EstimatorKSpaceGrid& grid) {
+    for (const auto& n : grid.integers)
+      integers.insert({n[0], n[1], n[2]});
+  };
+  if (sphere)
+  {
+    const auto cutoff = input.get_kmax() > 0 ? input.get_kmax() :
+        2 * std::cbrt(6 * M_PI * M_PI * np / lattice.Volume);
+    insert(EstimatorKSpaceGrid::spherical(lattice, cutoff, twist, true));
+  }
+  if (directional)
+    insert(EstimatorKSpaceGrid::reciprocalBox(lattice, {input.get_kmax0(), input.get_kmax1(), input.get_kmax2()}, twist));
+  std::vector<EstimatorKSpaceGrid::IntegerVector> points;
+  points.reserve(integers.size());
+  for (const auto& n : integers)
+    points.push_back({n[0], n[1], n[2]});
+  if (points.empty())
+    throw UniformCommunicateError("MomentumDistribution: the requested reciprocal grid is empty");
+  // Lexicographic integer ordering preserves the historical MomentumDistribution order.
+  return std::make_shared<const EstimatorKSpaceGrid>(EstimatorKSpaceGrid::explicitPoints(lattice, points, twist));
+}
+}
 
-  //dims of a grid for generating k points (obtained below)
-  int kgrid = 0;
-  // minimal length as 2 x WS radius.
-  RealType min_Length = lattice.WignerSeitzRadius_G * 4.0 * M_PI;
-  PosType vec_length;
-  //length of reciprocal lattice vector
-  for (int i = 0; i < OHMMS_DIM; i++)
-    vec_length[i] = 2.0 * M_PI * std::sqrt(dot(lattice.Gv[i], lattice.Gv[i]));
-  RealType kmax      = input_.get_kmax();
-  auto realCast      = [](auto& real) { return static_cast<RealType>(real); };
-  PosType kmaxs      = {realCast(input_.get_kmax0()), realCast(input_.get_kmax1()), realCast(input_.get_kmax2())};
-  RealType sum_kmaxs = kmaxs[0] + kmaxs[1] + kmaxs[2];
-  RealType sphere_kmax;
-  bool sphere      = input_.get_kmax() > 0.0 ? true : false;
-  bool directional = sum_kmaxs > 0.0 ? true : false;
-  if (!sphere && !directional)
+MomentumDistribution::MomentumDistribution(MomentumDistributionInput&& input, const ParticleSet& particles,
+                                           DataLocality locality)
+    : MomentumDistribution(std::move(input), particles.getTotalNum(), particles.getTwist(),
+                           particles.getLattice(), &particles, locality)
+{}
+MomentumDistribution::MomentumDistribution(MomentumDistributionInput&& input, size_t np, const PosType& twist,
+                                           const Lattice& lattice, DataLocality locality)
+    : MomentumDistribution(std::move(input), np, twist, lattice, nullptr, locality)
+{}
+MomentumDistribution::MomentumDistribution(MomentumDistributionInput&& input, size_t np, const PosType& twist_in,
+                                           const Lattice& lattice_in, const ParticleSet* particles,
+                                           DataLocality locality)
+    : OperatorEstBase(locality, input.get_name(), std::string(MomentumDistributionInput::type_tag)),
+      input_(std::move(input)), twist(twist_in), lattice(lattice_in),
+      norm_nofK(Real(1) / input_.get_samples()), num_particles_(np)
+{
+  checkProduct(np, input_.get_samples());
+  if (locality != DataLocality::crowd && locality != DataLocality::rank)
+    throw UniformCommunicateError("MomentumDistribution: unsupported data locality");
+  for (int d = 0; d < 3; ++d)
+    if (!lattice.BoxBConds[d])
+      throw UniformCommunicateError("MomentumDistribution: reciprocal occupations require a fully periodic cell");
+  if (input_.get_spin_resolved() && (!particles || particles->isSpinor()))
+    throw UniformCommunicateError("MomentumDistribution: species channels require a collinear ParticleSet");
+  if (particles)
   {
-    // default: kmax = 2 x k_F of polarized non-interacting electron system
-    kmax   = 2.0 * std::pow(6.0 * M_PI * M_PI * np / lattice.Volume, 1.0 / 3);
-    sphere = true;
-  }
-  sphere_kmax = kmax;
-  for (int i = 0; i < OHMMS_DIM; i++)
-  {
-    if (kmaxs[i] > kmax)
-      kmax = kmaxs[i];
-  }
-  kgrid = int(kmax / min_Length) + 1;
-  RealType kgrid_squared[OHMMS_DIM];
-  for (int i = 0; i < OHMMS_DIM; i++)
-    kgrid_squared[i] = kmaxs[i] * kmaxs[i] / vec_length[i] / vec_length[i];
-  RealType kmax_squared = sphere_kmax * sphere_kmax;
-  std::vector<int> kcount0;
-  std::vector<int> kcount1;
-  std::vector<int> kcount2;
-  kcount0.resize(2 * kgrid + 1, 0);
-  kcount1.resize(2 * kgrid + 1, 0);
-  kcount2.resize(2 * kgrid + 1, 0);
-  for (int i = -kgrid; i < (kgrid + 1); i++)
-  {
-    for (int j = -kgrid; j < (kgrid + 1); j++)
+    species_names_ = particles->getSpeciesSet().speciesName;
+    species_offsets_.push_back(0);
+    for (int species = 0; species < particles->groups(); ++species)
     {
-      for (int k = -kgrid; k < (kgrid + 1); k++)
-      {
-        PosType ikpt, kpt;
-        ikpt[0] = i + twist[0];
-        ikpt[1] = j + twist[1];
-        ikpt[2] = k + twist[2];
-        //convert to Cartesian: note that 2Pi is multiplied
-        kpt               = lattice.k_cart(ikpt);
-        bool not_recorded = true;
-        // This collects the k-points within the parallelepiped (if enabled)
-        if (directional && ikpt[0] * ikpt[0] <= kgrid_squared[0] && ikpt[1] * ikpt[1] <= kgrid_squared[1] &&
-            ikpt[2] * ikpt[2] <= kgrid_squared[2])
-        {
-          kPoints.push_back(kpt);
-          kcount0[kgrid + i] = 1;
-          kcount1[kgrid + j] = 1;
-          kcount2[kgrid + k] = 1;
-          not_recorded       = false;
-        }
-        // This collects the k-points within a sphere (if enabled and the k-point has not been recorded yet)
-        if (sphere && not_recorded &&
-            kpt[0] * kpt[0] + kpt[1] * kpt[1] + kpt[2] * kpt[2] <=
-                kmax_squared) //if (std::sqrt(kx*kx+ky*ky+kz*kz)<=sphere_kmax)
-        {
-          kPoints.push_back(kpt);
-        }
-      }
+      populations_.push_back(particles->groupsize(species));
+      species_offsets_.push_back(particles->last(species));
     }
+    if (species_names_.size() != populations_.size() || species_offsets_.back() != np)
+      throw UniformCommunicateError("MomentumDistribution: inconsistent species metadata");
   }
-  app_log() << "\n  MomentumDistribution named " << my_name_ << "\n";
-  if (sphere && !directional)
-  {
-    app_log() << "    Using all k-space points with (kx^2+ky^2+kz^2)^0.5 < " << sphere_kmax
-              << " for Momentum Distribution." << std::endl;
-    app_log() << "    Total number of k-points for Momentum Distribution is " << kPoints.size() << std::endl;
-  }
-  else if (directional && !sphere)
-  {
-    int sums[3];
-    sums[0] = 0;
-    sums[1] = 0;
-    sums[2] = 0;
-    for (int i = 0; i < 2 * kgrid + 1; i++)
-    {
-      sums[0] += kcount0[i];
-      sums[1] += kcount1[i];
-      sums[2] += kcount2[i];
-    }
-    app_log() << "    Using all k-space points within cut-offs " << input_.get_kmax0() << ", " << input_.get_kmax1()
-              << ", " << input_.get_kmax2() << " for Momentum Distribution." << std::endl;
-    app_log() << "    Total number of k-points for Momentum Distribution: " << kPoints.size() << std::endl;
-    app_log() << "      Number of grid points in kmax0 direction: " << sums[0] << std::endl;
-    app_log() << "      Number of grid points in kmax1 direction: " << sums[1] << std::endl;
-    app_log() << "      Number of grid points in kmax2 direction: " << sums[2] << std::endl;
-  }
-  else
-  {
-    int sums[3];
-    sums[0] = 0;
-    sums[1] = 0;
-    sums[2] = 0;
-    for (int i = 0; i < 2 * kgrid + 1; i++)
-    {
-      sums[0] += kcount0[i];
-      sums[1] += kcount1[i];
-      sums[2] += kcount2[i];
-    }
-    app_log() << "    Using all k-space points with (kx^2+ky^2+kz^2)^0.5 < " << sphere_kmax << ", and" << std::endl;
-    app_log() << "    within the cut-offs " << input_.get_kmax0() << ", " << input_.get_kmax1() << ", "
-              << input_.get_kmax2() << " for Momentum Distribution." << std::endl;
-    app_log() << "    Total number of k-points for Momentum Distribution is " << kPoints.size() << std::endl;
-    app_log() << "    The number of k-points within the cut-off region: " << sums[0] * sums[1] * sums[2] << std::endl;
-    app_log() << "      Number of grid points in kmax0 direction: " << sums[0] << std::endl;
-    app_log() << "      Number of grid points in kmax1 direction: " << sums[1] << std::endl;
-    app_log() << "      Number of grid points in kmax2 direction: " << sums[2] << std::endl;
-  }
-  app_log() << "    Number of samples: " << input_.get_samples() << std::endl;
-  app_log() << "    My twist is: " << twist[0] << "  " << twist[1] << "  " << twist[2] << "\n\n";
+  grid_ = makeGrid(input_, np, lattice, EstimatorKSpaceGrid::Position(twist));
+  kPoints = grid_->cartesian;
+  kWeights.assign(kPoints.size(), 1);
+  allocate();
+  app_log() << "  MomentumDistribution " << my_name_ << ": " << kPoints.size() << " k points, "
+            << input_.get_samples() << " samples, " << (input_.get_spin_resolved() ? populations_.size() : 0)
+            << " species channels plus total\n";
+}
 
-  // resize arrays
-  nofK.resize(kPoints.size());
-  kdotp.resize(kPoints.size());
-  auto samples = input_.get_samples();
+MomentumDistribution::MomentumDistribution(const MomentumDistribution& other)
+    : OperatorEstBase(other), input_(other.input_), twist(other.twist), lattice(other.lattice),
+      norm_nofK(other.norm_nofK), kPoints(other.kPoints), kWeights(other.kWeights),
+      num_particles_(other.num_particles_), grid_(other.grid_), species_names_(other.species_names_),
+      populations_(other.populations_), species_offsets_(other.species_offsets_), kernel_(other.kernel_)
+{
+  allocate();
+}
+MomentumDistribution::MomentumDistribution(const MomentumDistribution& other, DataLocality locality)
+    : MomentumDistribution(other)
+{
+  data_locality_ = locality;
+}
+void MomentumDistribution::allocate()
+{
+  const size_t samples = input_.get_samples();
+  const size_t width = std::min(k_tile, kPoints.size());
+  checkProduct(kPoints.size(), 1 + (input_.get_spin_resolved() ? populations_.size() : 0));
+  checkProduct(num_particles_, width);
+  checkProduct(samples, width);
+  data_.assign(kPoints.size() * (1 + (input_.get_spin_resolved() ? populations_.size() : 0)), 0);
+  psi_ratios.resize(num_particles_);
+  psi_ratios_all.resize(num_particles_, samples);
   vPos.resize(samples);
-  phases.resize(kPoints.size());
-  phases_vPos.resize(samples);
-  for (int im = 0; im < samples; im++)
-    phases_vPos[im].resize(kPoints.size());
-  psi_ratios_all.resize(samples, psi_ratios.size());
-
-  // allocate data storage
-  size_t data_size = nofK.size();
-  data_.resize(data_size, 0.0);
+  particle_cos_.resize(num_particles_, width);
+  particle_sin_.resize(num_particles_, width);
+  sample_cos_.resize(samples, width);
+  sample_sin_.resize(samples, width);
+  contraction_.resize(width, samples);
+#ifdef QMC_COMPLEX
+  particle_complex_.resize(num_particles_, width);
+#else
+  contraction_imag_.resize(width, samples);
+#endif
+  nofK.resize(width);
+  for (const auto& n : grid_->integers)
+    for (int d = 0; d < 3; ++d)
+    {
+      const auto magnitude = std::abs(static_cast<int64_t>(n[d]));
+      if (magnitude > std::numeric_limits<int>::max())
+        continue; // Large sparse indices use direct trigonometry below.
+      max_m_[d] = std::max(max_m_[d], static_cast<int>(magnitude));
+    }
+  bool bounded = true;
+  for (const auto& n : grid_->integers)
+    for (int d = 0; d < 3; ++d)
+      bounded &= std::abs(static_cast<int64_t>(n[d])) <= 256;
+  const size_t table_rows = 2 * static_cast<size_t>(*std::max_element(max_m_.begin(), max_m_.end())) + 1;
+  if (bounded && table_rows <= 4 * kPoints.size())
+  {
+    phase_tables_ = std::make_unique<PhaseFactors1D<3, 64, Real>>(max_m_, twist);
+    position_tile_.resize(64);
+  }
 }
-
-MomentumDistribution::MomentumDistribution(const MomentumDistribution& md, DataLocality dl) : MomentumDistribution(md)
-{
-  data_locality_ = dl;
-}
-
 std::unique_ptr<OperatorEstBase> MomentumDistribution::spawnCrowdClone() const
 {
-  std::size_t data_size    = data_.size();
-  auto spawn_data_locality = data_locality_;
-
-  if (data_locality_ == DataLocality::rank)
+  if (data_locality_ != DataLocality::crowd)
+    throw std::runtime_error("MomentumDistribution: only crowd storage is implemented");
+  return std::make_unique<MomentumDistribution>(*this, DataLocality::crowd);
+}
+void MomentumDistribution::validateParticles(const ParticleSet& particles) const
+{
+  if (input_.get_spin_resolved() && particles.isSpinor())
+    throw UniformCommunicateError("MomentumDistribution: species channels require a collinear ParticleSet");
+  if (particles.getTotalNum() != num_particles_)
+    throw UniformCommunicateError("MomentumDistribution: particle count changed");
+  for (size_t species = 0; species < populations_.size(); ++species)
+    if (particles.groups() != populations_.size() || particles.groupsize(species) != populations_[species])
+      throw UniformCommunicateError("MomentumDistribution: species partition changed");
+  for (int d = 0; d < 3; ++d)
   {
-    // This is just a stub until a memory saving optimization is deemed necessary
-    spawn_data_locality = DataLocality::queue;
-    data_size           = 0;
-    throw std::runtime_error("There is no memory savings implementation for MomentumDistribution");
+    if (particles.getTwist()[d] != twist[d] || !particles.getLattice().BoxBConds[d])
+      throw UniformCommunicateError("MomentumDistribution: twist or boundary conditions changed");
+    for (int j = 0; j < 3; ++j)
+      if (particles.getLattice().R(d, j) != lattice.R(d, j))
+        throw UniformCommunicateError("MomentumDistribution: lattice changed; construct a new reciprocal grid");
   }
-
-  auto spawn = std::make_unique<MomentumDistribution>(*this, spawn_data_locality);
-  spawn->get_data().resize(data_size);
-  return spawn;
 }
-
-//MomentumDistribution::MomentumDistribution(const MomentumDistribution& md)
-//    : OperatorEstBase(md),
-//      input_(std::move(md.input_))
-//{
-//  if (data_locality_ == DataLocality::crowd)
-//  {
-//    app_log()<<"MD::cons dl crowd\n";
-//    size_t data_size = md.data_->size();
-//    data_            = createLocalData(data_size, data_locality_);
-//  }
-//  else if (data_locality_ == DataLocality::rank)
-//  {
-//    app_log()<<"MD::cons dl rank\n";
-//    assert(md.data_locality_ == DataLocality::rank);
-//    size_t data_size  = 10; // jtk fix
-//    data_locality_    = DataLocality::queue;
-//    data_             = createLocalData(data_size, data_locality_);
-//  }
-//  else
-//    app_log()<<"MD::cons dl other\n";
-//}
-
-void MomentumDistribution::startBlock(int steps)
+void MomentumDistribution::computePhases(const PosType* positions, size_t count, size_t kbegin, size_t nk,
+                                         Matrix<Real>& cosine, Matrix<Real>& sine)
 {
-  //if (data_locality_ == DataLocality::rank)
-  //{
-  //  app_log()<<"MD::startBlock dl rank\n";
-  //  size_t data_size  = 10; // jtk fix
-  //  data_->reserve(data_size);
-  //  data_->resize(0);
-  //}
-  //else
-  //  app_log()<<"MD::startBlock dl other\n";
-}
-
-/** Gets called every step and writes to thread local data.
- *
- */
-void MomentumDistribution::accumulate(const RefVector<MCPWalker>& walkers,
-                                      const RefVector<ParticleSet>& psets,
-                                      const RefVector<TrialWaveFunction>& wfns,
-                                      const RefVector<QMCHamiltonian>& hams,
-                                      RandomBase<FullPrecRealType>& rng)
-{
-  for (int iw = 0; iw < walkers.size(); ++iw)
+  for (size_t begin = 0; begin < count; begin += 64)
   {
-    MCPWalker& walker      = walkers[iw];
-    ParticleSet& pset      = psets[iw];
-    TrialWaveFunction& psi = wfns[iw];
-    FullPrecRealType weight = walker.Weight;
-
-    const int np = pset.getTotalNum();
-    const int nk = kPoints.size();
-
-    // accumulate weight
-    //  (required by all estimators, otherwise inf results)
-    walkers_weight_ += weight;
-
-    auto samples = input_.get_samples();
-    // compute phase factors
-    for (int s = 0; s < samples; ++s)
+    const size_t batch = std::min(size_t(64), count - begin);
+    if (phase_tables_)
     {
-      PosType newpos;
-      for (int i = 0; i < OHMMS_DIM; ++i)
-        newpos[i] = rng();
-      //make it cartesian
-      vPos[s] = lattice.toCart(newpos);
-      pset.makeVirtualMoves(vPos[s]);
-      psi.evaluateRatiosAlltoOne(pset, psi_ratios);
-      for (int i = 0; i < np; ++i)
-        psi_ratios_all[s][i] = psi_ratios[i];
-
-      for (int ik = 0; ik < nk; ++ik)
-        kdotp[ik] = -dot(kPoints[ik], vPos[s]);
-      eval_e2iphi(nk, kdotp.data(), phases_vPos[s].data(0), phases_vPos[s].data(1));
-    }
-
-    // update n(k)
-    std::fill_n(nofK.begin(), nk, RealType(0));
-    for (int i = 0; i < np; ++i)
-    {
-      for (int ik = 0; ik < nk; ++ik)
-        kdotp[ik] = dot(kPoints[ik], pset.R[i]);
-      eval_e2iphi(nk, kdotp.data(), phases.data(0), phases.data(1));
-      for (int s = 0; s < samples; ++s)
+      for (int d = 0; d < 3; ++d)
+        for (size_t p = 0; p < batch; ++p)
+          position_tile_.data(d)[p] = positions[begin + p][d];
+      phase_tables_->compute(lattice, position_tile_, 0, batch);
+      alignas(QMC_SIMD_ALIGNMENT) Real real[64], imag[64];
+      for (size_t k = 0; k < nk; ++k)
       {
-        const ComplexType one_ratio(psi_ratios_all[s][i]);
-        const RealType ratio_c                 = one_ratio.real();
-        const RealType ratio_s                 = one_ratio.imag();
-        const RealType* restrict phases_c      = phases.data(0);
-        const RealType* restrict phases_s      = phases.data(1);
-        const RealType* restrict phases_vPos_c = phases_vPos[s].data(0);
-        const RealType* restrict phases_vPos_s = phases_vPos[s].data(1);
-        RealType* restrict nofK_here           = nofK.data();
-#pragma omp simd aligned(nofK_here, phases_c, phases_s, phases_vPos_c, phases_vPos_s : QMC_SIMD_ALIGNMENT)
-        for (int ik = 0; ik < nk; ++ik)
-          nofK_here[ik] += (phases_c[ik] * phases_vPos_c[ik] - phases_s[ik] * phases_vPos_s[ik]) * ratio_c -
-              (phases_s[ik] * phases_vPos_c[ik] + phases_c[ik] * phases_vPos_s[ik]) * ratio_s;
+        phase_tables_->evalBatch(grid_->integers[kbegin + k], batch, real, imag);
+        for (size_t p = 0; p < batch; ++p)
+        {
+          cosine(begin + p, k) = real[p];
+          sine(begin + p, k) = imag[p];
+        }
       }
     }
-
-    // accumulate data
-    for (int ik = 0; ik < nofK.size(); ++ik)
-      data_[ik] += weight * nofK[ik] * norm_nofK;
+    else
+      for (size_t p = begin; p < begin + batch; ++p)
+        for (size_t k = 0; k < nk; ++k)
+        {
+          const auto phase = dot(kPoints[kbegin + k], EstimatorKSpaceGrid::Position(positions[p]));
+          cosine(p, k) = std::cos(phase);
+          sine(p, k) = std::sin(phase);
+        }
   }
 }
-
-
-void MomentumDistribution::collect(const RefVector<OperatorEstBase>& type_erased_operator_estimators)
+void MomentumDistribution::contract(size_t first, size_t last, size_t nk, Real* result)
 {
-  if (data_locality_ == DataLocality::crowd)
+  std::fill_n(result, nk, Real(0));
+  const int samples = input_.get_samples();
+  const int stride = particle_cos_.cols();
+  if (first == last)
+    return;
+  const bool use_blas = kernel_ == Kernel::blas ||
+      (kernel_ == Kernel::automatic && (last - first) * samples * nk >= 16384);
+  if (use_blas)
   {
-    OperatorEstBase::collect(type_erased_operator_estimators);
+    // Row-major C=P^T R: a plain transpose, NOT a conjugate transpose.
+#ifdef QMC_COMPLEX
+    BLAS::gemm('N', 'T', samples, static_cast<int>(nk), static_cast<int>(last - first), Value(1),
+               psi_ratios_all[first], samples, particle_complex_[first], stride, Value(0),
+               contraction_.data(), samples);
+#else
+    BLAS::gemm('N', 'T', samples, static_cast<int>(nk), static_cast<int>(last - first), Real(1),
+               psi_ratios_all[first], samples, particle_cos_[first], stride, Real(0),
+               contraction_.data(), samples);
+    BLAS::gemm('N', 'T', samples, static_cast<int>(nk), static_cast<int>(last - first), Real(1),
+               psi_ratios_all[first], samples, particle_sin_[first], stride, Real(0),
+               contraction_imag_.data(), samples);
+#endif
+    for (size_t k = 0; k < nk; ++k)
+      for (int s = 0; s < samples; ++s)
+#ifdef QMC_COMPLEX
+        result[k] += contraction_(k, s).real() * sample_cos_(s, k) +
+            contraction_(k, s).imag() * sample_sin_(s, k);
+#else
+        result[k] += contraction_(k, s) * sample_cos_(s, k) + contraction_imag_(k, s) * sample_sin_(s, k);
+#endif
   }
   else
+    for (size_t p = first; p < last; ++p)
+      for (int s = 0; s < samples; ++s)
+      {
+        const Real a = std::real(psi_ratios_all(p, s));
+        const Real b = std::imag(psi_ratios_all(p, s));
+        const Real* restrict pc = particle_cos_[p];
+        const Real* restrict ps = particle_sin_[p];
+        const Real* restrict sc = sample_cos_[s];
+        const Real* restrict ss = sample_sin_[s];
+#pragma omp simd
+        for (size_t k = 0; k < nk; ++k)
+          result[k] += (pc[k] * sc[k] + ps[k] * ss[k]) * a - (ps[k] * sc[k] - pc[k] * ss[k]) * b;
+      }
+}
+void MomentumDistribution::evaluateMomentum(const ParticleSet& particles, Real weight)
+{
+  for (size_t begin = 0; begin < kPoints.size(); begin += k_tile)
   {
-    throw std::runtime_error("You cannot call collect on a MomentumDistribution with this DataLocality");
+    const size_t nk = std::min(k_tile, kPoints.size() - begin);
+    computePhases(particles.R.data(), num_particles_, begin, nk, particle_cos_, particle_sin_);
+    computePhases(vPos.data(), vPos.size(), begin, nk, sample_cos_, sample_sin_);
+#ifdef QMC_COMPLEX
+    for (size_t p = 0; p < num_particles_; ++p)
+      for (size_t k = 0; k < nk; ++k)
+        particle_complex_(p, k) = Complex(particle_cos_(p, k), particle_sin_(p, k));
+#endif
+    const size_t channels = input_.get_spin_resolved() ? populations_.size() : 1;
+    for (size_t channel = 0; channel < channels; ++channel)
+    {
+      const size_t first = input_.get_spin_resolved() ? species_offsets_[channel] : 0;
+      const size_t last = input_.get_spin_resolved() ? species_offsets_[channel + 1] : num_particles_;
+      contract(first, last, nk, nofK.data());
+      for (size_t k = 0; k < nk; ++k)
+      {
+        const auto value = weight * norm_nofK * nofK[k];
+        data_[begin + k] += value;
+        if (input_.get_spin_resolved())
+          data_[(channel + 1) * kPoints.size() + begin + k] += value;
+      }
+    }
   }
 }
-
-
+void MomentumDistribution::accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
+                                      const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>&,
+                                      RandomBase<FullPrecRealType>& rng)
+{
+  if (walkers.size() != psets.size() || walkers.size() != wfns.size())
+    throw UniformCommunicateError("MomentumDistribution: inconsistent walker, ParticleSet or wavefunction counts");
+  for (size_t iw = 0; iw < walkers.size(); ++iw)
+  {
+    auto& particles = psets[iw].get();
+    validateParticles(particles);
+    auto& psi = wfns[iw].get();
+    // A spinor orbital depends on the spin of the electron being moved. The
+    // all-to-one shortcut evaluates a single orbital vector and cannot retain
+    // distinct electron spins. Table-method CI also lacks that shortcut.
+    const bool individual_ratios = particles.isSpinor() ||
+        std::any_of(psi.getOrbitals().begin(), psi.getOrbitals().end(), [](const auto& component) {
+          return component->getClassName() == "MultiSlaterDetTableMethod";
+        });
+    for (size_t s = 0; s < vPos.size(); ++s)
+    {
+      PosType reduced;
+      for (int d = 0; d < 3; ++d)
+        reduced[d] = rng();
+      // Phases use this same stored native position, including its mixed-precision rounding.
+      vPos[s] = lattice.toCart(reduced);
+      if (individual_ratios)
+        for (size_t p = 0; p < num_particles_; ++p)
+        {
+          particles.makeMoveWithSpin(p, vPos[s] - particles.R[p], 0);
+          psi_ratios[p] = psi.calcRatio(particles, p);
+          psi.rejectMove(p);
+          particles.rejectMove(p);
+        }
+      else
+      {
+        particles.makeVirtualMoves(vPos[s]);
+        psi.evaluateRatiosAlltoOne(particles, psi_ratios);
+      }
+      for (size_t p = 0; p < num_particles_; ++p)
+        psi_ratios_all(p, s) = psi_ratios[p];
+    }
+    const Real weight = walkers[iw].get().Weight;
+    evaluateMomentum(particles, weight);
+    walkers_weight_ += weight;
+  }
+}
+void MomentumDistribution::collect(const RefVector<OperatorEstBase>& estimators)
+{
+  if (data_locality_ != DataLocality::crowd)
+    throw std::runtime_error("MomentumDistribution: collection requires crowd storage");
+  OperatorEstBase::collect(estimators);
+}
 void MomentumDistribution::registerOperatorEstimator(hdf_archive& file)
 {
-  using namespace std::string_literals;
-  //descriptor for the data, 1-D data
-  std::vector<int> ng(1);
-  //add nofk
-  ng[0] = nofK.size();
-  h5desc_.push_back({{"nofk"s}});
-  auto& h5o = h5desc_.back();
-  //h5o.set_dimensions(ng, my_index_);
-  h5o.set_dimensions(ng, 0); // JTK: doesn't seem right
-  h5o.addProperty(const_cast<std::vector<PosType>&>(kPoints), "kpoints", file);
-  h5o.addProperty(const_cast<std::vector<int>&>(kWeights), "kweights", file);
+  h5desc_.clear();
+  h5desc_.push_back({{my_name_}});
+  auto& total = h5desc_.back();
+  total.set_dimensions({static_cast<int>(kPoints.size())}, 0);
+  total.addProperty(kPoints, "kpoints", file);
+  total.addProperty(kWeights, "kweights", file);
+  file.push(my_name_, true);
+  std::string type = "MomentumDistribution";
+  std::string units = "inverse Bohr";
+  std::string normalization = "occupation per k; total=sum_species; no particle or volume division";
+  std::string convention = "Re[exp(+i k.(r_i-r')) Psi_i(r')/Psi], k=G+twist, uniform cell samples";
+  auto integer_vectors = grid_->integers;
+  auto twist_copy = twist;
+  file.write(type, "type");
+  file.write(units, "kpoint_units");
+  file.write(normalization, "normalization");
+  file.write(convention, "phase_convention");
+  file.write(integer_vectors, "integer_vectors");
+  file.write(twist_copy, "twist");
+  if (!populations_.empty())
+  {
+    file.write(species_names_, "species_names");
+    file.write(populations_, "species_populations");
+  }
+  file.pop();
+  if (input_.get_spin_resolved())
+    for (size_t species = 0; species < populations_.size(); ++species)
+    {
+      // Indexed paths cannot collide with species names or metadata.
+      h5desc_.emplace_back(hdf_path(my_name_) / "species" / std::to_string(species));
+      h5desc_.back().set_dimensions({static_cast<int>(kPoints.size())}, (species + 1) * kPoints.size());
+    }
 }
-
-
 } // namespace qmcplusplus

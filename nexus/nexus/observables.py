@@ -1115,7 +1115,7 @@ MomentumDistributionDFT.define_attributes(
 
 
 class MomentumDistributionQMC(MomentumDistribution):
-    def read_stat_h5(self,*files,equil=0,savefile=None):
+    def read_stat_h5(self,*files,equil=0,savefile=None,name=None):
 
         save = False
         if savefile is not None:
@@ -1130,9 +1130,8 @@ class MomentumDistributionQMC(MomentumDistribution):
         #end if
 
         vlog('\nReading n(k) data from stat.h5 files',time=True)
-        k   = []
-        nk  = []
-        nke = []
+        collected = obj()
+        expected_channels = None
         if len(files)==1 and isinstance(files[0],(list,tuple)):
             files = files[0]
         #end if
@@ -1145,25 +1144,51 @@ class MomentumDistributionQMC(MomentumDistribution):
             #end if
             vlog('Processing n(k) data from stat.h5 file',n=1,time=True)
             vlog(f'filename = {stat.filepath}',n=2)
-            group = stat.observable_groups(self,single=True)
-
+            group = stat.observable_groups(self,single=True,name=name)
+            if group is None:
+                raise ValueError(f'Momentum distribution {name!r} was not found in {stat.filepath}')
+            #end if
             kpoints = np.array(group['kpoints'])
-            nofk    = np.array(group['value'])
-
-            nk_mean,nk_var,nk_error,nk_kappa = simstats(nofk[equil:],dim=0)
-
-            k.extend(kpoints)
-            nk.extend(nk_mean)
-            nke.extend(nk_error)
+            channels = obj(tot=np.array(group['value']))
+            if 'species' in group:
+                names = [n.decode() if isinstance(n,bytes) else str(n)
+                         for n in group['species_names'][()]]
+                for index,channel in group['species'].items():
+                    species_name = names[int(index)]
+                    label = {'up':'u','down':'d'}.get(species_name,species_name)
+                    if label in ('tot','pol') or label in channels:
+                        raise ValueError(f'Ambiguous momentum species label {species_name!r}')
+                    #end if
+                    channels[label] = np.array(channel['value'])
+                #end for
+                if 'u' in channels and 'd' in channels:
+                    # Form block differences first, retaining covariance in the error.
+                    channels.pol = channels.u - channels.d
+                #end if
+            #end if
+            if expected_channels is None:
+                expected_channels = set(channels.keys())
+            elif expected_channels != set(channels.keys()):
+                raise ValueError('Momentum files have inconsistent species channels')
+            #end if
+            for label,values in channels.items():
+                if values.ndim!=2 or values.shape[1]!=len(kpoints) or not 0<=equil<len(values):
+                    raise ValueError('Invalid momentum block shape or equilibration count')
+                #end if
+                nk_mean,nk_var,nk_error,nk_kappa = simstats(values[equil:],dim=0)
+                if label not in collected:
+                    collected[label] = obj(k=[],nk=[],nk_err=[])
+                #end if
+                collected[label].k.extend(kpoints)
+                collected[label].nk.extend(nk_mean)
+                collected[label].nk_err.extend(nk_error)
+            #end for
         #end for
         vlog('Converting concatenated lists to arrays',n=1,time=True)
-        data = obj(
-            tot = obj(
-                k      = np.array(k),
-                nk     = np.array(nk),
-                nk_err = np.array(nke),
-                )
-            )
+        data = obj()
+        for label,values in collected.items():
+            data[label] = obj(**{key:np.array(value) for key,value in values.items()})
+        #end for
         self.set_attribute('raw',data)
 
         if save:
@@ -1593,17 +1618,30 @@ class StatFile(DevBase):
             if name in self.scalars:
                 continue
             #end if
-            # Identify observable type by name, for now
-            for alias,observable in self.observable_aliases.items():
-                cond_name  = self.condense_name(name)
-                cond_alias = self.condense_name(alias)
-                if cond_name.startswith(cond_alias):
-                    if observable not in observable_groups:
-                        observable_groups[observable] = obj()
-                    #end if
-                    observable_groups[observable][name] = group
+            identified = None
+            if isinstance(group,h5py.Group) and 'type' in group:
+                value = group['type'][()]
+                if isinstance(value,bytes):
+                    value = value.decode()
                 #end if
-            #end for
+                if self.condense_name(str(value))=='momentumdistribution':
+                    identified = 'momentum_distribution'
+                #end if
+            #end if
+            if identified is None:
+                for alias,observable in self.observable_aliases.items():
+                    if self.condense_name(name).startswith(self.condense_name(alias)):
+                        identified = observable
+                        break
+                    #end if
+                #end for
+            #end if
+            if identified is not None:
+                if identified not in observable_groups:
+                    observable_groups[identified] = obj()
+                #end if
+                observable_groups[identified][name] = group
+            #end if
         #end for
         if isinstance(observables,str):
             if observables=='all':
@@ -1624,7 +1662,7 @@ class StatFile(DevBase):
     #end def condenst_name
 
 
-    def observable_groups(self,observable,*,single=False):
+    def observable_groups(self,observable,*,single=False,name=None):
         if inspect.isclass(observable):
             observable = observable.__name__
         elif isinstance(observable,Observable):
@@ -1638,6 +1676,12 @@ class StatFile(DevBase):
             if observable in self:
                 groups = self[observable]
             #end if
+        #end if
+        if name is not None and groups is not None:
+            if name not in groups:
+                raise ValueError(f'Observable group {name!r} was not found; available: {sorted(groups.keys())}')
+            #end if
+            return groups[name]
         #end if
         if single and groups is not None:
             if len(groups)==1:

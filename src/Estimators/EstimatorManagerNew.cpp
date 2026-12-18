@@ -107,8 +107,7 @@ void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
 {
   for (auto& est_input : emi.get_estimator_inputs())
     if (!(createEstimator<SpinDensityInput>(est_input, pset.getLattice(), pset.getSpeciesSet()) ||
-          createEstimator<MomentumDistributionInput>(est_input, pset.getTotalNum(), pset.getTwist(),
-                                                     pset.getLattice()) ||
+          createEstimator<MomentumDistributionInput>(est_input, pset) ||
           createEstimator<SelfHealingOverlapInput>(est_input, twf) ||
           createEstimator<OneBodyDensityMatricesInput>(est_input, pset.getLattice(), pset.getSpeciesSet(),
                                                        twf.getSPOMap(), pset) ||

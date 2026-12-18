@@ -1,134 +1,91 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-//
-// Copyright (c) 2025 QMCPACK developers.
-//
-// File developed by: Jaron T. Krogel, krogeljt@ornl.gov, Oak Ridge National Laboratory
-//                    Peter Doak, doakpw@ornl.gov, Oak Ridge National Laboratory
-//
-// File refactored from: MomentumEstimator.h
+// Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
-
 #ifndef QMCPLUSPLUS_MOMENTUMDISTRIBUTION_H
 #define QMCPLUSPLUS_MOMENTUMDISTRIBUTION_H
-#include <vector>
 
-#include "Configuration.h"
 #include "OperatorEstBase.h"
-#include "Containers/OhmmsPETE/TinyVector.h"
-
 #include "MomentumDistributionInput.h"
-
+#include "EstimatorKSpaceGrid.h"
+#include "Particle/LongRange/PhaseFactors1D.h"
 
 namespace qmcplusplus
 {
-namespace testing
-{
-class MomentumDistributionTests;
-}
-/** Class that collects momentum distribution of electrons
- *
+namespace testing { class MomentumDistributionTests; }
+
+/** Collinear momentum occupations, n(k)=sum_i <exp(ik.(r_i-r')) Psi_i(r')/Psi>/M.
+ * Uniform positions cover the simulation cell; no extra volume or population factor
+ * belongs in this occupation convention. Optional species channels sum to the total.
  */
 class MomentumDistribution : public OperatorEstBase
 {
 public:
-  using RealType    = QMCTraits::RealType;
-  using ComplexType = QMCTraits::ComplexType;
-  using ValueType   = QMCTraits::ValueType;
-  using PosType     = QMCTraits::PosType;
+  using RealType = QMCTraits::RealType;
+  using ValueType = QMCTraits::ValueType;
+  using PosType = QMCTraits::PosType;
+  using Real = QMCTraits::FullPrecRealType;
+  using Value = QMCTraits::FullPrecValueType;
+  using Complex = std::complex<Real>;
 
-  //data members set only during construction
-  ///input values
   const MomentumDistributionInput input_;
-  ///twist angle
   const PosType twist;
-  ///lattice vector
   const Lattice lattice;
-  ///normalization factor for n(k)
-  const RealType norm_nofK;
-  ///list of k-points in Cartesian Coordinates
-  std::vector<PosType> kPoints;
-  ///weight of k-points (make use of symmetry)
+  const Real norm_nofK;
+  std::vector<EstimatorKSpaceGrid::Position> kPoints;
   std::vector<int> kWeights;
 
-  /** @ingroup MomentumDistribution mutable data members
-   */
-  ///sample positions
-  std::vector<PosType> vPos;
-  ///wavefunction ratios
-  std::vector<ValueType> psi_ratios;
-  ///wavefunction ratios all samples
-  Matrix<ValueType> psi_ratios_all;
-  ///nofK internal
-  Vector<RealType> kdotp;
-  ///phases
-  VectorSoaContainer<RealType, 2> phases;
-  ///phases of vPos
-  std::vector<VectorSoaContainer<RealType, 2>> phases_vPos;
-  ///nofK
-  aligned_vector<RealType> nofK;
-
-public:
-  /** Constructor for MomentumDistributionInput
-   */
-  MomentumDistribution(MomentumDistributionInput&& mdi,
-                       size_t np,
-                       const PosType& twist,
-                       const Lattice& lattice,
-                       DataLocality dl = DataLocality::crowd);
-
-  /** Constructor used when spawing crowd clones
-   *  needs to be public so std::make_unique can call it.
-   *  Do not use directly unless you've really thought it through.
-   */
-  MomentumDistribution(const MomentumDistribution& md, DataLocality dl);
-
-  /** This allows us to allocate the necessary data for the DataLocality::queue
-   */
-  void startBlock(int steps) override;
-
-  /** standard interface
-   */
+  MomentumDistribution(MomentumDistributionInput&& input, const ParticleSet& particles,
+                       DataLocality locality = DataLocality::crowd);
+  // Compatibility constructor for total-only consumers without species metadata.
+  MomentumDistribution(MomentumDistributionInput&& input, size_t np, const PosType& twist,
+                       const Lattice& lattice, DataLocality locality = DataLocality::crowd);
+  MomentumDistribution(const MomentumDistribution& other, DataLocality locality);
+  void startBlock(int) override {}
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override;
-
-  /** accumulate 1 or more walkers of MomentumDistribution samples
-   */
-  void accumulate(const RefVector<MCPWalker>& walkers,
-                  const RefVector<ParticleSet>& psets,
-                  const RefVector<TrialWaveFunction>& wfns,
-                  const RefVector<QMCHamiltonian>& hams,
+  void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
+                  const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecRealType>& rng) override;
-
-  /** this allows the EstimatorManagerNew to reduce without needing to know the details
-   *  of MomentumDistribution's data.
-   *
-   *  can use base class default until crowd level MomentumDistribution
-   *  estimators don't have a copy of the density grid.
-   */
-  void collect(const RefVector<OperatorEstBase>& operator_estimators) override;
-
-  /** this allows the EstimatorManagerNew to reduce without needing to know the details
-   *  of MomentumDistribution's data.
-   *
-   *  can use base class default until crowd level MomentumDistribution estimators don't have a copy of the density grid.
-   */
-  //void collect(const OperatorEstBase&  oeb);
-
-  /** this gets us into the hdf5 file
-   *
-   *  Just parroting for now don't fully understand.
-   *, needs to be unraveled and simplified the hdf5 output is another
-   *  big state big coupling design.
-   */
+  void collect(const RefVector<OperatorEstBase>& estimators) override;
   void registerOperatorEstimator(hdf_archive& file) override;
+  const EstimatorKSpaceGrid& getGrid() const { return *grid_; }
 
 private:
-  MomentumDistribution(const MomentumDistribution& md) = default;
+  MomentumDistribution(MomentumDistributionInput&& input, size_t np, const PosType& twist,
+                       const Lattice& lattice, const ParticleSet* particles, DataLocality locality);
+  MomentumDistribution(const MomentumDistribution& other);
+  void allocate();
+  void computePhases(const PosType* positions, size_t count, size_t kbegin, size_t nk,
+                     Matrix<Real>& cosine, Matrix<Real>& sine);
+  void contract(size_t first, size_t last, size_t nk, Real* result);
+  void evaluateMomentum(const ParticleSet& particles, Real weight);
+  void validateParticles(const ParticleSet& particles) const;
 
+  static constexpr size_t k_tile = 64;
+  const size_t num_particles_;
+  std::shared_ptr<const EstimatorKSpaceGrid> grid_;
+  std::vector<std::string> species_names_;
+  std::vector<int> populations_;
+  std::vector<size_t> species_offsets_;
+  std::array<int, 3> max_m_{};
+  std::unique_ptr<PhaseFactors1D<3, 64, Real>> phase_tables_;
+  VectorSoaContainer<Real, 3> position_tile_;
+  std::vector<PosType> vPos;
+  std::vector<ValueType> psi_ratios;
+  Matrix<Value> psi_ratios_all; // [particle,sample], kept in full precision for contraction
+  Matrix<Real> particle_cos_, particle_sin_, sample_cos_, sample_sin_;
+#ifdef QMC_COMPLEX
+  Matrix<Complex> particle_complex_;
+#else
+  Matrix<Real> contraction_imag_;
+#endif
+  Matrix<Value> contraction_;
+  Vector<Real> nofK;
+  // Automatic selection is benchmarked separately; tests exercise both kernels.
+  enum class Kernel { automatic, direct, blas };
+  Kernel kernel_ = Kernel::automatic;
   friend class testing::MomentumDistributionTests;
 };
-
 } // namespace qmcplusplus
-
-#endif /* QMCPLUSPLUS_MOMENTUMDISTRIBUTION_H */
+#endif

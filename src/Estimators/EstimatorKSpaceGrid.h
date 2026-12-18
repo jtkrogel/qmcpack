@@ -95,6 +95,52 @@ public:
     return grid;
   }
 
+  // Directional cutoffs bound coefficients along the reciprocal cell axes:
+  // |n_d+twist_d| |b_d| <= cutoff_d. This is a parallelepiped, not a Cartesian box.
+  static EstimatorKSpaceGrid reciprocalBox(const Lattice& lattice, const Position& cutoffs,
+                                           const Position& twist = {})
+  {
+    validate(lattice, twist);
+    std::array<std::int64_t, 3> lower, upper;
+    std::size_t candidates = 1;
+    for (int d = 0; d < 3; ++d)
+    {
+      if (!qmcplusplus::isfinite(cutoffs[d]) || cutoffs[d] < 0)
+        throw UniformCommunicateError("Estimator k grid: directional cutoffs must be finite and nonnegative");
+      const Real reciprocal_length = 2 * M_PI * std::sqrt(dot(lattice.Gv[d], lattice.Gv[d]));
+      const Real bound = cutoffs[d] / reciprocal_length;
+      const Real margin = 16 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), bound);
+      const Real lo = std::ceil(-bound - twist[d] - margin);
+      const Real hi = std::floor(bound - twist[d] + margin);
+      if (!qmcplusplus::isfinite(lo) || !qmcplusplus::isfinite(hi) ||
+          lo < std::numeric_limits<int>::min() || hi > std::numeric_limits<int>::max())
+        throw UniformCommunicateError("Estimator k grid: directional integer extent is not representable");
+      if (hi < lo)
+        return {};
+      lower[d] = static_cast<std::int64_t>(lo);
+      upper[d] = static_cast<std::int64_t>(hi);
+      const std::size_t span = upper[d] - lower[d] + 1;
+      if (span > static_cast<std::size_t>(std::numeric_limits<int>::max()) / candidates)
+        throw UniformCommunicateError("Estimator k grid: directional candidate count exceeds supported integer range");
+      candidates *= span;
+    }
+    EstimatorKSpaceGrid grid;
+    grid.integers.reserve(candidates);
+    grid.cartesian.reserve(candidates);
+    for (std::int64_t i = lower[0]; i <= upper[0]; ++i)
+      for (std::int64_t j = lower[1]; j <= upper[1]; ++j)
+        for (std::int64_t k = lower[2]; k <= upper[2]; ++k)
+        {
+          const IntegerVector n{static_cast<int>(i), static_cast<int>(j), static_cast<int>(k)};
+          const Position q = lattice.k_cart(Position(n) + twist);
+          if (!qmcplusplus::isfinite(dot(q, q)))
+            throw UniformCommunicateError("Estimator k grid: directional Cartesian vector is not representable");
+          grid.integers.push_back(n);
+          grid.cartesian.push_back(q);
+        }
+    return grid;
+  }
+
   // Explicit points preserve the user's ordering, including any explicitly listed zero.
   static EstimatorKSpaceGrid explicitPoints(const Lattice& lattice,
                                            const std::vector<IntegerVector>& points,

@@ -1539,6 +1539,41 @@ analyzer. The compatibility backend retains its established ``spacegridN/value``
 paths and writes actual outside/point-ion block accumulators.
 
 
+Batched momentum distribution
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The CPU batched estimator accepts an independent reciprocal cutoff and optional
+collinear species channels::
+
+  <estimator type="MomentumDistribution" name="momentum" samples="40"
+             kmax="4.0" spin_resolved="yes"/>
+
+``samples`` must be positive. ``kmax`` is a Cartesian sphere radius in inverse
+Bohr. ``kmax0``, ``kmax1``, and ``kmax2`` instead bound the coefficients along
+the reciprocal cell vectors: ``abs(n_d+twist_d)*abs(b_d) <= kmax_d``.
+When sphere and directional cutoffs are both supplied, their union is used.
+Without a cutoff the radius is twice the polarized free-electron Fermi wavevector.
+The full simulation cell must be periodic. Empty requested grids are errors.
+The integer list includes zero when it satisfies the requested cutoff, and the
+wavefunction twist shifts every Cartesian point by the twist wavevector.
+
+The output is ``name/value[block,k]`` (default name ``nofk``), in occupations per
+k point with no additional division by particle count or volume. The estimator
+samples ``Re[exp(+i*k.(r_i-r')) * Psi_i(r')/Psi]`` uniformly over the simulation
+cell. ``spin_resolved=yes`` adds ``name/species/index/value[block,k]`` in the
+ParticleSet species order; these channels sum to the total, including fully
+polarized and empty-species cases. Species names and populations, Cartesian and
+integer k points, twist, units, and phase/normalization conventions are recorded.
+Total occupations also support spinor wavefunctions by keeping each electron's
+spin fixed during a spatial ratio. Species channels require a collinear state;
+noncollinear momentum spin matrices are outside this interface.
+
+Nexus ``MomentumDistributionQMC.read_stat_h5(...,name='momentum')`` selects a
+named instance. It detects the new type metadata and retains legacy ``nofk``
+loading. Multiple instances require an explicit name. Species blocks are loaded
+with their names (``up/down`` map to ``u/d``); ``pol`` is formed from the blockwise
+``u-d`` difference so its error retains covariance.
+
 Energy density estimator
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
