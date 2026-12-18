@@ -293,10 +293,10 @@ void MomentumDistribution::accumulate(const RefVector<MCPWalker>& walkers, const
     auto& psi = wfns[iw].get();
     // A spinor orbital depends on the spin of the electron being moved. The
     // all-to-one shortcut evaluates a single orbital vector and cannot retain
-    // distinct electron spins. Table-method CI also lacks that shortcut.
+    // distinct electron spins. CI/backflow components lack a valid shortcut too.
     const bool individual_ratios = particles.isSpinor() ||
         std::any_of(psi.getOrbitals().begin(), psi.getOrbitals().end(), [](const auto& component) {
-          return component->getClassName() == "MultiSlaterDetTableMethod";
+          return component->isMultiDet() || component->getClassName() == "SlaterDetWithBackflow";
         });
     for (size_t s = 0; s < vPos.size(); ++s)
     {

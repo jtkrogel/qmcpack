@@ -376,8 +376,9 @@ private:
 class MomentumProductState : public WaveFunctionComponent
 {
 public:
-  explicit MomentumProductState(bool spinor) : spinor_(spinor) {}
+  explicit MomentumProductState(bool spinor, bool multideterminant = false) : spinor_(spinor), multideterminant_(multideterminant) {}
   std::string getClassName() const override { return "MomentumProductState"; }
+  bool isMultiDet() const override { return multideterminant_; }
   ValueType orbital(const ParticleSet& p, const ParticleSet::PosType& r, double spin, int species) const
   {
     const double x = p.getLattice().toUnit(EstimatorKSpaceGrid::Position(r))[0] * 2 * M_PI;
@@ -396,6 +397,7 @@ public:
   void evaluateRatiosAlltoOne(ParticleSet& p, std::vector<ValueType>& ratios) override
   {
     REQUIRE_FALSE(spinor_);
+    REQUIRE_FALSE(multideterminant_);
     ++all_to_one_calls;
     for (int i = 0; i < p.getTotalNum(); ++i)
       ratios[i] = orbital(p, p.activeR(-1), p.spins[i], p.GroupID[i]) /
@@ -413,7 +415,7 @@ public:
   { return std::make_unique<MomentumProductState>(*this); }
   int all_to_one_calls = 0;
 private:
-  bool spinor_;
+  bool spinor_, multideterminant_;
 };
 }
 
@@ -628,4 +630,33 @@ TEST_CASE("MomentumDistribution kernel performance", "[.][momentum_benchmark]")
   }
 }
 
+
+TEST_CASE("MomentumDistribution selects per-particle ratios for CI components", "[estimators][momentum_analytic]")
+{
+  Lattice lattice;
+  lattice.BoxBConds = true;
+  lattice.R.diagonal(2 * M_PI);
+  lattice.reset();
+  SimulationCell cell(lattice);
+  ParticleSet particles(cell);
+  particles.create({1});
+  particles.getSpeciesSet().addSpecies("u");
+  particles.getSpeciesSet()(particles.getSpeciesSet().addAttribute("mass"), 0) = 1;
+  particles.resetGroups();
+  particles.R[0] = {0.3, 0.4, 0.2};
+  particles.update();
+  RuntimeOptions options;
+  TrialWaveFunction psi(options);
+  psi.addComponent(std::make_unique<MomentumProductState>(false, true));
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='MomentumDistribution' samples='3' kmax='1.1'/>"));
+  MomentumDistribution estimator(MomentumDistributionInput(doc.getRoot()), particles);
+  OperatorEstBase::MCPWalker walker(1);
+  walker.Weight = 1.25;
+  FakeRandom<double> rng;
+  REQUIRE_NOTHROW(estimator.accumulate({walker}, {particles}, {psi}, {}, rng));
+  for (size_t k = 0; k < estimator.kPoints.size(); ++k)
+    if (dot(estimator.kPoints[k], estimator.kPoints[k]) == 0)
+      CHECK(estimator.get_data()[k] == Approx(1.25));
+}
 } // namespace qmcplusplus
