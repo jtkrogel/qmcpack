@@ -165,9 +165,13 @@ void NEEnergyDensityEstimator::prepareGrids()
 {
   bool changed = !ion_bins_valid_;
   const auto& simulation = pset_dynamic_.getLattice();
+  changed = changed || cached_boundary_mode_ != simulation.SuperCellEnum;
   for (int i = 0; i < 3; ++i)
+  {
+    changed = changed || cached_boundary_axes_[i] != simulation.BoxBConds[i];
     for (int j = 0; j < 3; ++j)
       changed = changed || cached_simulation_cell_(i, j) != simulation.R(i, j);
+  }
   for (auto& grid : direct_grids_)
   {
     try { grid.bounds = grid.geometry.makeBounds(); }
@@ -180,6 +184,8 @@ void NEEnergyDensityEstimator::prepareGrids()
     }
   }
   cached_simulation_cell_ = simulation.R;
+  cached_boundary_mode_ = simulation.SuperCellEnum;
+  for (int d = 0; d < 3; ++d) cached_boundary_axes_[d] = simulation.BoxBConds[d];
   ion_bins_valid_ = true;
 }
 void NEEnergyDensityEstimator::accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
@@ -197,9 +203,15 @@ void NEEnergyDensityEstimator::accumulate(const RefVector<MCPWalker>& walkers, c
   {
     if (psets[walker].get().getTotalNum() != dynamic_count_)
       throw std::runtime_error("EnergyDensity: dynamic particle population changed");
+    const auto& current_cell = psets[walker].get().getLattice();
+    if (current_cell.SuperCellEnum != pset_dynamic_.getLattice().SuperCellEnum)
+      throw std::runtime_error("EnergyDensity: walker boundary mode differs from configured dynamic set");
+    for (int d = 0; d < 3; ++d)
+      if (current_cell.BoxBConds[d] != pset_dynamic_.getLattice().BoxBConds[d])
+        throw std::runtime_error("EnergyDensity: walker boundary axes differ from configured dynamic set");
     for (int i = 0; i < 3; ++i)
       for (int j = 0; j < 3; ++j)
-        if (psets[walker].get().getLattice().R(i, j) != pset_dynamic_.getLattice().R(i, j))
+        if (current_cell.R(i, j) != pset_dynamic_.getLattice().R(i, j))
           throw std::runtime_error("EnergyDensity: walker simulation cell differs from configured dynamic set");
   }
   if (!legacy_)
@@ -346,19 +358,43 @@ void NEEnergyDensityEstimator::collect(const RefVector<OperatorEstBase>& estimat
   for (const OperatorEstBase& erased : estimators)
   {
     const auto& crowd = dynamic_cast<const NEEnergyDensityEstimator&>(erased);
+    if (bool(legacy_) != bool(crowd.legacy_) || direct_grids_.size() != crowd.direct_grids_.size() ||
+        ion_values_.rows() != crowd.ion_values_.rows() || ion_values_.cols() != crowd.ion_values_.cols())
+      throw std::runtime_error("EnergyDensity: crowd backend or ion shape differs from rank layout");
+    for (std::size_t grid = 0; grid < direct_grids_.size(); ++grid)
+    {
+      if (direct_grids_[grid].name != crowd.direct_grids_[grid].name ||
+          direct_grids_[grid].values.rows() != crowd.direct_grids_[grid].values.rows())
+        throw std::runtime_error("EnergyDensity: crowd measurement grid differs from rank layout");
+      for (int d = 0; d < 3; ++d)
+        if (direct_grids_[grid].geometry.parameters().grid[d] != crowd.direct_grids_[grid].geometry.parameters().grid[d])
+          throw std::runtime_error("EnergyDensity: crowd grid dimensions differ from rank layout");
+    }
+    if (legacy_)
+    {
+      if (legacy_->grids.size() != crowd.legacy_->grids.size())
+        throw std::runtime_error("EnergyDensity: crowd compatibility grid count differs from rank layout");
+      for (std::size_t grid = 0; grid < legacy_->grids.size(); ++grid)
+        if (legacy_->grids[grid]->getDataVector().size() != crowd.legacy_->grids[grid]->getDataVector().size())
+          throw std::runtime_error("EnergyDensity: crowd compatibility grid shape differs from rank layout");
+    }
     if (crowd.sample_count_ > std::numeric_limits<std::uint64_t>::max() - collected_count)
       throw std::runtime_error("EnergyDensity: crowd measurement count sum exceeds uint64 range");
     collected_count += crowd.sample_count_;
   }
+  const auto add = [](auto& destination, const auto& source) {
+    auto* output = destination.data(); const auto* input = source.data();
+    for (std::size_t i = 0; i < destination.size(); ++i) output[i] += input[i];
+  };
   for (OperatorEstBase& erased : estimators)
   {
     const auto& crowd = dynamic_cast<NEEnergyDensityEstimator&>(erased);
-    outside_union_ += crowd.outside_union_;
-    ion_values_ += crowd.ion_values_;
+    add(outside_union_, crowd.outside_union_);
+    add(ion_values_, crowd.ion_values_);
     for (std::size_t i = 0; i < direct_grids_.size(); ++i)
     {
-      direct_grids_[i].values += crowd.direct_grids_[i].values;
-      direct_grids_[i].outside += crowd.direct_grids_[i].outside;
+      add(direct_grids_[i].values, crowd.direct_grids_[i].values);
+      add(direct_grids_[i].outside, crowd.direct_grids_[i].outside);
     }
     if (legacy_)
       for (std::size_t i = 0; i < legacy_->grids.size(); ++i)
@@ -374,12 +410,12 @@ void NEEnergyDensityEstimator::collect(const RefVector<OperatorEstBase>& estimat
 }
 void NEEnergyDensityEstimator::normalize(FullPrecReal inverse_weight)
 {
-  outside_union_ *= inverse_weight;
-  ion_values_ *= inverse_weight;
+  for (auto& value : outside_union_) value *= inverse_weight;
+  for (auto& value : ion_values_) value *= inverse_weight;
   for (auto& grid : direct_grids_)
   {
-    grid.values *= inverse_weight;
-    grid.outside *= inverse_weight;
+    for (auto& value : grid.values) value *= inverse_weight;
+    for (auto& value : grid.outside) value *= inverse_weight;
   }
   if (legacy_)
     for (auto& grid : legacy_->grids)

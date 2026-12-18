@@ -755,6 +755,10 @@ For example, in a mixed-precision run ``float(0.7)`` lies just below a cell face
 specified as double-precision ``0.7``. It remains on that side of the face.
 Commensurability tolerances account for double-precision cell arithmetic rather
 than the precision used to store particle coordinates.
+Ambiguous image translations retain the original stored position and integer
+image offsets when classifying a face. Transform-error bounds account for skew
+cells; a cell or coordinate range that prevents reliable image enumeration
+receives an explicit diagnostic.
 
 HDF output retains ``name/species/value`` block datasets and records grid shape,
 normalization, populations, ``coordinate_frame`` and ``geometry_role``. ``cell``

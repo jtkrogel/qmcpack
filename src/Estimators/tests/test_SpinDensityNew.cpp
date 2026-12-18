@@ -1101,4 +1101,158 @@ TEST_CASE("Folded geometry ordinary mapping and precise face costs", "[.][rectil
   }
 }
 
+TEST_CASE("Partial periodic grids retain stored coordinates before image search", "[estimators][rectilinear][affine_cache]")
+{
+  Lattice lattice; lattice.BoxBConds = true; lattice.R.diagonal(1); lattice.reset();
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>2 1 1</parameter>"
+      "<parameter name='cell'>.000001 0 0 0 1 0 0 0 1</parameter>"
+      "<parameter name='corner'>-.00000100000000000001 0 0</parameter></estimator>"));
+  RectilinearGrid grid(SpinDensityInput(doc.getRoot()), lattice);
+  const auto bounds = grid.makeBounds();
+  // This actual point is above the finite cell. Replacing its negative
+  // coordinate with a rounded unit-cell image incorrectly moves it inside.
+  CHECK_FALSE(grid.index({QMCTraits::RealType(-1e-30), 0.25, 0.25}, bounds));
+  CHECK(grid.index({-0.00000025, 0.25, 0.25}, bounds) == std::optional<std::size_t>(1));
+}
+
+TEST_CASE("Cached full-cell maps match explicit images and half-open boundaries", "[estimators][rectilinear][affine_cache]")
+{
+  for (const bool skew : {false, true})
+  for (const std::array<int, 3> periodic : {std::array<int, 3>{1, 1, 1}, {1, 0, 1}, {0, 0, 0}})
+  {
+    Lattice simulation;
+    for (int d = 0; d < 3; ++d) simulation.BoxBConds[d] = periodic[d];
+    simulation.R = Lattice::Tensor_t(1, skew ? 0.25 : 0, 0, 0, 1, skew ? 0.25 : 0, 0, 0, 1);
+    simulation.reset();
+    const RectilinearGrid::Position corner{0.25, 0.125, 0.25};
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString(std::string("<estimator type='SpinDensity'><parameter name='grid'>4 4 4</parameter>") +
+        "<parameter name='cell'>" + (skew ? "1 .25 0 0 1 .25 0 0 1" : "1 0 0 0 1 0 0 0 1") +
+        "</parameter><parameter name='corner'>.25 .125 .25</parameter></estimator>"));
+    RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
+    const auto fast = grid.makeBounds();
+    auto general = fast; general.direct_map = false; general.wrap_axes.fill(false);
+    for (const RectilinearGrid::Position local : {RectilinearGrid::Position(0.125, 0.375, 0.625),
+         {1.125, 0.375, 0.625}, {0.125, 1.375, 0.625}, {0.125, 0.375, -0.375},
+         {2.125, -1.625, 0.625}, {1, 0.375, 0.375}, {0, 0.375, 0.375}})
+    {
+      const auto point = corner + RectilinearGrid::Position(simulation.toCart(local));
+      bool inside = true; std::size_t expected = 0;
+      for (int d = 0; d < 3; ++d)
+      {
+        double coordinate = local[d];
+        if (periodic[d]) coordinate -= std::floor(coordinate);
+        else if (coordinate < 0 || coordinate >= 1) inside = false;
+        if (inside) expected += (d == 0 ? 16 : d == 1 ? 4 : 1) * int(4 * coordinate);
+      }
+      const auto reference = inside ? std::optional<std::size_t>(expected) : std::nullopt;
+      CHECK(grid.index(point, fast) == reference);
+      CHECK(grid.index(point, general) == reference);
+    }
+    for (const int side : {-1, 0, 1})
+    {
+      auto point = corner + RectilinearGrid::Position(simulation.toCart(RectilinearGrid::Position(1, 0.375, 0.375)));
+      const QMCTraits::RealType face = point[0];
+      point[0] = side < 0 ? std::nextafter(face, QMCTraits::RealType(0)) :
+                 side > 0 ? std::nextafter(face, QMCTraits::RealType(2)) : face;
+      const auto reference = side < 0 ? std::optional<std::size_t>(53) :
+          periodic[0] ? std::optional<std::size_t>(5) : std::nullopt;
+      CHECK(grid.index(point, fast) == reference);
+      CHECK(grid.index(point, general) == reference);
+    }
+  }
+}
+
+TEST_CASE("Affine bounds refresh current cells and rebound folded frames", "[estimators][rectilinear][affine_cache]")
+{
+  Lattice simulation; simulation.BoxBConds = true; simulation.R.diagonal(1); simulation.reset();
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>4 4 4</parameter>"
+      "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>0 0 0</parameter></estimator>"));
+  RectilinearGrid fixed(SpinDensityInput(doc.getRoot()), simulation);
+  CHECK(fixed.index({1.25, 0.25, 0.25}, fixed.makeBounds()) == std::optional<std::size_t>(21));
+  simulation.R.diagonal(2); simulation.reset();
+  CHECK_FALSE(fixed.index({1.25, 0.25, 0.25}, fixed.makeBounds()));
+  simulation.R.diagonal(1); simulation.BoxBConds[0] = false; simulation.reset();
+  CHECK_FALSE(fixed.index({1.25, 0.25, 0.25}, fixed.makeBounds()));
+  simulation.BoxBConds = true; simulation.R.diagonal(2); simulation.reset();
+  REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>4 4 4</parameter>"
+      "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>0 0 0</parameter>"
+      "<parameter name='folding'>yes</parameter></estimator>"));
+  RectilinearGrid folded(SpinDensityInput(doc.getRoot()), simulation);
+  Lattice expanded(simulation); expanded.R.diagonal(4); expanded.reset();
+  RectilinearGrid rebound(folded, expanded);
+  CHECK(folded.index({1.25, 0.25, 0.25}, folded.makeBounds()) == std::optional<std::size_t>(21));
+  CHECK(rebound.index({1.25, 0.25, 0.25}, rebound.makeBounds()) == std::optional<std::size_t>(32));
+}
+
+
+TEST_CASE("Periodic images preserve tiny stored displacements before clipping", "[estimators][rectilinear][affine_precision]")
+{
+  for (const bool skew : {false, true})
+  for (const bool upper : {false, true})
+  {
+    Lattice simulation; simulation.BoxBConds = true;
+    simulation.R = Lattice::Tensor_t(1, skew ? .25 : 0, 0, 0, 1, 0, 0, 0, 1); simulation.reset();
+    Libxml2Document doc;
+    const std::string cell = skew ? ".5 .125 0 0 1 0 0 0 1" : ".5 0 0 0 1 0 0 0 1";
+    const std::string corner = upper ? (skew ? "-1.5 -.375 0" : "-1.5 0 0") :
+                                      (skew ? "1 .25 0" : "1 0 0");
+    REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>2 1 1</parameter>"
+        "<parameter name='cell'>" + cell + "</parameter><parameter name='corner'>" + corner +
+        "</parameter></estimator>"));
+    RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
+    const auto bounds = grid.makeBounds();
+    const double tiny = QMCTraits::RealType(1e-30);
+    CHECK_FALSE(grid.index({upper ? tiny : -tiny, .25, .25}, bounds));
+    CHECK(grid.index({upper ? -tiny : tiny, .25, .25}, bounds) ==
+          std::optional<std::size_t>(upper ? 1 : 0));
+  }
+}
+
+TEST_CASE("Affine cancellation cannot move an exact internal bin face", "[estimators][rectilinear][affine_precision]")
+{
+  Lattice simulation; simulation.BoxBConds = false;
+  simulation.R = Lattice::Tensor_t(1, 0, 0, -1073741824., 3, 0, 0, 0, 1); simulation.reset();
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>12 3 1</parameter>"
+      "<parameter name='cell'>1 0 0 -1073741824 3 0 0 0 1</parameter>"
+      "<parameter name='corner'>0 0 0</parameter></estimator>"));
+  RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
+  const auto bounds = grid.makeBounds();
+  // Exactly u=(1/12,1/3,1/2). The computed inverse loses about 2e-8
+  // through cancellation although the final coordinate is near zero.
+  const RectilinearGrid::Position face{-357913941.25, 1, .5};
+  CHECK(grid.index(face, bounds) == std::optional<std::size_t>(4));
+  auto below=face, above=face;
+  below[0]=std::nextafter(face[0], -std::numeric_limits<double>::infinity());
+  above[0]=std::nextafter(face[0], std::numeric_limits<double>::infinity());
+  CHECK(grid.index(below, bounds) == std::optional<std::size_t>(1));
+  CHECK(grid.index(above, bounds) == std::optional<std::size_t>(4));
+}
+
+
+TEST_CASE("General image bounds include simulation-inverse cancellation", "[estimators][rectilinear][affine_precision]")
+{
+  Lattice simulation; simulation.BoxBConds = true;
+  simulation.R = Lattice::Tensor_t(1, 0, 0, -1073741824., 3, 0, 0, 0, 1); simulation.reset();
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>12 3 1</parameter>"
+      "<parameter name='cell'>.5 0 0 -536870912 1.5 0 0 0 .5</parameter>"
+      "<parameter name='corner'>0 0 0</parameter></estimator>"));
+  RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
+  const auto bounds = grid.makeBounds();
+  REQUIRE_FALSE(bounds.direct_map);
+  // Exact local u=(1/6,2/3,1/2); its left/right Cartesian neighbors
+  // must stay on their own sides even though the inverse loses precision.
+  const RectilinearGrid::Position face{-357913941.25, 1, .25};
+  CHECK(grid.index(face, bounds) == std::optional<std::size_t>(8));
+  auto below=face, above=face;
+  below[0]=std::nextafter(face[0], -std::numeric_limits<double>::infinity());
+  above[0]=std::nextafter(face[0], std::numeric_limits<double>::infinity());
+  CHECK(grid.index(below, bounds) == std::optional<std::size_t>(5));
+  CHECK(grid.index(above, bounds) == std::optional<std::size_t>(8));
+}
+
 } // namespace qmcplusplus

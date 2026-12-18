@@ -9,8 +9,10 @@
 
 namespace qmcplusplus
 {
-int RectilinearGrid::foldedBoundaryBin(const Lattice& cell, const Position& position, const Position& origin,
-                                      int axis, int bins)
+std::optional<int> RectilinearGrid::preciseBin(const Tensor<Real, 3>& cell, const Position& position,
+                                             const Position& origin, int axis, int bins, bool periodic,
+                                             const Tensor<Real, 3>* image_cell,
+                                             const std::array<std::int64_t, 3>* images)
 {
   // All inputs are finite doubles, hence exact binary rationals. Cramer's rule
   // resolves which side of a periodic face a stored point occupies, including
@@ -22,7 +24,7 @@ int RectilinearGrid::foldedBoundaryBin(const Lattice& cell, const Position& posi
   Matrix matrix;
   for (int i = 0; i < 3; ++i)
     for (int j = 0; j < 3; ++j)
-      matrix[i][j] = cell.R(i, j);
+      matrix[i][j] = cell(i, j);
   const auto determinant = [](const Matrix& a) -> Rational {
     return a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) -
            a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
@@ -30,13 +32,23 @@ int RectilinearGrid::foldedBoundaryBin(const Lattice& cell, const Position& posi
   };
   const Rational volume = determinant(matrix);
   if (volume == 0)
-    throw std::runtime_error("Rectilinear grid: singular folded cell in boundary classification");
+    throw std::runtime_error("Rectilinear grid: singular cell in boundary classification");
   for (int j = 0; j < 3; ++j)
+  {
     matrix[axis][j] = Rational(position[j]) - Rational(origin[j]);
+    if (images)
+      for (int i = 0; i < 3; ++i)
+        matrix[axis][j] += Rational((*images)[i]) * Rational((*image_cell)(i, j));
+  }
   const Rational coordinate = determinant(matrix) / volume;
   const Integer denominator = boost::multiprecision::denominator(coordinate);
-  Integer remainder = boost::multiprecision::numerator(coordinate) % denominator;
-  if (remainder < 0) remainder += denominator;
+  if (!periodic && (coordinate < 0 || coordinate >= 1)) return std::nullopt;
+  Integer remainder = boost::multiprecision::numerator(coordinate);
+  if (periodic)
+  {
+    remainder %= denominator;
+    if (remainder < 0) remainder += denominator;
+  }
   const Integer bin = remainder * bins / denominator;
   return bin.convert_to<int>();
 }

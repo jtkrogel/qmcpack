@@ -90,6 +90,8 @@ private:
   std::uint64_t sample_count_ = 0;
   bool ion_bins_valid_ = false;
   Tensor<FullPrecReal, 3> cached_simulation_cell_;
+  std::array<int, 3> cached_boundary_axes_{};
+  int cached_boundary_mode_ = 0;
   CrowdEnergyValues<Real> kinetic_values_, local_pot_values_, local_ion_pot_values_;
   std::vector<Vector<FullPrecReal>> reduced_kinetic_, reduced_potential_, reduced_ion_potential_;
   friend class testing::EnergyDensityAccess;

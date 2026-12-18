@@ -507,4 +507,57 @@ TEST_CASE("Direct EnergyDensity and isolated Cartesian compatibility throughput"
   }
 }
 
+TEST_CASE("EnergyDensity refreshes static-ion bins when only boundary axes change", "[estimators][energy_direct][affine_cache]")
+{
+  Lattice lattice; lattice.BoxBConds = true; lattice.R.diagonal(1); lattice.reset();
+  SimulationCell cell(lattice);
+  NEEnergyDensityEstimator::PSPool pool;
+  auto electrons = std::make_unique<ParticleSet>(cell);
+  electrons->setName("e"); electrons->create({2});
+  electrons->R = {{0.25, 0.5, 0.5}, {0.75, 0.5, 0.5}};
+  pool.emplace("e", std::move(electrons));
+  auto ions = std::make_unique<ParticleSet>(cell);
+  ions->setName("ion"); ions->create({1}); ions->R[0] = {1.25, 0.5, 0.5};
+  pool.emplace("ion", std::move(ions));
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' dynamic='e' static='ion'>" + full_grid + "</estimator>"));
+  NEEnergyDensityEstimator estimator(EnergyDensityInput(doc.getRoot()), pool);
+  auto& particles = *pool.at("e");
+  OperatorEstBase::MCPWalker walker(2); walker.Weight = 1;
+  FakeRandom<double> rng;
+  for (const bool periodic_x : {true, false, true})
+  {
+    cell.getLattice().BoxBConds[0] = periodic_x;
+    cell.getLattice().reset();
+    estimator.zero();
+    Access::kinetic(estimator, 0, {1, 2}); Access::potential(estimator, 0, {3, 4});
+    Access::ionPotential(estimator, 0, {5});
+    estimator.accumulate({walker}, {particles}, {}, {}, rng);
+    const auto& grid = Access::grid(estimator, 0);
+    CHECK(grid(0, 0) + grid(1, 0) == (periodic_x ? 3 : 2));
+    CHECK(grid(0, 2) + grid(1, 2) == (periodic_x ? 12 : 7));
+    CHECK(Access::outside(estimator)[0] == (periodic_x ? 0 : 1));
+    CHECK(Access::outside(estimator)[2] == (periodic_x ? 0 : 5));
+  }
+}
+
+TEST_CASE("EnergyDensity validates every crowd payload before collection", "[estimators][energy_direct][affine_cache]")
+{
+  auto pool = energyPool(); auto& particles = *pool.getParticleSet("e");
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' dynamic='e'>" + full_grid + "</estimator>"));
+  NEEnergyDensityEstimator rank(EnergyDensityInput(doc.getRoot()), pool.getPool());
+  auto good = rank.spawnCrowdClone();
+  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' dynamic='e'><parameter name='grid'>3 1 1</parameter>"
+      "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>0 0 0</parameter></estimator>"));
+  NEEnergyDensityEstimator bad(EnergyDensityInput(doc.getRoot()), pool.getPool());
+  OperatorEstBase::MCPWalker walker(2); walker.Weight = 1;
+  FakeRandom<double> rng; good->accumulate({walker}, {particles}, {}, {}, rng);
+  CHECK_THROWS_AS(rank.collect({*good, bad}), std::runtime_error);
+  CHECK(rank.get_walkers_weight() == 0); CHECK(rank.getSampleCount() == 0);
+  for (const auto value : Access::grid(rank, 0)) CHECK(value == 0);
+  CHECK(good->get_walkers_weight() == 1);
+  CHECK_NOTHROW(rank.collect({*good}));
+  CHECK(rank.get_walkers_weight() == 1); CHECK(rank.getSampleCount() == 1);
+}
 } // namespace qmcplusplus
