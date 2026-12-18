@@ -1620,12 +1620,17 @@ class StatFile(DevBase):
             #end if
             identified = None
             if isinstance(group,h5py.Group) and 'type' in group:
-                value = group['type'][()]
-                if isinstance(value,bytes):
-                    value = value.decode()
-                #end if
-                if self.condense_name(str(value))=='momentumdistribution':
-                    identified = 'momentum_distribution'
+                value = np.asarray(group['type'][()])
+                # hdf_archive writes strings as length-one arrays; h5py also
+                # permits scalar fixed/variable-length strings in older files.
+                if value.size==1:
+                    value = value.reshape(-1)[0]
+                    if isinstance(value,bytes):
+                        value = value.decode()
+                    #end if
+                    if isinstance(value,str) and self.condense_name(value)=='momentumdistribution':
+                        identified = 'momentum_distribution'
+                    #end if
                 #end if
             #end if
             if identified is None:

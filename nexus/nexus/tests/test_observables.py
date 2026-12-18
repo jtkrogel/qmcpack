@@ -349,7 +349,8 @@ def test_defined_attribute_base():
 #end def test_defined_attribute_base
 
 
-def test_momentum_named_species_and_legacy_reader(tmp_path):
+@pytest.mark.parametrize('type_layout',['scalar','fixed_array','variable_array'])
+def test_momentum_named_species_and_legacy_reader(tmp_path,type_layout):
     import h5py
     import numpy as np
     from ..observables import MomentumDistributionQMC, StatFile
@@ -361,7 +362,14 @@ def test_momentum_named_species_and_legacy_reader(tmp_path):
     with h5py.File(path,'w') as f:
         for name in ('custom','another'):
             g = f.create_group(name)
-            g['type'] = 'MomentumDistribution'
+            if type_layout=='scalar':
+                g['type'] = 'MomentumDistribution'
+            elif type_layout=='fixed_array':
+                # Actual C++ hdf_archive string output is a length-one array.
+                g['type'] = np.array([b'MomentumDistribution'])
+            else:
+                g['type'] = np.array(['MomentumDistribution'],dtype=h5py.string_dtype())
+            #end if
             g['kpoints'] = kpoints
             g['value'] = up+down
             g['species_names'] = np.array(['u','d'],dtype='S')
