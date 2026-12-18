@@ -420,6 +420,12 @@ void OneBodyDensityMatrices::writeProposalReference(hdf_archive& file) const
 void OneBodyDensityMatrices::allocate()
 {
   data_offsets_.assign(1, 0);
+  if (basis_first_.size() != species_sizes_.size())
+  {
+    basis_first_.resize(species_sizes_.size());
+    for (size_t s = 0; s < species_sizes_.size(); ++s)
+      basis_first_[s] = static_cast<size_t>(species_sizes_[s]) > samples_;
+  }
   for (size_t s = 0; s < species_sizes_.size(); ++s)
   {
     const size_t size = species_basis_[s] < 0 ? 0 : bases_[species_basis_[s]].size();
@@ -431,7 +437,17 @@ void OneBodyDensityMatrices::allocate()
     checkedProduct(species_sizes_[s], tile_);
     particle_basis_.emplace_back(species_sizes_[s], size);
     ratios_.emplace_back(species_sizes_[s], tile_);
-    integrated_basis_.emplace_back(species_sizes_[s], size);
+    if (basis_first_[s])
+    {
+      checkedProduct(size, tile_);
+      integrated_basis_.emplace_back();
+      projected_ratios_.emplace_back(size, tile_);
+    }
+    else
+    {
+      integrated_basis_.emplace_back(species_sizes_[s], size);
+      projected_ratios_.emplace_back();
+    }
     number_matrix_.emplace_back(size, size);
   }
   data_.assign(data_offsets_.back(), 0);
@@ -447,7 +463,7 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(const OneBodyDensityMatrices& oth
       center_(other.center_), rcorner_(other.rcorner_), volume_(other.volume_), metric_(other.metric_),
       basis_size_(other.basis_size_), bases_(other.bases_), species_basis_(other.species_basis_),
       species_sizes_(other.species_sizes_), species_firsts_(other.species_firsts_), species_names_(other.species_names_),
-      proposal_weights_(other.proposal_weights_)
+      proposal_weights_(other.proposal_weights_), basis_first_(other.basis_first_)
 {
   if (other.proposal_context_)
   {
@@ -739,7 +755,7 @@ void OneBodyDensityMatrices::evaluateMatrix(ParticleSet& particles, TrialWaveFun
     ScopedTimer timer(timers_.particle_basis);
     for (size_t s = 0; s < species_sizes_.size(); ++s)
     {
-      integrated_basis_[s] = FullPrecValue(0);
+      if (!basis_first_[s]) integrated_basis_[s] = FullPrecValue(0);
       if (species_sizes_[s] == 0 || species_basis_[s] < 0)
         continue;
       auto& basis = bases_[species_basis_[s]];
@@ -820,9 +836,21 @@ void OneBodyDensityMatrices::evaluateMatrix(ParticleSet& particles, TrialWaveFun
           continue;
         const auto& b = bases_[species_basis_[s]];
         const int size = b.size();
-        BLAS::gemm('N', 'N', size, species_sizes_[s], static_cast<int>(count), FullPrecValue(1),
-                   b.samples.data(), size, ratios_[s].data(), static_cast<int>(tile_), FullPrecValue(1),
-                   integrated_basis_[s].data(), size);
+        if (basis_first_[s])
+        {
+          // Row-major projected=F^T R, then number+=projected D. F and R
+          // already contain their required conjugations; use plain transpose.
+          BLAS::gemm('N', 'T', static_cast<int>(count), size, species_sizes_[s], FullPrecValue(1),
+                     ratios_[s].data(), static_cast<int>(tile_), particle_basis_[s].data(), size,
+                     FullPrecValue(0), projected_ratios_[s].data(), static_cast<int>(tile_));
+          BLAS::gemm('N', 'N', size, size, static_cast<int>(count), FullPrecValue(1),
+                     b.samples.data(), size, projected_ratios_[s].data(), static_cast<int>(tile_),
+                     FullPrecValue(begin == 0 ? 0 : 1), number_matrix_[s].data(), size);
+        }
+        else
+          BLAS::gemm('N', 'N', size, species_sizes_[s], static_cast<int>(count), FullPrecValue(1),
+                     b.samples.data(), size, ratios_[s].data(), static_cast<int>(tile_), FullPrecValue(1),
+                     integrated_basis_[s].data(), size);
       }
     }
   }
@@ -831,7 +859,10 @@ void OneBodyDensityMatrices::evaluateMatrix(ParticleSet& particles, TrialWaveFun
     for (size_t s = 0; s < species_sizes_.size(); ++s)
     {
       if (species_sizes_[s] > 0 && species_basis_[s] >= 0)
-        MatrixOperators::product_AtB(particle_basis_[s], integrated_basis_[s], number_matrix_[s]);
+      {
+        if (!basis_first_[s])
+          MatrixOperators::product_AtB(particle_basis_[s], integrated_basis_[s], number_matrix_[s]);
+      }
       else
         number_matrix_[s] = FullPrecValue(0);
     }

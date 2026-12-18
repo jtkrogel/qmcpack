@@ -1336,6 +1336,11 @@ collinear species correlations; continuous-spin matrix observables are not
 provided. Connected correlations can be formed from ensemble density means,
 without centering individual configurations.
 
+``writeionion="yes"`` also records static ``rhok_ion[species,k]`` number-density
+moments and ``sfk_ion_ion = |sum_species rhok_ion|^2``, with ion species names
+and populations. Charge-weighted combinations can be formed from the individual
+species density moments and the configured ionic charges.
+
 Static structure factor, ``SkAll``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

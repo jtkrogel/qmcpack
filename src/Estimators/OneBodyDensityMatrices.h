@@ -125,7 +125,10 @@ private:
   std::vector<std::string> species_names_;
   std::vector<size_t> data_offsets_;
   std::vector<Real> proposal_weights_;
-  std::vector<Matrix<FullPrecValue>> particle_basis_, ratios_, integrated_basis_, number_matrix_;
+  // Choose the association with the smaller species/sample dimension in the
+  // quadratic-basis product. Each crowd owns its bounded intermediate arrays.
+  std::vector<bool> basis_first_;
+  std::vector<Matrix<FullPrecValue>> particle_basis_, ratios_, integrated_basis_, projected_ratios_, number_matrix_;
   std::vector<Value> psi_ratios_;
   std::vector<Position> rsamples_;
   std::vector<Real> ssamples_, samples_weights_;

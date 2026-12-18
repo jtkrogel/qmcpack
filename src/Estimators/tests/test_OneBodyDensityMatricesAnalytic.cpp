@@ -5,6 +5,9 @@
 //////////////////////////////////////////////////////////////////////////////////////
 #include <catch2/catch_test_macros.hpp>
 #include "EstimatorBenchmark.h"
+#include "Concurrency/OpenMP.h"
+#include "Utilities/TimerManager.h"
+#include <exception>
 #include "Utilities/for_testing/Catch2Approx.h"
 #include "OneBodyDensityMatrices.h"
 #include "TrialWaveFunction.h"
@@ -59,16 +62,31 @@ public:
     estimator.particle_basis_.clear();
     estimator.ratios_.clear();
     estimator.integrated_basis_.clear();
+    estimator.projected_ratios_.clear();
     estimator.number_matrix_.clear();
     estimator.allocate();
   }
+  // mode -1 selects automatic dimensions; 0 retains corrected original
+  // particle-first association; 1 forces the independent basis-first path.
+  static void association(OneBodyDensityMatrices& estimator, int mode)
+  {
+    estimator.basis_first_.resize(estimator.species_sizes_.size());
+    for (size_t s = 0; s < estimator.species_sizes_.size(); ++s)
+      estimator.basis_first_[s] = estimator.species_sizes_[s] > 0 &&
+          (mode < 0 ? static_cast<size_t>(estimator.species_sizes_[s]) > estimator.samples_ : mode != 0);
+    tile(estimator, estimator.tile_);
+  }
+  static const auto& associations(const OneBodyDensityMatrices& estimator) { return estimator.basis_first_; }
+  static double productSeconds(const OneBodyDensityMatrices& estimator) { return estimator.timers_.products.get_total(); }
+  static void productTiming(OneBodyDensityMatrices& estimator, bool enabled)
+  { estimator.timers_.products.set_active_by_timer_threshold(enabled ? timer_level_fine : timer_level_none); }
   static size_t matrixAndSampleBytes(const OneBodyDensityMatrices& estimator)
   {
     size_t elements = 0;
     for (const auto& basis : estimator.bases_)
       elements += basis.samples.size();
     for (const auto* matrices : {&estimator.particle_basis_, &estimator.ratios_,
-                                 &estimator.integrated_basis_, &estimator.number_matrix_})
+                                 &estimator.integrated_basis_, &estimator.projected_ratios_, &estimator.number_matrix_})
       for (const auto& matrix : *matrices)
         elements += matrix.size();
     return elements * sizeof(OneBodyDensityMatrices::FullPrecValue) +
@@ -1220,8 +1238,9 @@ TEST_CASE("1RDM bounded matrix tiles versus corrected full-sample storage", "[.]
   // e9f78365 stored a particles-by-all-samples ratio matrix. The untiled
   // reference below retains that layout with the corrected current physics,
   // full precision, identical uniform samples and identical orbital calls.
-  const std::array<std::array<int, 3>, 5> shapes{{
-      {{8, 40, 8}}, {{64, 128, 32}}, {{256, 256, 64}}, {{1024, 1024, 128}}, {{4096, 4096, 128}}}};
+  const std::array<std::array<int, 3>, 9> shapes{{
+      {{8, 40, 8}}, {{64, 128, 32}}, {{256, 256, 64}}, {{1024, 1024, 128}}, {{4096, 4096, 128}},
+      {{256, 40, 128}}, {{1024, 40, 512}}, {{4096, 64, 512}}, {{256, 127, 128}}}};
   const char* selected_mode = std::getenv("QMC_ESTIMATOR_BENCH_MODE");
   const std::string mode = selected_mode ? selected_mode : "both";
   REQUIRE((mode == "both" || mode == "full" || mode == "tiled"));
@@ -1258,6 +1277,7 @@ TEST_CASE("1RDM bounded matrix tiles versus corrected full-sample storage", "[.]
       full = make_estimator(samples);
     if (mode != "full")
       tiled = make_estimator(tile_size);
+    if (full) Access::association(*full, 0); // Corrected untuned reference retains original R*D organization.
     RuntimeOptions options;
     TrialWaveFunction psi(options); // Unit ratios isolate estimator work from determinant algorithms.
     OperatorEstBase::MCPWalker walker(np);
@@ -1290,17 +1310,27 @@ TEST_CASE("1RDM bounded matrix tiles versus corrected full-sample storage", "[.]
       auto* estimator = untiled ? full.get() : tiled.get();
       if (!estimator)
         continue;
-      std::vector<double> times;
+      const bool prior_product_timing = getGlobalTimerManager().get_timer_threshold_string() == "fine";
+      Access::productTiming(*estimator, true);
+      std::vector<double> times, product_times;
       for (int repeat = 0; repeat < 7; ++repeat)
       {
+        const double product_start = Access::productSeconds(*estimator);
         const auto start = std::chrono::steady_clock::now();
         evaluate(*estimator);
         times.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        product_times.push_back(Access::productSeconds(*estimator) - product_start);
       }
+      Access::productTiming(*estimator, prior_product_timing);
       std::sort(times.begin(), times.end());
+      std::sort(product_times.begin(), product_times.end());
       std::cout << "OBDM_BENCH," << np << ',' << samples << ',' << basis_size << ','
                 << (untiled ? "corrected_full_sample" : "tiled" + std::to_string(tile_size)) << ',' << std::setprecision(9)
                 << times.front() << ',' << times[3] << ',' << times.back() << ','
+                << Access::matrixAndSampleBytes(*estimator) << '\n';
+      std::cout << "OBDM_PRODUCT_BENCH," << np << ',' << samples << ',' << basis_size << ','
+                << (untiled ? "corrected_particle_first" : "adaptive_association") << ',' << std::setprecision(9)
+                << product_times.front() << ',' << product_times[3] << ',' << product_times.back() << ','
                 << Access::matrixAndSampleBytes(*estimator) << '\n';
     }
   }
@@ -1366,5 +1396,194 @@ TEST_CASE("1RDM fixed proposal context memory with target distance tables", "[.]
     }
   }
 }
+
+
+TEST_CASE("1RDM contraction orders preserve weighted species entries and partial tiles", "[estimators][obdm_analytic][obdm_association]")
+{
+  for (const bool density : {false, true})
+  for (const bool swapped : {false, true})
+  for (const bool empty : {false, true})
+  for (const int order : {-1, 0, 1})
+  {
+    const double length = density ? 1 : 2 * M_PI;
+    const auto lattice = densityCell(length); const SimulationCell cell(lattice);
+    ParticleSet particles(cell);
+    const std::vector<std::string> names = swapped ? std::vector<std::string>{"d", "u"} :
+                                                    std::vector<std::string>{"u", "d"};
+    const std::vector<int> counts{9, empty ? 0 : 2};
+    densityParticles(particles, counts, names);
+    for (int p = 0; p < particles.getTotalNum(); ++p)
+      particles.R[p] = {QMCTraits::RealType(length * (.1 + .7 * p / (particles.getTotalNum() + 1))),
+                        QMCTraits::RealType(length * (.12 + .6 * (p % 3) / 4)), QMCTraits::RealType(.4 * length)};
+    ParticleSet moved(particles);
+    for (auto& position : moved.R) position += QMCTraits::PosType(.017 * length, .023 * length, 0);
+    particles.update(); moved.update();
+    SPOSet::SPOMap bases;
+    std::string xml = "<estimator type='OneBodyDensityMatrices' name='association'>";
+    for (int s = 0; s < 2; ++s)
+      if (counts[s])
+      {
+        const int size = names[s] == "u" ? 3 : 2, axis = names[s] == "u" ? 0 : 1;
+        bases.emplace(names[s], std::make_unique<DensityAnalyticSPO>(names[s], size, axis, s,
+            density ? DensityAnalyticSPO::Kind::polynomial : DensityAnalyticSPO::Kind::fourier));
+        xml += "<basis species='" + names[s] + "' sposets='" + names[s] + "'/>";
+      }
+    xml += "<parameter name='integrator'>" + std::string(density ? "density" : "uniform") +
+        "</parameter><parameter name='samples'>5</parameter><parameter name='warmup'>4</parameter>"
+        "<parameter name='timestep'>.02</parameter><parameter name='use_drift'>no</parameter></estimator>";
+    Libxml2Document doc; REQUIRE(doc.parseFromString(xml));
+    OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
+                                     particles.getSpeciesSet(), bases, particles);
+    Access::tile(estimator, 3); Access::association(estimator, order);
+    CHECK(Access::associations(estimator)[0] == (order != 0));
+    if (!empty) CHECK(Access::associations(estimator)[1] == (order > 0));
+    RuntimeOptions options; TrialWaveFunction psi(options);
+    OperatorEstBase::MCPWalker walker(particles.getTotalNum());
+    StdRandom<double> rng; rng.init(1367);
+    const auto orbital = [&](int species, int basis, const auto& position) -> std::complex<double> {
+      const double x = position[names[species] == "u" ? 0 : 1];
+      if (density) return species == 0 ? (basis == 0 ? 1 : std::sqrt(3.) * x) : std::sqrt(3.) * (1 - x);
+#ifdef QMC_COMPLEX
+      return std::polar(1., basis * x);
+#else
+      if (basis == 0) return 1;
+      const int frequency = (basis + 1) / 2;
+      return std::sqrt(2.) * (basis % 2 ? std::cos(frequency * x) : std::sin(frequency * x));
+#endif
+    };
+    bool variable_weights = false;
+    const double tolerance = std::is_same_v<QMCTraits::RealType, float> ? 5e-5 : 5e-10;
+    for (int block = 0; block < 2; ++block)
+    {
+      estimator.zero(); std::vector<double> expected(estimator.get_data().size(), 0);
+      for (int sample = 0; sample < 2; ++sample)
+      {
+        walker.Weight = sample == 0 ? .5 : 2.5;
+        auto& state = sample == 0 ? particles : moved;
+        estimator.accumulate({walker}, {state}, {psi}, {}, rng);
+        const auto& positions = Access::positions(estimator); const auto& weights = Access::weights(estimator);
+        variable_weights |= *std::max_element(weights.begin(), weights.end()) -
+                            *std::min_element(weights.begin(), weights.end()) > 1e-8;
+        std::size_t offset = 0, active = 0;
+        for (int s = 0; s < 2; ++s)
+          if (counts[s])
+          {
+            const int size = names[s] == "u" ? 3 : 2;
+            const auto norms = Access::norms(estimator, active++);
+            for (int row = 0; row < size; ++row)
+              for (int col = 0; col < size; ++col)
+              {
+                std::complex<double> value = 0;
+                // Independent explicit particle/sample contraction; unit
+                // wavefunction ratios leave the two orbital phases observable.
+                for (int particle = state.first(s); particle < state.last(s); ++particle)
+                  for (std::size_t m = 0; m < positions.size(); ++m)
+                    value += walker.Weight * weights[m] * norms[row] * norms[col] *
+                        std::conj(orbital(s, row, state.R[particle])) * orbital(s, col, positions[m]);
+                expected[offset++] += value.real();
+#ifdef QMC_COMPLEX
+                expected[offset++] += value.imag();
+#endif
+              }
+          }
+        REQUIRE(offset == expected.size());
+        for (std::size_t element = 0; element < expected.size(); ++element)
+          CHECK(estimator.get_data()[element] == Approx(expected[element]).epsilon(tolerance).margin(tolerance));
+      }
+      CHECK(estimator.get_walkers_weight() == 3);
+    }
+    if (density) CHECK(variable_weights);
+    auto clone = estimator.spawnCrowdClone();
+    CHECK(Access::associations(dynamic_cast<const OneBodyDensityMatrices&>(*clone)) == Access::associations(estimator));
+  }
+}
+
+TEST_CASE("1RDM basis-first workspaces remain independent in active OpenMP crowds", "[estimators][obdm_association]")
+{
+  const auto lattice = densityCell(2 * M_PI); const SimulationCell cell(lattice);
+  ParticleSet prototype(cell); densityParticles(prototype, {9, 2}, {"u", "d"}); prototype.update();
+  SPOSet::SPOMap bases;
+  bases.emplace("fourier", std::make_unique<DensityAnalyticSPO>("fourier", 3, 0, -1, DensityAnalyticSPO::Kind::fourier));
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='parallel_association'><parameter name='basis'>fourier</parameter>"
+      "<parameter name='integrator'>uniform</parameter><parameter name='samples'>5</parameter></estimator>"));
+  const int threads = std::min(4, omp_get_max_threads());
+  std::vector<std::unique_ptr<OneBodyDensityMatrices>> estimators;
+  std::vector<std::unique_ptr<ParticleSet>> states;
+  std::vector<std::unique_ptr<TrialWaveFunction>> wavefunctions;
+  std::vector<int> observed(threads, -1);
+  std::vector<std::exception_ptr> failures(threads);
+  RuntimeOptions options;
+  OneBodyDensityMatrices rank(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
+                              prototype.getSpeciesSet(), bases, prototype);
+  Access::tile(rank, 3);
+  estimators.reserve(threads);
+  for (int thread = 0; thread < threads; ++thread)
+  {
+    states.push_back(std::make_unique<ParticleSet>(prototype)); states.back()->update();
+    wavefunctions.push_back(std::make_unique<TrialWaveFunction>(options));
+    auto clone = rank.spawnCrowdClone();
+    estimators.emplace_back(static_cast<OneBodyDensityMatrices*>(clone.release()));
+  }
+#pragma omp parallel num_threads(threads)
+  {
+    const int thread = omp_get_thread_num();
+#pragma omp barrier
+    try
+    {
+      observed[thread] = thread;
+      StdRandom<double> rng; rng.init(945);
+      OperatorEstBase::MCPWalker walker(prototype.getTotalNum()); walker.Weight = 1.25;
+      estimators[thread]->accumulate({walker}, {*states[thread]}, {*wavefunctions[thread]}, {}, rng);
+    }
+    catch (...) { failures[thread] = std::current_exception(); }
+#pragma omp barrier
+  }
+  for (int thread = 0; thread < threads; ++thread)
+  {
+    CHECK(observed[thread] == thread);
+    if (failures[thread]) std::rethrow_exception(failures[thread]);
+    CHECK(Access::associations(*estimators[thread])[0]);
+    CHECK_FALSE(Access::associations(*estimators[thread])[1]);
+    CHECK(estimators[thread]->get_data() == estimators[0]->get_data());
+  }
+}
+
+
+#ifdef QMC_COMPLEX
+TEST_CASE("1RDM basis-first contraction preserves complex spin ratios", "[estimators][obdm_analytic][obdm_association]")
+{
+  for (const int order : {-1, 0, 1})
+  {
+    const auto lattice=densityCell(2); const SimulationCell cell(lattice);
+    ParticleSet particles(cell); densityParticles(particles, {9}, {"spinor"}); particles.setSpinor(true);
+    for (int p=0; p<9; ++p) particles.spins[p]=.13+.31*p;
+    const auto initial_spins=particles.spins;
+    SPOSet::SPOMap bases;
+    bases.emplace("spinor", std::make_unique<DensityAnalyticSPO>("spinor", 3, 0, 0, DensityAnalyticSPO::Kind::spinor));
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='spin_association'>"
+        "<parameter name='basis'>spinor</parameter><parameter name='integrator'>density</parameter>"
+        "<parameter name='normalized'>no</parameter><parameter name='normalization_points'>1</parameter>"
+        "<parameter name='samples'>5</parameter><parameter name='warmup'>4</parameter></estimator>"));
+    OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
+                                     particles.getSpeciesSet(), bases, particles);
+    Access::tile(estimator, 3); Access::association(estimator, order);
+    RuntimeOptions options; TrialWaveFunction psi(options); psi.addComponent(std::make_unique<DensitySpinProduct>());
+    OperatorEstBase::MCPWalker walker(9); walker.Weight=1.25;
+    StdRandom<double> rng; rng.init(6571);
+    estimator.accumulate({walker}, {particles}, {psi}, {}, rng);
+    const auto norms=Access::norms(estimator);
+    const double expected=walker.Weight*9*1.16*lattice.Volume*norms[0]*norms[0]*Access::spinIntegral(estimator);
+    const double tolerance=std::is_same_v<QMCTraits::RealType,float> ? 5e-5 : 2e-10;
+    for (std::size_t element=0; element<estimator.get_data().size(); element+=2)
+    {
+      CHECK(estimator.get_data()[element] == Approx(expected).epsilon(tolerance).margin(tolerance));
+      CHECK(estimator.get_data()[element+1] == Approx(0).margin(tolerance));
+    }
+    CHECK(particles.spins == initial_spins);
+  }
+}
+#endif
 
 } // namespace qmcplusplus
