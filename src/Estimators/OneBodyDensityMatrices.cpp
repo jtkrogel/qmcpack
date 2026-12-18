@@ -505,28 +505,41 @@ void OneBodyDensityMatrices::evaluateMatrix(ParticleSet& particles, TrialWaveFun
     }
     {
       ScopedTimer timer(timers_.ratios);
-      for (size_t m = 0; m < count; ++m)
+      if (individual_ratios)
       {
-        const auto r = QMCTraits::PosType(rsamples_[begin + m]);
-        if (individual_ratios)
-          for (size_t p = 0; p < psi_ratios_.size(); ++p)
-          {
-            const Real spin = is_spinor_ ? ssamples_[begin + m] : particles.spins[p];
-            particles.makeMoveWithSpin(p, r - particles.R[p], spin - particles.spins[p]);
-            psi_ratios_[p] = psi.calcRatio(particles, p);
-            psi.rejectMove(p);
-            particles.rejectMove(p);
-          }
-        else
+        // Prepare each CI/adjoint group after the driver's accepted moves.
+        // Rejected estimator moves preserve this cache across the complete tile.
+        for (size_t species = 0; species < species_sizes_.size(); ++species)
         {
-          particles.makeVirtualMoves(r);
-          psi.evaluateRatiosAlltoOne(particles, psi_ratios_);
+          if (species_sizes_[species] == 0)
+            continue;
+          psi.prepareGroup(particles, species);
+          for (size_t m = 0; m < count; ++m)
+          {
+            const auto r = QMCTraits::PosType(rsamples_[begin + m]);
+            for (int n = 0; n < species_sizes_[species]; ++n)
+            {
+              const int particle = species_firsts_[species] + n;
+              const Real spin = is_spinor_ ? ssamples_[begin + m] : particles.spins[particle];
+              particles.makeMoveWithSpin(particle, r - particles.R[particle], spin - particles.spins[particle]);
+              ratios_[species](n, m) = qmcplusplus::conj(FullPrecValue(psi.calcRatio(particles, particle))) *
+                  samples_weights_[begin + m];
+              psi.rejectMove(particle);
+              particles.rejectMove(particle);
+            }
+          }
         }
-        for (size_t s = 0; s < species_sizes_.size(); ++s)
-          for (int n = 0; n < species_sizes_[s]; ++n)
-            ratios_[s](n, m) = qmcplusplus::conj(FullPrecValue(psi_ratios_[species_firsts_[s] + n])) *
-                samples_weights_[begin + m];
       }
+      else
+        for (size_t m = 0; m < count; ++m)
+        {
+          particles.makeVirtualMoves(QMCTraits::PosType(rsamples_[begin + m]));
+          psi.evaluateRatiosAlltoOne(particles, psi_ratios_);
+          for (size_t species = 0; species < species_sizes_.size(); ++species)
+            for (int n = 0; n < species_sizes_[species]; ++n)
+              ratios_[species](n, m) = qmcplusplus::conj(FullPrecValue(psi_ratios_[species_firsts_[species] + n])) *
+                  samples_weights_[begin + m];
+        }
     }
     {
       ScopedTimer timer(timers_.products);

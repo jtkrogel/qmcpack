@@ -13,6 +13,12 @@
 #include "Utilities/StdRandom.h"
 #include "FakeRandom.h"
 #include <tuple>
+#include <fstream>
+#include <sstream>
+#include "MomentumDistribution.h"
+#include "Particle/ParticleSetPool.h"
+#include "WaveFunctionFactory.h"
+#include "Fermion/MultiSlaterDetBase.h"
 
 namespace qmcplusplus
 {
@@ -29,7 +35,9 @@ public:
     estimator.proposal(r, spin, q, drift, spin_drift, particles, true);
     return std::make_tuple(q, drift, spin_drift);
   }
-  static auto norms(const OneBodyDensityMatrices& estimator) { return estimator.bases_[0].norms; }
+  static auto norms(const OneBodyDensityMatrices& estimator, size_t basis = 0) { return estimator.bases_[basis].norms; }
+  static const auto& positions(const OneBodyDensityMatrices& estimator) { return estimator.rsamples_; }
+  static const auto& weights(const OneBodyDensityMatrices& estimator) { return estimator.samples_weights_; }
   static auto moves(const OneBodyDensityMatrices& estimator) { return estimator.nmoves_; }
   static double spinIntegral(const OneBodyDensityMatrices& estimator)
   {
@@ -64,7 +72,7 @@ namespace
 class DensityAnalyticSPO : public SPOSet
 {
 public:
-  enum class Kind { fourier, constant, polynomial, spinor };
+  enum class Kind { fourier, constant, polynomial, spinor, compact };
   DensityAnalyticSPO(std::string name, int size, int axis, int group, Kind kind)
       : SPOSet(name, size), axis_(axis), group_(group), kind_(kind)
   {}
@@ -101,6 +109,14 @@ private:
       spin[b] = 0;
       if (kind_ == Kind::constant)
         values[b] = 1;
+      else if (kind_ == Kind::compact)
+      {
+        const double local = x - (context_group == 0 ? 0 : 0.6);
+        const bool inside = local > 0 && local < 0.4;
+        values[b] = inside ? std::sqrt(5.0) * std::sin(M_PI * local / 0.4) : 0;
+        gradients[b][axis_] = inside ? std::sqrt(5.0) * (M_PI / 0.4) * std::cos(M_PI * local / 0.4) : 0;
+        laplacians[b] = inside ? ValueType(-std::pow(M_PI / 0.4, 2)) * values[b] : ValueType(0);
+      }
       else if (kind_ == Kind::polynomial)
       {
         if (context_group == 0)
@@ -471,4 +487,271 @@ TEST_CASE("1RDM spinor contraction matches the analytic spin integral", "[estima
   }
 }
 #endif
+
+
+TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap", "[estimators][obdm_analytic]")
+{
+  for (const bool normalized : {false, true})
+  for (const bool drift_enabled : {false, true})
+  {
+    const auto lattice = densityCell(1);
+    SimulationCell cell(lattice);
+    ParticleSet particles(cell);
+    densityParticles(particles, {1, 1}, {"u", "d"});
+    particles.R[0][0] = 0.2;
+    particles.R[1][0] = 0.8;
+    particles.update();
+    SPOSet::SPOMap bases;
+    bases.emplace("up", std::make_unique<DensityAnalyticSPO>("up", 1, 0, 0, DensityAnalyticSPO::Kind::compact));
+    bases.emplace("down", std::make_unique<DensityAnalyticSPO>("down", 1, 0, 1, DensityAnalyticSPO::Kind::compact));
+    Libxml2Document doc;
+    const std::string xml = std::string("<estimator type='OneBodyDensityMatrices' name='disjoint'>") +
+      "<basis species='u' sposets='up'/><basis species='d' sposets='down'/>"
+      "<parameter name='integrator'>density</parameter><parameter name='samples'>4096</parameter>"
+      "<parameter name='warmup'>128</parameter><parameter name='normalization_points'>20</parameter>"
+      "<parameter name='timestep'>0.08</parameter><parameter name='normalized'>" + (normalized ? "yes" : "no") +
+      "</parameter><parameter name='use_drift'>" + (drift_enabled ? "yes" : "no") + "</parameter></estimator>";
+    REQUIRE(doc.parseFromString(xml));
+    OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
+                                    particles.getSpeciesSet(), bases, particles);
+    const double tolerance = std::is_same_v<QMCTraits::RealType, float> ? 4e-6 : 1e-11;
+    CHECK(Access::norms(estimator, 0)[0] == Approx(1).margin(tolerance));
+    CHECK(Access::norms(estimator, 1)[0] == Approx(1).margin(tolerance));
+    const auto oracle = [](double x) {
+      const double local = x < 0.4 ? x : x > 0.6 ? x - 0.6 : 0;
+      return 0.05 + 0.95 * 2.5 * std::pow(std::sin(M_PI * local / 0.4), 2);
+    };
+    double integral = 0;
+    for (int point = 0; point < 200; ++point)
+    {
+      const double x = (point + 0.5) / 200;
+      const auto [q, drift, spin] = Access::proposal(estimator, particles, {x, 0.5, 0.5});
+      CHECK(q == Approx(oracle(x)).margin(tolerance));
+      integral += q / 200;
+    }
+    CHECK(integral == Approx(1).margin(tolerance));
+    const auto [gap_q, gap_drift, gap_spin] = Access::proposal(estimator, particles, {0.5, 0.5, 0.5});
+    CHECK(gap_q == Approx(0.05));
+    CHECK(dot(gap_drift, gap_drift) == 0);
+    RuntimeOptions options;
+    TrialWaveFunction psi(options);
+    OperatorEstBase::MCPWalker walker(2);
+    walker.Weight = 1;
+    StdRandom<double> rng;
+    rng.init(1197);
+    estimator.accumulate({walker}, {particles}, {psi}, {}, rng);
+    std::array<int, 3> visits{};
+    const auto& positions = Access::positions(estimator);
+    const auto& weights = Access::weights(estimator);
+    for (size_t sample = 0; sample < positions.size(); ++sample)
+    {
+      const double x = positions[sample][0];
+      CHECK(weights[sample] == Approx(1 / (positions.size() * oracle(x))).epsilon(tolerance));
+      ++visits[x < 0.4 ? 0 : x > 0.6 ? 1 : 2];
+    }
+    // Check exploration and the known masses with a block estimate of sampling
+    // error: successive Metropolis samples are correlated across the low-density gap.
+    INFO("normalized=" << normalized << ", drift=" << drift_enabled);
+    constexpr size_t batch_size = 256, batches = 16;
+    for (int region = 0; region < 3; ++region)
+    {
+      CHECK(visits[region] > 0);
+      const double mean = double(visits[region]) / positions.size();
+      double variance = 0;
+      for (size_t batch = 0; batch < batches; ++batch)
+      {
+        double count = 0;
+        for (size_t sample = batch * batch_size; sample < (batch + 1) * batch_size; ++sample)
+        {
+          const double x = positions[sample][0];
+          count += (x < 0.4 ? 0 : x > 0.6 ? 1 : 2) == region;
+        }
+        variance += std::pow(count / batch_size - mean, 2);
+      }
+      const double error = std::sqrt(variance / (batches * (batches - 1)));
+      CHECK(error < 0.2);
+      CHECK(std::abs(mean - (region == 2 ? 0.01 : 0.495)) < 6 * error + 1.0 / positions.size());
+    }
+  }
+}
+
+TEST_CASE("Density and momentum ratios prepare real multideterminant spin groups", "[estimators][ci_estimator_ratios]")
+{
+  using Complex = std::complex<double>;
+  for (const std::string algorithm : {"table_method", "precomputed_table_method", "adjoint"})
+  {
+    INFO("multideterminant algorithm: " << algorithm);
+    ParticleSetPool pool(*OHMMS::Controller);
+    pool.createSimulationCellByLattice(densityCell(6));
+    auto ions = std::make_unique<ParticleSet>(pool.getSimulationCell());
+    ions->setName("ion0");
+    ions->create({1});
+    ions->getSpeciesSet().addSpecies("Be");
+    ions->getSpeciesSet()(ions->getSpeciesSet().addAttribute("charge"), 0) = 4;
+    ions->R[0] = {0, 0, 0};
+    ions->update();
+    pool.addParticleSet(std::move(ions));
+    auto owner = std::make_unique<ParticleSet>(pool.getSimulationCell());
+    auto& particles = *owner;
+    particles.setName("e");
+    densityParticles(particles, {2, 2}, {"u", "d"});
+    particles.R = {{0.5, 0.1, 0.2}, {-0.7, 0.4, 0.6}, {0.9, -0.2, 0.3}, {-0.2, -0.3, 1.2}};
+    particles.update();
+    pool.addParticleSet(std::move(owner));
+    std::ifstream input("rot_multi_2det_Be_STO.wfnoj.xml");
+    REQUIRE(input.good());
+    std::ostringstream text;
+    text << input.rdbuf();
+    Libxml2Document document;
+    REQUIRE(document.parseFromString(text.str()));
+    xmlNodePtr wavefunction = document.getRoot()->children;
+    while (wavefunction && !xmlStrEqual(wavefunction->name, BAD_CAST "wavefunction"))
+      wavefunction = wavefunction->next;
+    REQUIRE(wavefunction);
+    for (xmlNodePtr set = wavefunction->children; set; set = set->next)
+      if (xmlStrEqual(set->name, BAD_CAST "determinantset"))
+        for (xmlNodePtr msd = set->children; msd; msd = msd->next)
+          if (xmlStrEqual(msd->name, BAD_CAST "multideterminant"))
+          {
+            xmlSetProp(msd, BAD_CAST "algorithm", BAD_CAST algorithm.c_str());
+            xmlSetProp(msd, BAD_CAST "optimize", BAD_CAST "no");
+#ifdef QMC_COMPLEX
+            for (xmlNodePtr list = msd->children; list; list = list->next)
+              if (xmlStrEqual(list->name, BAD_CAST "detlist"))
+                for (xmlNodePtr ci = list->children; ci; ci = ci->next)
+                  if (xmlStrEqual(ci->name, BAD_CAST "ci"))
+                  {
+                    xmlChar* id = xmlGetProp(ci, BAD_CAST "id");
+                    if (id && xmlStrEqual(id, BAD_CAST "CI1"))
+                      xmlSetProp(ci, BAD_CAST "coeff_imag", BAD_CAST "0.2");
+                    xmlFree(id);
+                  }
+#endif
+          }
+    WaveFunctionFactory factory(particles, pool.getPool(), *OHMMS::Controller);
+    RuntimeOptions runtime;
+    auto psi = factory.buildTWF(wavefunction, runtime);
+    auto& spo = const_cast<SPOSet&>(psi->getSPOSet("rot-spo-up"));
+    particles.update();
+    psi->evaluateLog(particles);
+    const auto coefficients = psi->findMSD()[0].get().getLinearExpansionCoefs();
+    REQUIRE(coefficients.size() == 2);
+    const auto expansion = [&](const Matrix<Complex>& values) {
+      Complex total = 0;
+      for (int determinant = 0; determinant < 2; ++determinant)
+      {
+        const int b = determinant + 1;
+        total += Complex(coefficients[determinant]) *
+            (values(0, 0) * values(1, b) - values(0, b) * values(1, 0)) *
+            (values(2, 0) * values(3, b) - values(2, b) * values(3, 0));
+      }
+      return total;
+    };
+    SPOSet::SPOMap bases;
+    bases.emplace("constant", std::make_unique<DensityAnalyticSPO>("constant", 1, 0, -1,
+                                                                  DensityAnalyticSPO::Kind::constant));
+    Libxml2Document rdm_input, momentum_input;
+    REQUIRE(rdm_input.parseFromString("<estimator type='OneBodyDensityMatrices' name='ci_rdm'>"
+      "<parameter name='basis'>constant</parameter><parameter name='integrator'>uniform</parameter>"
+      "<parameter name='samples'>65</parameter></estimator>"));
+    REQUIRE(momentum_input.parseFromString("<estimator type='MomentumDistribution' name='ci_momentum' "
+      "spin_resolved='yes' samples='3' kmax='2'/>"));
+    OneBodyDensityMatrices rdm(OneBodyDensityMatricesInput(rdm_input.getRoot()), particles.getLattice(),
+                              particles.getSpeciesSet(), bases, particles);
+    MomentumDistribution momentum(MomentumDistributionInput(momentum_input.getRoot()), particles);
+    FakeRandom<double> rng;
+    rng.set_value(0.137);
+    const ParticleSet::PosType sampled = particles.getLattice().toCart(ParticleSet::PosType(0.137));
+    const double tolerance = std::is_same_v<QMCTraits::RealType, float> ? 3e-4 : 2e-9;
+    for (int block = 0; block < 6; ++block)
+    {
+      // An accepted down move makes up-group precomputed/adjoint caches stale.
+      psi->prepareGroup(particles, 1);
+      particles.makeMove(3, {0.11, -0.03, 0.02});
+      psi->calcRatio(particles, 3);
+      psi->acceptMove(particles, 3);
+      particles.acceptMove(3);
+      const auto saved_positions = particles.R;
+      const double saved_log = psi->getLogPsi(), saved_phase = psi->getPhase();
+      Matrix<Complex> values(4, spo.getOrbitalSetSize());
+      SPOSet::ValueVector row(spo.getOrbitalSetSize());
+      for (int particle = 0; particle < 4; ++particle)
+      {
+        particles.makeMove(particle, ParticleSet::PosType(0));
+        spo.evaluateValue(particles, particle, row);
+        particles.rejectMove(particle);
+        for (int b = 0; b < row.size(); ++b)
+          values(particle, b) = row[b];
+      }
+      const auto denominator = expansion(values);
+      REQUIRE(std::abs(denominator) > 1e-12);
+      std::array<Complex, 4> expected_ratios;
+      for (int particle = 0; particle < 4; ++particle)
+      {
+        auto replaced = values;
+        particles.makeMove(particle, sampled - particles.R[particle]);
+        spo.evaluateValue(particles, particle, row);
+        particles.rejectMove(particle);
+        for (int b = 0; b < row.size(); ++b)
+          replaced(particle, b) = row[b];
+        expected_ratios[particle] = expansion(replaced) / denominator;
+      }
+      OperatorEstBase::MCPWalker walker(4);
+      walker.Weight = 1.25;
+      if (block % 2 == 0)
+      {
+        rdm.zero();
+        rdm.accumulate({walker}, {particles}, {*psi}, {}, rng);
+        rdm.normalize(1 / walker.Weight);
+        for (int species = 0; species < 2; ++species)
+        {
+          const auto expected = std::conj(expected_ratios[2 * species] + expected_ratios[2 * species + 1]);
+  #ifdef QMC_COMPLEX
+          CHECK(Complex(rdm.get_data()[2 * species], rdm.get_data()[2 * species + 1]) ==
+                ComplexApprox(expected).epsilon(tolerance));
+  #else
+          CHECK(rdm.get_data()[species] == Approx(expected.real()).epsilon(tolerance));
+  #endif
+        }
+      }
+      else
+      {
+        momentum.zero();
+        momentum.accumulate({walker}, {particles}, {*psi}, {}, rng);
+        momentum.normalize(1 / walker.Weight);
+        const size_t nk = momentum.kPoints.size();
+        for (size_t k = 0; k < nk; ++k)
+        {
+          double total = 0;
+          for (int species = 0; species < 2; ++species)
+          {
+            double expected = 0;
+            for (int particle = 2 * species; particle < 2 * species + 2; ++particle)
+              expected += std::real(std::polar(1.0, dot(momentum.kPoints[k],
+                  EstimatorKSpaceGrid::Position(particles.R[particle] - sampled))) * expected_ratios[particle]);
+            CHECK(momentum.get_data()[(species + 1) * nk + k] == Approx(expected).margin(tolerance));
+            total += expected;
+          }
+          CHECK(momentum.get_data()[k] == Approx(total).margin(tolerance));
+        }
+      }
+      for (int particle = 0; particle < 4; ++particle)
+        for (int d = 0; d < 3; ++d)
+          CHECK(particles.R[particle][d] == saved_positions[particle][d]);
+      CHECK(psi->getLogPsi() == Approx(saved_log).margin(tolerance));
+      CHECK(psi->getPhase() == Approx(saved_phase).margin(tolerance));
+      // The next driver group can still evaluate ordinary rejected moves correctly.
+      for (int group = 0; group < 2; ++group)
+      {
+        psi->prepareGroup(particles, group);
+        const int particle = 2 * group;
+        particles.makeMove(particle, sampled - particles.R[particle]);
+        CHECK(Complex(psi->calcRatio(particles, particle)) == ComplexApprox(expected_ratios[particle]).epsilon(tolerance));
+        psi->rejectMove(particle);
+        particles.rejectMove(particle);
+      }
+    }
+  }
+}
+
 } // namespace qmcplusplus

@@ -298,29 +298,42 @@ void MomentumDistribution::accumulate(const RefVector<MCPWalker>& walkers, const
         std::any_of(psi.getOrbitals().begin(), psi.getOrbitals().end(), [](const auto& component) {
           return component->isMultiDet() || component->getClassName() == "SlaterDetWithBackflow";
         });
-    for (size_t s = 0; s < vPos.size(); ++s)
+    for (auto& position : vPos)
     {
       PosType reduced;
       for (int d = 0; d < 3; ++d)
         reduced[d] = rng();
-      // Phases use this same stored native position, including its mixed-precision rounding.
-      vPos[s] = lattice.toCart(reduced);
-      if (individual_ratios)
-        for (size_t p = 0; p < num_particles_; ++p)
-        {
-          particles.makeMoveWithSpin(p, vPos[s] - particles.R[p], 0);
-          psi_ratios[p] = psi.calcRatio(particles, p);
-          psi.rejectMove(p);
-          particles.rejectMove(p);
-        }
-      else
-      {
-        particles.makeVirtualMoves(vPos[s]);
-        psi.evaluateRatiosAlltoOne(particles, psi_ratios);
-      }
-      for (size_t p = 0; p < num_particles_; ++p)
-        psi_ratios_all(p, s) = psi_ratios[p];
+      // Phases use this same stored native position, including mixed-precision rounding.
+      position = lattice.toCart(reduced);
     }
+    if (individual_ratios)
+    {
+      // Accepted moves in another group invalidate precomputed CI/adjoint data.
+      // All estimator moves are rejected, so one preparation per group suffices
+      // for every sample of this unchanged physical walker.
+      for (int group = 0; group < particles.groups(); ++group)
+      {
+        if (particles.first(group) == particles.last(group))
+          continue;
+        psi.prepareGroup(particles, group);
+        for (size_t sample = 0; sample < vPos.size(); ++sample)
+          for (int particle = particles.first(group); particle < particles.last(group); ++particle)
+          {
+            particles.makeMoveWithSpin(particle, vPos[sample] - particles.R[particle], 0);
+            psi_ratios_all(particle, sample) = psi.calcRatio(particles, particle);
+            psi.rejectMove(particle);
+            particles.rejectMove(particle);
+          }
+      }
+    }
+    else
+      for (size_t sample = 0; sample < vPos.size(); ++sample)
+      {
+        particles.makeVirtualMoves(vPos[sample]);
+        psi.evaluateRatiosAlltoOne(particles, psi_ratios);
+        for (size_t particle = 0; particle < num_particles_; ++particle)
+          psi_ratios_all(particle, sample) = psi_ratios[particle];
+      }
     const Real weight = walkers[iw].get().Weight;
     evaluateMomentum(particles, weight);
     walkers_weight_ += weight;
