@@ -173,6 +173,9 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
   if (!input_.get_normalized())
   {
     ParticleSet scratch(particles);
+    // Cloned distance tables allocate their temporary move rows on update.
+    // Driver setup can supply a golden set whose newly added tables are unevaluated.
+    scratch.update();
     normalizeBasis(scratch);
   }
   allocate();

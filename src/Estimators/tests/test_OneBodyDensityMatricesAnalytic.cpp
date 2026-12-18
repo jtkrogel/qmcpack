@@ -489,6 +489,43 @@ TEST_CASE("1RDM spinor contraction matches the analytic spin integral", "[estima
 #endif
 
 
+TEST_CASE("1RDM numerical normalization initializes cloned distance tables", "[estimators][obdm_analytic]")
+{
+  const auto lattice = densityCell(2);
+  SimulationCell cell(lattice);
+  ParticleSet particles(cell), ions(cell);
+  particles.setName("e");
+  densityParticles(particles, {1, 1}, {"u", "d"});
+  ions.setName("ion0");
+  ions.create({1});
+  ions.R[0] = {0, 0, 0};
+  ions.update();
+  // Match driver construction: a new table can be added after the golden update.
+  particles.addTable(ions);
+  const auto original = particles.R;
+  SPOSet::SPOMap bases;
+  bases.emplace("constant", std::make_unique<DensityAnalyticSPO>("constant", 1, 0, -1,
+                                                                DensityAnalyticSPO::Kind::constant));
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='norm_tables'>"
+      "<parameter name='basis'>constant</parameter><parameter name='normalized'>no</parameter>"
+      "<parameter name='normalization_points'>2</parameter><parameter name='points'>2</parameter></estimator>"));
+  OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
+                                  particles.getSpeciesSet(), bases, particles);
+  CHECK(Access::norms(estimator)[0] == Approx(1 / std::sqrt(lattice.Volume)));
+  for (int p = 0; p < particles.getTotalNum(); ++p)
+    for (int d = 0; d < 3; ++d)
+      CHECK(particles.R[p][d] == original[p][d]);
+  particles.update();
+  RuntimeOptions options;
+  TrialWaveFunction psi(options);
+  OperatorEstBase::MCPWalker walker(2);
+  walker.Weight = 1;
+  FakeRandom<double> rng;
+  CHECK_NOTHROW(estimator.accumulate({walker}, {particles}, {psi}, {}, rng));
+  CHECK(estimator.get_data()[0] == Approx(1));
+}
+
 TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap", "[estimators][obdm_analytic]")
 {
   for (const bool normalized : {false, true})
