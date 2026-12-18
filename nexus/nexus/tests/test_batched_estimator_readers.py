@@ -77,6 +77,7 @@ def test_separate_density_matrix_sizes_and_metadata():
     up = np.arange(12,dtype=float).reshape(3,2,2)
     down = np.arange(54,dtype=float).reshape(3,3,3,2)
     payload = group(type='OneBodyDensityMatrices',matrix_convention='adjoint',
+                    proposal_reference=group(target=group(positions=np.array([[0.,0.,0.],[1.,1.,1.]]))),
                     species_populations=np.array([1,1]),
                     number_matrix=group(
                         u=group(value=up.copy(),basis_sposets=np.array(['up']),basis_factors=np.ones(2)),
@@ -89,11 +90,13 @@ def test_separate_density_matrix_sizes_and_metadata():
     assert analyzer.data.number_matrix.u.value.shape==(3,2,2)
     assert analyzer.data.number_matrix.d.value.shape==(3,3,3)
     np.testing.assert_array_equal(analyzer.data.number_matrix.d.value,down[...,0]+1j*down[...,1])
-    assert set(analyzer.info.metadata.keys())=={'type','matrix_convention','species_populations'}
+    assert set(analyzer.info.metadata.keys())=={'type','matrix_convention','species_populations','proposal_reference'}
     assert set(analyzer.info.basis_metadata.keys())=={'u','d'}
     assert set(analyzer.data.number_matrix.u.keys())=={'value'}
     analyzer.data.normalize(2)
     np.testing.assert_allclose(analyzer.data.number_matrix.u.value,up/2)
+    np.testing.assert_array_equal(analyzer.info.metadata.proposal_reference.target.positions,
+                                  np.array([[0.,0.,0.],[1.,1.,1.]]))
     np.testing.assert_array_equal(analyzer.info.basis_metadata.u.basis_factors,np.ones(2))
 
 

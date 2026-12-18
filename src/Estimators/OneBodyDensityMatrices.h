@@ -10,6 +10,9 @@
 #include "QMCWaveFunctions/CompositeSPOSet.h"
 #include "OneBodyDensityMatricesInput.h"
 #include "ParticleBase/RandomSeqGenerator.h"
+#include <array>
+
+class Communicate;
 
 namespace qmcplusplus
 {
@@ -34,7 +37,7 @@ public:
   enum class Sampling { VOLUME_BASED, METROPOLIS, NO_SAMPLING };
 
   OneBodyDensityMatrices(OneBodyDensityMatricesInput&& input, const Lattice& lattice,
-                        const SpeciesSet& species, const SPOMap& spomap, const ParticleSet& particles);
+                        const SpeciesSet& species, const SPOMap& spomap, const ParticleSet& particles, Communicate* comm = nullptr);
   OneBodyDensityMatrices(const OneBodyDensityMatrices& other, DataLocality locality);
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override;
   void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
@@ -64,7 +67,11 @@ private:
                       RandomBase<FullPrecReal>& rng);
   void validateParticles(const ParticleSet& particles) const;
   void allocate();
-  void normalizeBasis(ParticleSet& particles);
+  void normalizeBasis(ParticleSet& particles, Communicate* comm = nullptr);
+  void normalizeBasisImpl(ParticleSet& particles);
+  void initializeProposalContext(const ParticleSet& particles, Communicate* comm = nullptr);
+  void validateProposalSources() const;
+  void writeProposalReference(hdf_archive& file) const;
   void generateSamples(Real weight, ParticleSet& particles, RandomBase<FullPrecReal>& rng, int steps = 0);
   void generateUniformGrid(RandomBase<FullPrecReal>& rng);
   void generateUniformSamples(RandomBase<FullPrecReal>& rng);
@@ -93,6 +100,25 @@ private:
   Real volume_ = 0;
   Real metric_ = 0;
   int basis_size_ = 0; // Historical shared-basis shape, retained for testing clients.
+  // The importance proposal has a fixed target throughout a crowd chain.
+  // Measured orbitals/ratios still use the actual physical walker.
+  struct ProposalSource
+  {
+    const ParticleSet* source = nullptr;
+    std::string name;
+    ParticleSet::ParticlePos positions;
+    Tensor<Real, OHMMS_DIM> cell;
+    std::vector<Real> spins;
+    std::vector<int> groups;
+    std::vector<std::string> species, attributes;
+    SpeciesSet::AttribList_t attribute_values;
+    Position twist;
+    std::array<int, OHMMS_DIM> boundary_axes;
+    int boundary = 0, table = 0;
+    bool spinor = false;
+  };
+  std::unique_ptr<ParticleSet> proposal_context_;
+  std::vector<ProposalSource> proposal_sources_;
   std::vector<Basis> bases_;
   std::vector<int> species_basis_;
   std::vector<int> species_sizes_, species_firsts_;

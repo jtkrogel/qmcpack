@@ -20,6 +20,8 @@
 #include <sstream>
 #include "MomentumDistribution.h"
 #include "Particle/ParticleSetPool.h"
+#include "Particle/DistanceTable.h"
+#include "Message/CommOperators.h"
 #include "WaveFunctionFactory.h"
 #include "Fermion/MultiSlaterDetBase.h"
 
@@ -42,6 +44,9 @@ public:
   static const auto& positions(const OneBodyDensityMatrices& estimator) { return estimator.rsamples_; }
   static const auto& weights(const OneBodyDensityMatrices& estimator) { return estimator.samples_weights_; }
   static auto moves(const OneBodyDensityMatrices& estimator) { return estimator.nmoves_; }
+  static auto accepted(const OneBodyDensityMatrices& estimator) { return estimator.naccepted_; }
+  static auto chainDensity(const OneBodyDensityMatrices& estimator) { return estimator.rhocur_; }
+  static const ParticleSet* reference(const OneBodyDensityMatrices& estimator) { return estimator.proposal_context_.get(); }
   static void tile(OneBodyDensityMatrices& estimator, size_t length)
   {
     estimator.tile_ = std::min(length, estimator.samples_);
@@ -100,12 +105,12 @@ namespace
 class DensityAnalyticSPO : public SPOSet
 {
 public:
-  enum class Kind { fourier, constant, polynomial, spinor, compact };
+  enum class Kind { fourier, constant, polynomial, spinor, compact, environment };
   DensityAnalyticSPO(std::string name, int size, int axis, int group, Kind kind)
       : SPOSet(name, size), axis_(axis), group_(group), kind_(kind)
   {}
   std::string getClassName() const override { return "DensityAnalyticSPO"; }
-  bool isParticleContextIndependent() const override { return group_ == -1; }
+  bool isParticleContextIndependent() const override { return group_ == -1 && kind_ != Kind::environment; }
   std::unique_ptr<SPOSet> makeClone() const override { return std::make_unique<DensityAnalyticSPO>(*this); }
   void evaluateValue(const ParticleSet& p, int iat, ValueVector& values) override
   {
@@ -137,6 +142,14 @@ private:
       spin[b] = 0;
       if (kind_ == Kind::constant)
         values[b] = 1;
+      else if (kind_ == Kind::environment)
+      {
+        const double theta = 2 * p.R[p.getTotalNum() - 1][1] +
+            0.1 * p.getDistTableAB(0).get_origin().R[0][0];
+        const double norm = std::sqrt(1 + theta + theta * theta / 3);
+        values[b] = (1 + theta * x) / norm;
+        gradients[b][axis_] = theta / norm;
+      }
       else if (kind_ == Kind::compact)
       {
         const double local = x - (context_group == 0 ? 0 : 0.6);
@@ -555,6 +568,189 @@ TEST_CASE("1RDM numerical normalization initializes cloned distance tables", "[e
   FakeRandom<double> rng;
   CHECK_NOTHROW(estimator.accumulate({walker}, {particles}, {psi}, {}, rng));
   CHECK(estimator.get_data()[0] == Approx(1));
+}
+
+
+TEST_CASE("1RDM density chains keep a fixed proposal across physical walker contexts", "[estimators][obdm_reference_context]")
+{
+  const auto lattice = densityCell(1);
+  SimulationCell cell(lattice), ion_cell(lattice);
+  ParticleSet first(cell), ions(ion_cell);
+  first.setName("e");
+  densityParticles(first, {1, 1}, {"u", "d"});
+  first.R[0][0] = 0.2;
+  first.R[1][0] = 0.8;
+  first.R[1][1] = 0.1;
+  ions.setName("ion0");
+  ions.create({1});
+  ions.getSpeciesSet().addSpecies("X");
+  ions.R[0] = {0, 0, 0};
+  ions.update();
+  first.addTable(ions);
+  first.update();
+  ParticleSet second(first);
+  second.R[1][1] = 0.9;
+  second.update();
+  SPOSet::SPOMap bases;
+  bases.emplace("context", std::make_unique<DensityAnalyticSPO>("context", 1, 0, -1,
+                                                               DensityAnalyticSPO::Kind::environment));
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='reference_rdm'>"
+      "<parameter name='basis'>context</parameter><parameter name='integrator'>density</parameter>"
+      "<parameter name='samples'>65</parameter><parameter name='warmup'>7</parameter>"
+      "<parameter name='timestep'>0.08</parameter></estimator>"));
+  OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
+                                  first.getSpeciesSet(), bases, first);
+  const double reference_theta = 2 * double(first.R[1][1]);
+  const auto orbital = [](double theta, double x) {
+    return (1 + theta * x) / std::sqrt(1 + theta + theta * theta / 3);
+  };
+  const auto q_reference = [&](double x) { return 0.05 + 0.95 * std::pow(orbital(reference_theta, x), 2); };
+  const double tolerance = std::is_same_v<QMCTraits::RealType, float> ? 4e-6 : 1e-11;
+  for (ParticleSet& current : RefVector<ParticleSet>{first, second})
+  {
+    const auto [q, drift, spin] = Access::proposal(estimator, current, {0.3, 0.4, 0.5});
+    CHECK(q == Approx(q_reference(0.3)).margin(tolerance));
+  }
+  RuntimeOptions options;
+  TrialWaveFunction psi(options);
+  OperatorEstBase::MCPWalker walker(2);
+  walker.Weight = 1.25;
+  StdRandom<double> rng;
+  rng.init(8081);
+  int calls = 0;
+  const auto measure = [&](ParticleSet& current, RandomBase<double>& random) {
+    estimator.zero();
+    estimator.accumulate({walker}, {current}, {psi}, {}, random);
+    CHECK(Access::moves(estimator) == 7 + (++calls) * 65);
+    const double theta = 2 * double(current.R[1][1]);
+    double integral = 0;
+    const auto& positions = Access::positions(estimator);
+    const auto& weights = Access::weights(estimator);
+    for (size_t sample = 0; sample < positions.size(); ++sample)
+    {
+      const double weight = 1 / (positions.size() * q_reference(positions[sample][0]));
+      CHECK(weights[sample] == Approx(weight).epsilon(tolerance));
+      integral += weight * orbital(theta, positions[sample][0]);
+    }
+    for (int species = 0; species < 2; ++species)
+    {
+      const double expected = walker.Weight * orbital(theta, current.R[species][0]) * integral;
+#ifdef QMC_COMPLEX
+      CHECK(estimator.get_data()[2 * species] == Approx(expected).epsilon(tolerance).margin(tolerance));
+      CHECK(estimator.get_data()[2 * species + 1] == Approx(0).margin(tolerance));
+#else
+      CHECK(estimator.get_data()[species] == Approx(expected).epsilon(tolerance).margin(tolerance));
+#endif
+    }
+  };
+  measure(first, rng);
+  measure(second, rng);
+  // Box-Muller near one proposes a point far outside the finite cell.
+  const auto accepted = Access::accepted(estimator);
+  const auto retained = Access::positions(estimator).back();
+  FakeRandom<double> reject_rng;
+  reject_rng.set_value(1 - 1e-12);
+  measure(second, reject_rng);
+  CHECK(Access::accepted(estimator) == accepted);
+  CHECK(Access::chainDensity(estimator) == Approx(q_reference(retained[0])).epsilon(tolerance));
+  for (const auto& r : Access::positions(estimator))
+    for (int d = 0; d < 3; ++d)
+      CHECK(r[d] == retained[d]);
+  auto clone_base = estimator.spawnCrowdClone();
+  auto& clone = dynamic_cast<OneBodyDensityMatrices&>(*clone_base);
+  REQUIRE(Access::reference(clone) != Access::reference(estimator));
+  CHECK(Access::moves(clone) == 0);
+  const auto original_moves = Access::moves(estimator);
+  clone.accumulate({walker}, {second}, {psi}, {}, rng);
+  CHECK(Access::moves(clone) == 72);
+  CHECK(Access::moves(estimator) == original_moves);
+  const auto original_boundary = ion_cell.getLattice().BoxBConds;
+  ion_cell.getLattice().BoxBConds[1] = false;
+  // Deliberately leave SuperCellEnum unchanged: the explicit axis mask matters.
+  CHECK_THROWS_AS(estimator.accumulate({walker}, {second}, {psi}, {}, rng), std::runtime_error);
+  ion_cell.getLattice().BoxBConds = original_boundary;
+  ions.getSpeciesSet().addAttribute("charge");
+  CHECK_THROWS_AS(estimator.accumulate({walker}, {second}, {psi}, {}, rng), std::runtime_error);
+  ions.getSpeciesSet().attribName.pop_back();
+  ions.getSpeciesSet().d_attrib.pop_back();
+  const auto original_twist = ions.getTwist();
+  ions.setTwist({0.1, 0, 0});
+  CHECK_THROWS_AS(estimator.accumulate({walker}, {second}, {psi}, {}, rng), std::runtime_error);
+  ions.setTwist(original_twist);
+  ions.R[0][0] = 0.1;
+  ions.update();
+  CHECK_THROWS_AS(estimator.accumulate({walker}, {second}, {psi}, {}, rng), std::runtime_error);
+  CHECK(estimator.get_walkers_weight() == walker.Weight);
+  ions.R[0][0] = 0;
+  ions.update();
+  hdf_archive file;
+  REQUIRE(file.create("rdm_fixed_proposal_reference.h5"));
+  estimator.registerOperatorEstimator(file);
+  Matrix<double> stored_positions;
+  REQUIRE_NOTHROW(file.readEntry(stored_positions, "reference_rdm/proposal_reference/target/positions"));
+  REQUIRE(stored_positions.rows() == 2);
+  CHECK(stored_positions(1, 1) == first.R[1][1]);
+  CHECK(stored_positions(1, 1) != second.R[1][1]);
+}
+
+
+TEST_CASE("1RDM density reference and numerical norms agree across MPI ranks", "[estimators][obdm_reference_mpi]")
+{
+  auto& comm = *OHMMS::Controller;
+  const auto lattice = densityCell(1);
+  SimulationCell cell(lattice);
+  ParticleSet particles(cell), ions(cell);
+  particles.setName("e");
+  densityParticles(particles, {1, 1}, {"u", "d"});
+  particles.R[1][1] = 0.125 + 0.25 * comm.rank();
+  particles.spins[0] = 0.123456789012345 + comm.rank();
+  const auto original = particles.R;
+  ions.setName("ion0");
+  ions.create({1});
+  ions.getSpeciesSet().addSpecies("X");
+  ions.R[0] = {0, 0, 0};
+  ions.update();
+  particles.addTable(ions);
+  particles.update();
+  SPOSet::SPOMap bases;
+  bases.emplace("context", std::make_unique<DensityAnalyticSPO>("context", 1, 0, -1,
+                                                               DensityAnalyticSPO::Kind::environment));
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='reference_rdm_mpi'>"
+      "<parameter name='basis'>context</parameter><parameter name='integrator'>density</parameter>"
+      "<parameter name='normalized'>no</parameter><parameter name='normalization_points'>3</parameter>"
+      "<parameter name='samples'>2</parameter><parameter name='warmup'>0</parameter></estimator>"));
+  OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
+                                  particles.getSpeciesSet(), bases, particles, &comm);
+  REQUIRE(Access::reference(estimator));
+  CHECK(Access::reference(estimator)->R[1][1] == 0.125);
+  CHECK(Access::reference(estimator)->spins[0] == 0.123456789012345);
+  CHECK(particles.R[1][1] == original[1][1]);
+  const auto [q, drift, spin] = Access::proposal(estimator, particles, {0.3, 0.4, 0.5});
+  const double norm = Access::norms(estimator)[0];
+  double root_q = q, root_norm = norm;
+  comm.bcast(root_q);
+  comm.bcast(root_norm);
+  CHECK(q == root_q);
+  CHECK(norm == root_norm);
+  if (comm.size() > 1)
+  {
+    if (comm.rank() == comm.size() - 1)
+      ions.R[0][0] = 0.1;
+    ions.update();
+    CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
+        particles.getSpeciesSet(), bases, particles, &comm), UniformCommunicateError);
+    ions.R[0][0] = 0;
+    ions.update();
+    ParticleSet different(cell);
+    different.setName("e");
+    densityParticles(different, {1, comm.rank() == comm.size() - 1 ? 2 : 1}, {"u", "d"});
+    different.addTable(ions);
+    different.update();
+    CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
+        different.getSpeciesSet(), bases, different, &comm), UniformCommunicateError);
+  }
 }
 
 TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap", "[estimators][obdm_analytic]")

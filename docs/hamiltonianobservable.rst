@@ -1642,8 +1642,16 @@ Proposals outside the finite cell are rejected; value, spatial/spin drift,
 forward/reverse Gaussian acceptance, and weights use this same proposal.
 The uniform component maintains support at orbital nodes. This fixes the old
 mismatch between finite-cell normalization and unbounded density sampling.
-Warmup occurs once when a crowd's chain starts. ``warmup=0`` is supported;
-clones initialize their own chains, and block resets retain the chain.
+The proposal uses a fixed configured particle reference, broadcast from rank 0
+before numerical normalization. This keeps its target and normalization identical
+across MPI ranks even when their physical walkers differ. Measured orbitals and
+wavefunction ratios always use the actual walker. Warmup occurs once when a
+crowd's chain starts. ``warmup=0`` is supported; clones own separate initialized
+reference sets and chains, and block resets retain the chain. Source particle
+sets and orbital parameters must remain fixed during a run; reconstruct the
+estimator after changing them. Changes to known source geometry, spins, species
+attributes, twist or boundary axes are diagnosed. Arbitrary SPO implementations
+must obey the same fixed-parameter contract.
 
 ``normalized=yes`` asserts that the supplied orbitals, after the requested
 ``volume_normed`` factor (``1/sqrt(V)`` when true), have unit norm under this
@@ -1652,7 +1660,9 @@ norms; ``normalization_points`` sets the grid points per axis (default 200).
 Spinors use the normalized spin measure ``ds/(2*pi)``. Numerical normalization
 integrates the spin circle by cancelling up/down interference, rather than using
 one fixed spin angle. A user-supplied normalization assertion must hold over the
-selected cell, including when ``scale<1``.
+selected cell, including when ``scale<1``. Finite ``normalization_points``
+introduces quadrature error in both the basis factors and density-proposal
+normalization; increase it until those quantities and the observable converge.
 
 Output remains ``name/number_matrix/species/value``, with shape
 ``[blocks,B_species,B_species]`` and a final real/imaginary axis in complex
@@ -1660,7 +1670,10 @@ builds. The recorded convention is the adjoint matrix
 ``conj(phi(r_i))^T * conj(Psi_i(x)/Psi) * weight(x) * phi(x)``.
 No Hermiticity is imposed on finite-sample mixed-estimator data. Each species
 records its SPO list and normalization factors; the root group records the
-integration measure, proposal, measurement cell and populations. Nexus retains
+integration measure, proposal, measurement cell and populations. Density sampling
+also records the fixed target/source reference configurations under
+``proposal_reference``; the recorded snapshot applies to every production MPI
+rank. Nexus retains
 different species dimensions and separates this metadata from block arrays.
 
 Nexus inputs use ``onebodydensitymatrices(...,species_bases=[

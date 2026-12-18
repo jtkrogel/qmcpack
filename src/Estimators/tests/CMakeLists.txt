@@ -112,6 +112,10 @@ if(QMC_OMP)
 endif()
 
 if(HAVE_MPI)
+  foreach(NUM_RANKS 2 3)
+    add_unit_test(BASENAME deterministic-obdm_reference PROCS ${NUM_RANKS} THREADS 1
+                  TEST_BINARY $<TARGET_FILE:test_estimators> ARGS "[obdm_reference_mpi]")
+  endforeach()
   set(UTEST_EXE test_${SRC_DIR}_mpi)
   set(UTEST_NAME deterministic-unit_test_${SRC_DIR}_mpi)
 
