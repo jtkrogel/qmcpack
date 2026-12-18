@@ -4,6 +4,7 @@
 // Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
 #include <catch2/catch_test_macros.hpp>
+#include "EstimatorBenchmark.h"
 #include "Utilities/for_testing/Catch2Approx.h"
 #include "EnergyDensityEstimator.h"
 #include "NESpaceGrid.h"
@@ -41,9 +42,10 @@ public:
 }
 namespace
 {
-ParticleSetPool energyPool()
+ParticleSetPool energyPool(const Lattice* custom_cell = nullptr)
 {
   ParticleSetPool pool(*OHMMS::Controller);
+  if (custom_cell) pool.createSimulationCellByLattice(*custom_cell);
   auto electrons = std::make_unique<ParticleSet>(pool.getSimulationCell());
   electrons->setName("e");
   electrons->create({2});
@@ -404,4 +406,105 @@ TEST_CASE("EnergyDensity validates complete batches before consuming listener re
     CHECK(grid(0, 2) + grid(1, 2) == 36);
   }
 }
+
+TEST_CASE("Direct EnergyDensity and isolated Cartesian compatibility throughput", "[.][energy_benchmark]")
+{
+  namespace bench = testing::benchmark;
+  const std::array<std::array<int, 3>, 3> shapes{{{{8, 1, 4}}, {{256, 32, 8}}, {{4096, 128, 8}}}};
+  for (int shape = 0; shape < shapes.size(); ++shape)
+  {
+    if (bench::selectedCase() >= 0 && shape != bench::selectedCase()) continue;
+    const auto [np, ni, nw] = shapes[shape];
+    Lattice lattice; lattice.BoxBConds = true; lattice.R.diagonal(1); lattice.reset();
+    auto pool = energyPool(&lattice);
+    auto& particles = *pool.getParticleSet("e");
+    auto& ions = *pool.getParticleSet("ion");
+    particles.create({np}); ions.create({ni});
+    for (int p = 0; p < np; ++p)
+      particles.R[p] = {p % 17 == 0 ? 1.25 : ((7 * p + 1) % 32 + 0.5) / 32,
+                         ((3 * p + 2) % 32 + 0.5) / 32, ((5 * p + 3) % 32 + 0.5) / 32};
+    for (int i = 0; i < ni; ++i)
+      ions.R[i] = {((7 * i + 3) % 32 + 0.5) / 32, ((3 * i + 4) % 32 + 0.5) / 32, ((5 * i + 5) % 32 + 0.5) / 32};
+    Libxml2Document direct_doc, legacy_doc;
+    REQUIRE(direct_doc.parseFromString("<estimator type='EnergyDensity' name='bench' dynamic='e' static='ion'>"
+      "<parameter name='grid'>8 8 8</parameter><parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter>"
+      "<parameter name='corner'>-0.5 -0.5 -0.5</parameter></estimator>"));
+    REQUIRE(legacy_doc.parseFromString("<estimator type='EnergyDensity' name='bench' dynamic='e' static='ion'>"
+      "<spacegrid coord='cartesian'><origin p1='zero'/><axis p1='a1' scale='1' label='x' grid='-0.5 (.125) 0.5'/>"
+      "<axis p1='a2' scale='1' label='y' grid='-0.5 (.125) 0.5'/><axis p1='a3' scale='1' label='z' grid='-0.5 (.125) 0.5'/>"
+      "</spacegrid></estimator>"));
+    const EnergyDensityInput direct_input(direct_doc.getRoot()), legacy_input(legacy_doc.getRoot());
+    auto direct = std::make_unique<NEEnergyDensityEstimator>(direct_input, pool.getPool());
+    auto legacy = std::make_unique<NEEnergyDensityEstimator>(legacy_input, pool.getPool());
+    Vector<Access::Real> kinetic(np), potential(np), ion_potential(ni);
+    for (int p = 0; p < np; ++p) { kinetic[p] = 0.125 * (p % 11 + 1); potential[p] = -0.25 * (p % 7 + 1); }
+    for (int i = 0; i < ni; ++i) ion_potential[i] = -0.5 * (i % 5 + 1);
+    std::vector<OperatorEstBase::MCPWalker> walkers;
+    RefVector<ParticleSet> states;
+    double weight = 0;
+    for (int w = 0; w < nw; ++w)
+    { walkers.emplace_back(np); walkers.back().Weight = 1 + 0.25 * (w % 5); weight += walkers.back().Weight; states.emplace_back(particles); }
+    const auto walker_refs = makeRefVector<OperatorEstBase::MCPWalker>(walkers);
+    FakeRandom<double> rng;
+    auto fill = [&](NEEnergyDensityEstimator& estimator) {
+      for (int w = 0; w < nw; ++w)
+      { Access::kinetic(estimator, w, kinetic); Access::potential(estimator, w, potential); Access::ionPotential(estimator, w, ion_potential); }
+    };
+    auto evaluate = [&](NEEnergyDensityEstimator& estimator) { fill(estimator); estimator.accumulate(walker_refs, states, {}, {}, rng); };
+    evaluate(*direct); evaluate(*legacy);
+    const auto& direct_values = Access::grid(*direct, 0);
+    const auto& legacy_values = legacy->getSpaceGrids()[0].get().getDataVector();
+    REQUIRE(direct_values.size() == legacy_values.size());
+    for (size_t point = 0; point < direct_values.size(); ++point)
+      CHECK(direct_values.data()[point] == Approx(legacy_values[point]).epsilon(1e-12).margin(1e-10));
+    for (int field = 0; field < 3; ++field)
+      CHECK(Access::outside(*direct)[field] == Approx(Access::outside(*legacy)[field]).margin(1e-10));
+    CHECK(direct->get_walkers_weight() == weight);
+    for (const bool first : {true, false})
+    {
+      const bool is_direct = first != bench::reverse();
+      const std::string path = is_direct ? "direct" : "compatibility";
+      if (bench::mode() != "both" && bench::mode() != path) continue;
+      auto& estimator = is_direct ? *direct : *legacy;
+      std::unique_ptr<OperatorEstBase> clone;
+      const auto clone_times = bench::measure([]() {}, [&]() { clone = estimator.spawnCrowdClone(); });
+      // Reports are consumed by accumulate, so refill every measurement. This
+      // includes the listener copy cost identically on both paths.
+      const auto accumulate_times = bench::measure([&]() { estimator.zero(); }, [&]() { evaluate(estimator); });
+      CHECK(estimator.get_walkers_weight() == weight);
+      auto rank_erased = estimator.spawnCrowdClone();
+      auto& rank = dynamic_cast<NEEnergyDensityEstimator&>(*rank_erased);
+      RefVector<OperatorEstBase> refs{estimator};
+      PooledData<double> packed;
+      const auto pack_times = bench::measure([&]() { rank.zero(); }, [&]() {
+        rank.collect(refs); rank.normalize(1 / weight); packed.clear(); rank.packData(packed);
+      });
+      CHECK(packed.size() == rank.getFullDataSize());
+      CHECK(rank.getSampleCount() == nw);
+      double count = Access::outside(rank)[0];
+      if (is_direct) for (int voxel = 0; voxel < 512; ++voxel) count += Access::grid(rank, 0)(voxel, 0);
+      else { const auto& values = rank.getSpaceGrids()[0].get().getDataVector(); for (int voxel = 0; voxel < 512; ++voxel) count += values[3 * voxel]; }
+      CHECK(count == np + ni);
+      const auto deposition = bench::measure([&]() { estimator.zero(); }, [&]() {
+        for (int w = 0; w < nw; ++w) estimator.evaluate(particles, walkers[w], w);
+      });
+      CHECK(estimator.getSampleCount() == 0);
+      // Direct calls isolate deposition; accumulate owns the sample count and
+      // denominator, so those remain zero in this stage.
+      CHECK(estimator.get_walkers_weight() == 0);
+      const auto& deposited = is_direct ? Access::grid(estimator, 0).data() : estimator.getSpaceGrids()[0].get().getDataVector().data();
+      for (size_t point = 0; point < legacy_values.size(); ++point)
+      {
+        const double reference = is_direct ? legacy_values[point] : direct_values.data()[point];
+        CHECK(deposited[point] == Approx(reference).epsilon(1e-12).margin(1e-10));
+      }
+      bench::print("ENERGY_BENCH", shape, path + "_deposition_only", deposition, estimator.getFullDataSize() * sizeof(double));
+      bench::print("ENERGY_BENCH", shape, path + "_clone_destroy", clone_times, estimator.getFullDataSize() * sizeof(double));
+      bench::print("ENERGY_BENCH", shape, path + "_reports_accumulate", accumulate_times, estimator.getFullDataSize() * sizeof(double));
+      bench::print("ENERGY_BENCH", shape, path + "_collect_normalize_pack", pack_times, estimator.getFullDataSize() * sizeof(double));
+      if (!bench::verifyOnly()) std::cout << "ENERGY_SHAPE," << shape << ',' << np << ',' << ni << ',' << nw << '\n';
+    }
+  }
+}
+
 } // namespace qmcplusplus

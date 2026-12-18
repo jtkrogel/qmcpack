@@ -9,6 +9,8 @@
 // File created by: Peter Doak, doakpw@ornl.gov, Oak Ridge National Lab
 //////////////////////////////////////////////////////////////////////////////////////
 #include <catch2/catch_test_macros.hpp>
+#include "EstimatorBenchmark.h"
+#include "Concurrency/OpenMP.h"
 #include "Utilities/for_testing/Catch2Approx.h"
 
 #include "SpinDensityInput.h"
@@ -37,6 +39,11 @@ namespace testing
 class SpinDensityNewTests
 {
 public:
+  static std::size_t allocatedBytes(const SpinDensityNew& estimator)
+  { return estimator.data_.capacity() * sizeof(double) + estimator.queue_.capacity() * sizeof(SpinDensityNew::Entry); }
+  static bool isDense(const SpinDensityNew& estimator)
+  { return estimator.data_locality_ == DataLocality::crowd || estimator.dense_queue_; }
+
   void testCopyConstructor(const SpinDensityNew& sdn)
   {
     SpinDensityNew sdn2(sdn);
@@ -823,6 +830,111 @@ TEST_CASE("SpinDensity rejects a same-size change in species partition", "[estim
   OperatorEstBase::MCPWalker walker(3);
   FakeRandom<OHMMS_PRECISION_FULL> rng;
   CHECK_THROWS_AS(estimator.accumulate({walker}, {particles}, {}, {}, rng), std::runtime_error);
+}
+
+
+TEST_CASE("SpinDensity dense and bounded queues first growth and steady state", "[.][spin_benchmark]")
+{
+  namespace bench = testing::benchmark;
+  const std::array<std::array<int, 4>, 3> shapes{{{{8, 4, 64, 1}}, {{64, 32, 16, 8}}, {{256, 32, 32, 16}}}};
+  const int threads = omp_get_max_threads();
+  REQUIRE(threads >= 1);
+  for (int shape = 0; shape < shapes.size(); ++shape)
+  {
+    if (bench::selectedCase() >= 0 && shape != bench::selectedCase()) continue;
+    const auto [np, nw, grid, steps] = shapes[shape];
+    Lattice lattice;
+    lattice.BoxBConds = false;
+    lattice.R.diagonal(1);
+    lattice.reset();
+    const SimulationCell cell(lattice);
+    ParticleSet particles(cell);
+    particles.setName("e");
+    particles.create({np / 2, np - np / 2});
+    auto& species = particles.getSpeciesSet();
+    species.addSpecies("u"); species.addSpecies("d");
+    std::vector<double> reference(2 * grid * grid * grid);
+    for (int p = 0; p < np; ++p)
+    {
+      const int ix = (7 * p + 1) % grid, iy = (3 * p + 2) % grid, iz = (5 * p + 3) % grid;
+      particles.R[p] = {(ix + 0.5) / grid, (iy + 0.5) / grid, (iz + 0.5) / grid};
+      if (p % 13 == 0) particles.R[p][0] = -0.25;
+      else reference[(p >= np / 2 ? grid * grid * grid : 0) + ix * grid * grid + iy * grid + iz] += 1;
+    }
+    particles.resetGroups();
+    particles.update();
+    std::vector<OperatorEstBase::MCPWalker> walkers;
+    RefVector<ParticleSet> states;
+    double weight = 0;
+    for (int w = 0; w < nw; ++w)
+    {
+      walkers.emplace_back(np); walkers.back().Weight = 1 + 0.25 * (w % 5);
+      weight += walkers.back().Weight; states.emplace_back(particles);
+    }
+    auto walker_refs = makeRefVector<OperatorEstBase::MCPWalker>(walkers);
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<estimator type='SpinDensity' name='bench'><parameter name='grid'>" +
+        std::to_string(grid) + " " + std::to_string(grid) + " " + std::to_string(grid) + "</parameter><parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter>"
+        "<parameter name='corner'>0 0 0</parameter></estimator>"));
+    for (const bool first : {true, false})
+    {
+      const bool sparse = first != bench::reverse();
+      const std::string path = sparse ? "queue" : "dense";
+      if (bench::mode() != "both" && bench::mode() != path) continue;
+      SpinDensityNew rank(SpinDensityInput(doc.getRoot()), lattice, species,
+                          sparse ? DataLocality::rank : DataLocality::crowd);
+      UPtrVector<OperatorEstBase> crowds;
+      RefVector<OperatorEstBase> refs;
+      std::vector<int> observed(threads, -1);
+      auto fresh = [&]() {
+        refs.clear(); crowds.clear();
+        for (int t = 0; t < threads; ++t) { crowds.push_back(rank.spawnCrowdClone()); refs.emplace_back(*crowds.back()); }
+      };
+      auto accumulate = [&]() {
+#pragma omp parallel num_threads(threads)
+        {
+          const int t = omp_get_thread_num();
+          observed[t] = t;
+          FakeRandom<double> rng;
+#pragma omp barrier
+          for (int step = 0; step < steps; ++step)
+            crowds[t]->accumulate(walker_refs, states, {}, {}, rng);
+        }
+      };
+      auto check = [&]() {
+        rank.zero(); rank.collect(refs);
+        CHECK(rank.get_walkers_weight() == weight * steps * threads);
+        REQUIRE(rank.get_data().size() == reference.size());
+        for (size_t point = 0; point < reference.size(); ++point)
+          if (rank.get_data()[point] != reference[point] * weight * steps * threads)
+            FAIL_CHECK("Spin benchmark scalar occupancy mismatch at " << point);
+        for (int t = 0; t < threads; ++t) CHECK(observed[t] == t);
+      };
+      const auto growth = bench::measure(fresh, [&]() { for (auto& crowd : crowds) crowd->startBlock(steps); accumulate(); });
+      check();
+      auto clear = [&]() { rank.zero(); for (auto& crowd : crowds) { crowd->zero(); crowd->startBlock(steps); } };
+      const auto steady = bench::measure(clear, accumulate);
+      check();
+      const auto collect = bench::measure([&]() { clear(); accumulate(); }, [&]() {
+        rank.zero(); rank.collect(refs); rank.zero(refs);
+      });
+      CHECK(rank.get_walkers_weight() == weight * steps * threads);
+      for (const OperatorEstBase& crowd : refs) CHECK(crowd.get_walkers_weight() == 0);
+      std::size_t allocated = 0;
+      bool converted = false;
+      for (const auto& erased : crowds)
+      {
+        const auto& crowd = dynamic_cast<const SpinDensityNew&>(*erased);
+        allocated += testing::SpinDensityNewTests::allocatedBytes(crowd);
+        converted = converted || testing::SpinDensityNewTests::isDense(crowd);
+      }
+      bench::print("SPIN_BENCH", shape, path + "_first_start_accumulate", growth, allocated);
+      bench::print("SPIN_BENCH", shape, path + "_steady_accumulate", steady, allocated);
+      bench::print("SPIN_BENCH", shape, path + "_collect_reset", collect, allocated);
+      if (!bench::verifyOnly()) std::cout << "SPIN_SHAPE," << shape << ',' << np << ',' << nw << ',' << grid
+          << ',' << steps << ',' << threads << ',' << path << ',' << converted << ',' << reference.size() * sizeof(double) << '\n';
+    }
+  }
 }
 
 } // namespace qmcplusplus

@@ -4,6 +4,7 @@
 // Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
 #include <catch2/catch_test_macros.hpp>
+#include "EstimatorBenchmark.h"
 #include "Utilities/for_testing/Catch2Approx.h"
 #include "OneBodyDensityMatrices.h"
 #include "TrialWaveFunction.h"
@@ -976,6 +977,26 @@ TEST_CASE("Ordinary localized orbital bases safely share species sampling", "[es
       control.accumulate({walker}, {particles}, {psi}, {}, rng);
       CHECK(*shared_calls == 4 + 65);
       CHECK(*separate_calls == 4 + 2 * 65);
+      if (std::getenv("QMC_ESTIMATOR_BENCH_LCAO"))
+      {
+        namespace bench = testing::benchmark;
+        constexpr int calls = 128;
+        for (const bool first : {true, false})
+        {
+          const bool sharing = first != bench::reverse();
+          auto& measured = sharing ? fast : control;
+          auto& counter = sharing ? *shared_calls : *separate_calls;
+          const auto times = bench::measure([&]() { measured.zero(); counter = 0; },
+              [&]() { measured.accumulate({walker}, {particles}, {psi}, {}, rng); }, calls);
+          CHECK(counter == calls * (sharing ? 69 : 134));
+          bench::print("LCAO_REUSE_BENCH", 2 * int(identity) + int(species_input), sharing ? "shared" : "separate", times);
+        }
+        for (size_t element = 0; element < fast.get_data().size(); ++element)
+          CHECK(fast.get_data()[element] == Approx(control.get_data()[element]).epsilon(tolerance).margin(tolerance));
+        fast.zero(); control.zero();
+        fast.accumulate({walker}, {particles}, {psi}, {}, rng);
+        control.accumulate({walker}, {particles}, {psi}, {}, rng);
+      }
       REQUIRE(fast.get_data().size() == control.get_data().size());
       for (size_t element = 0; element < fast.get_data().size(); ++element)
         CHECK(fast.get_data()[element] == Approx(control.get_data()[element]).epsilon(tolerance).margin(tolerance));
@@ -1207,6 +1228,9 @@ TEST_CASE("1RDM bounded matrix tiles versus corrected full-sample storage", "[.]
   const char* selected_case = std::getenv("QMC_ESTIMATOR_BENCH_CASE");
   const int shape_index = selected_case ? std::stoi(selected_case) : -1;
   const bool verify_only = std::getenv("QMC_ESTIMATOR_BENCH_VERIFY_ONLY") != nullptr;
+  const char* requested_tile = std::getenv("QMC_ESTIMATOR_BENCH_TILE");
+  const size_t tile_size = requested_tile ? std::stoul(requested_tile) : 64;
+  REQUIRE(tile_size > 0);
   for (int index = 0; index < shapes.size(); ++index)
   {
     if (shape_index >= 0 && index != shape_index)
@@ -1233,7 +1257,7 @@ TEST_CASE("1RDM bounded matrix tiles versus corrected full-sample storage", "[.]
     if (mode != "tiled")
       full = make_estimator(samples);
     if (mode != "full")
-      tiled = make_estimator(64);
+      tiled = make_estimator(tile_size);
     RuntimeOptions options;
     TrialWaveFunction psi(options); // Unit ratios isolate estimator work from determinant algorithms.
     OperatorEstBase::MCPWalker walker(np);
@@ -1275,9 +1299,70 @@ TEST_CASE("1RDM bounded matrix tiles versus corrected full-sample storage", "[.]
       }
       std::sort(times.begin(), times.end());
       std::cout << "OBDM_BENCH," << np << ',' << samples << ',' << basis_size << ','
-                << (untiled ? "corrected_full_sample" : "tiled64") << ',' << std::setprecision(9)
+                << (untiled ? "corrected_full_sample" : "tiled" + std::to_string(tile_size)) << ',' << std::setprecision(9)
                 << times.front() << ',' << times[3] << ',' << times.back() << ','
                 << Access::matrixAndSampleBytes(*estimator) << '\n';
+    }
+  }
+}
+
+
+TEST_CASE("1RDM fixed proposal context memory with target distance tables", "[.][obdm_reference_memory]")
+{
+  namespace bench = testing::benchmark;
+  const std::array<std::array<int, 2>, 3> shapes{{{{64, 16}}, {{512, 64}}, {{2048, 128}}}};
+  const char* requested = std::getenv("QMC_ESTIMATOR_BENCH_CROWDS");
+  const int ncrowds = requested ? std::stoi(requested) : 1;
+  REQUIRE(ncrowds >= 1);
+  for (int shape = 0; shape < shapes.size(); ++shape)
+  {
+    if (bench::selectedCase() >= 0 && shape != bench::selectedCase()) continue;
+    const auto [np, ni] = shapes[shape];
+    const auto lattice = densityCell(1);
+    const SimulationCell cell(lattice);
+    ParticleSet particles(cell), ions(cell);
+    particles.setName("e"); ions.setName("ion");
+    densityParticles(particles, {np / 2, np - np / 2}, {"u", "d"});
+    ions.create({ni}); ions.getSpeciesSet().addSpecies("ion");
+    for (int i = 0; i < ni; ++i) ions.R[i] = {0.01 + 0.9 * (i % 13) / 13, 0.02, 0.03};
+    ions.update();
+    particles.addTable(particles); particles.addTable(ions); particles.update();
+    SPOSet::SPOMap bases;
+    bases.emplace("constant", std::make_unique<DensityAnalyticSPO>("constant", 1, 0, -1, DensityAnalyticSPO::Kind::constant));
+    for (const std::string integrator : {"uniform", "density"})
+    {
+      if (bench::mode() != "both" && bench::mode() != integrator) continue;
+      Libxml2Document doc;
+      REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='memory'>"
+          "<parameter name='basis'>constant</parameter><parameter name='integrator'>" + integrator +
+          "</parameter><parameter name='samples'>8</parameter><parameter name='warmup'>4</parameter></estimator>"));
+      std::unique_ptr<OneBodyDensityMatrices> rank;
+      const auto construct = bench::measure([&]() { rank.reset(); }, [&]() {
+        rank = std::make_unique<OneBodyDensityMatrices>(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
+                                                      particles.getSpeciesSet(), bases, particles);
+      });
+      UPtrVector<OperatorEstBase> crowds;
+      const auto clone = bench::measure([&]() { crowds.clear(); }, [&]() {
+        for (int c = 0; c < ncrowds; ++c) crowds.push_back(rank->spawnCrowdClone());
+      });
+      CHECK(bool(Access::reference(*rank)) == (integrator == "density"));
+      for (const auto& erased : crowds)
+      {
+        const auto& crowd = dynamic_cast<const OneBodyDensityMatrices&>(*erased);
+        CHECK(bool(Access::reference(crowd)) == (integrator == "density"));
+        if (integrator == "density")
+        {
+          CHECK(Access::reference(crowd) != Access::reference(*rank));
+          CHECK(Access::reference(crowd)->getNumDistTables() == 2);
+          for (int p = 0; p < np; ++p)
+            for (int axis = 0; axis < 3; ++axis)
+              CHECK(Access::reference(crowd)->R[p][axis] == particles.R[p][axis]);
+        }
+      }
+      bench::print("OBDM_REFERENCE_MEMORY", shape, integrator + "_construct", construct);
+      bench::print("OBDM_REFERENCE_MEMORY", shape, integrator + "_spawn_crowds", clone);
+      if (!bench::verifyOnly()) std::cout << "OBDM_REFERENCE_SHAPE," << shape << ',' << np << ',' << ni << ',' << ncrowds
+          << ',' << (integrator == "density" ? ncrowds + 1 : 0) << ",AA+AB_tables\n";
     }
   }
 }

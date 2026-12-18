@@ -15,6 +15,7 @@
 
 #include "Estimators/EstimatorManagerNew.h"
 #include "Estimators/tests/FakeEstimator.h"
+#include <array>
 
 class Communicate;
 
@@ -74,6 +75,16 @@ public:
   EstimatorManagerNewTestAccess(EstimatorManagerNew& emn) : emn_(emn) {}
 
   void reduceOperatorEstimators() { emn_.reduceOperatorEstimators(); }
+  void writeOperators() { emn_.writeOperatorEstimators(); }
+  void zeroOperators() { emn_.zeroOperatorEstimators(); }
+  std::array<std::size_t, 6> operatorBufferCapacity() const
+  { return {{emn_.operator_send_buffer_.myData.capacity() * sizeof(double),
+             emn_.operator_recv_buffer_.myData.capacity() * sizeof(double),
+             emn_.counter_send_buffer_.capacity() * sizeof(std::uint64_t),
+             emn_.counter_recv_buffer_.capacity() * sizeof(std::uint64_t),
+             emn_.counter_send_limbs_.capacity() * sizeof(std::uint64_t),
+             emn_.counter_recv_limbs_.capacity() * sizeof(std::uint64_t)}}; }
+
   void addScalar(std::unique_ptr<ScalarEstimatorBase> estimator)
   { emn_.scalar_ests_.push_back(std::move(estimator)); }
   void addOperator(std::unique_ptr<OperatorEstBase> estimator)

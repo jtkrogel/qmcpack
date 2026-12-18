@@ -4,6 +4,7 @@
 // Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
 #include <catch2/catch_test_macros.hpp>
+#include "EstimatorBenchmark.h"
 #include "Utilities/for_testing/Catch2Approx.h"
 #include "SelfHealingOverlap.h"
 #include "SelfHealingOverlapTesting.h"
@@ -22,9 +23,11 @@ namespace qmcplusplus
 {
 TEST_CASE("SelfHealingOverlap matches independent two-determinant contractions", "[estimators][selfhealing]")
 {
-  for (const bool polarized : {false, true})
+  for (const int population_mode : {0, 1, 2})
   for (const bool correlated : {false, true})
   {
+    const bool polarized = population_mode == 1, unequal = population_mode == 2;
+    CAPTURE(population_mode, correlated);
     if (polarized && correlated)
       continue;
     ParticleSetPool pool(*OHMMS::Controller);
@@ -41,16 +44,18 @@ TEST_CASE("SelfHealingOverlap matches independent two-determinant contractions",
     particles.setName("e");
     if (polarized)
       particles.create({2});
+    else if (unequal)
+      particles.create({2, 1});
     else
       particles.create({2, 2});
     auto& species = particles.getSpeciesSet();
     species.addSpecies("u");
     if (!polarized)
       species.addSpecies("d");
-    const int mass = species.addAttribute("mass");
-    species(mass, 0) = 1;
+    const int mass = species.addAttribute("mass"), charge = species.addAttribute("charge");
+    species(mass, 0) = 1; species(charge, 0) = -1;
     if (!polarized)
-      species(mass, 1) = 1;
+    { species(mass, 1) = 1; species(charge, 1) = -1; }
     particles.resetGroups();
     pool.addParticleSet(std::move(electron_owner));
 
@@ -88,6 +93,23 @@ TEST_CASE("SelfHealingOverlap matches independent two-determinant contractions",
                       xmlUnsetProp(ci, BAD_CAST "occ1");
                 }
             }
+    if (unequal)
+      for (xmlNodePtr detset = wavefunction_node->children; detset; detset = detset->next)
+        if (xmlStrEqual(detset->name, BAD_CAST "determinantset"))
+          for (xmlNodePtr msd = detset->children; msd; msd = msd->next)
+            if (xmlStrEqual(msd->name, BAD_CAST "multideterminant"))
+              for (xmlNodePtr list = msd->children; list; list = list->next)
+                if (xmlStrEqual(list->name, BAD_CAST "detlist"))
+                {
+                  xmlSetProp(list, BAD_CAST "ne1", BAD_CAST "1");
+                  for (xmlNodePtr ci = list->children; ci; ci = ci->next)
+                    if (xmlStrEqual(ci->name, BAD_CAST "ci"))
+                    {
+                      xmlChar* id = xmlGetProp(ci, BAD_CAST "id");
+                      xmlSetProp(ci, BAD_CAST "occ1", BAD_CAST (id && xmlStrEqual(id, BAD_CAST "CI0") ? "1000" : "0100"));
+                      xmlFree(id);
+                    }
+                }
 #ifdef QMC_COMPLEX
     // A complex CI coefficient gives a nontrivial phase even for these real STOs.
     for (xmlNodePtr detset = wavefunction_node->children; detset; detset = detset->next)
@@ -113,6 +135,14 @@ TEST_CASE("SelfHealingOverlap matches independent two-determinant contractions",
         <correlation speciesA="u" speciesB="d"><var id="Bud" name="B">0.9</var></correlation>
         <correlation speciesA="d" speciesB="d"><var id="Bdd" name="B">0.8</var></correlation>
       </jastrow>)"));
+      if (unequal)
+        for (xmlNodePtr node = jdoc.getRoot()->children; node;)
+        {
+          xmlNodePtr next = node->next;
+          const auto a = getXMLAttributeValue(node, "speciesA"), b = getXMLAttributeValue(node, "speciesB");
+          if (a == "d" && b == "d") { xmlUnlinkNode(node); xmlFreeNode(node); }
+          node = next;
+        }
       xmlAddChild(wavefunction_node, xmlDocCopyNode(jdoc.getRoot(), doc.getRoot()->doc, 1));
     }
     WaveFunctionFactory factory(particles, pool.getPool(), *OHMMS::Controller);
@@ -142,6 +172,8 @@ TEST_CASE("SelfHealingOverlap matches independent two-determinant contractions",
       {
         if (polarized)
           particles.R = {{0.5, 0.1, 0.2}, {-0.7, 0.4, 0.6}};
+        else if (unequal)
+          particles.R = {{0.5, 0.1, 0.2}, {-0.7, 0.4, 0.6}, {0.9, -0.2, 0.3}};
         else
           particles.R = {{0.5, 0.1, 0.2}, {-0.7, 0.4, 0.6}, {0.9, -0.2, 0.3}, {-0.2, -0.3, 1.2}};
         particles.R[0][0] += sample * 0.25;
@@ -161,7 +193,7 @@ TEST_CASE("SelfHealingOverlap matches independent two-determinant contractions",
         {
           const int orbital = determinant + 1;
           const auto up = orbitals(0, 0) * orbitals(1, orbital) - orbitals(0, orbital) * orbitals(1, 0);
-          const QMCTraits::ValueType down = polarized ? QMCTraits::ValueType(1) :
+          const QMCTraits::ValueType down = polarized ? QMCTraits::ValueType(1) : unequal ? orbitals(2, determinant) :
               orbitals(2, 0) * orbitals(3, orbital) - orbitals(2, orbital) * orbitals(3, 0);
           determinants[determinant] = up * down;
         }
@@ -172,6 +204,21 @@ TEST_CASE("SelfHealingOverlap matches independent two-determinant contractions",
         for (const auto& component : psi->getOrbitals())
           if (!component->isFermionic())
             correlation_log += component->get_log_value().real();
+        double independent_log_j = 0;
+        if (correlated)
+          for (int i = 0; i < particles.getTotalNum(); ++i)
+            for (int j = 0; j < i; ++j)
+            {
+              const auto separation = particles.R[i] - particles.R[j];
+              const double distance = std::sqrt(dot(separation, separation));
+              const bool like = particles.GroupID[i] == particles.GroupID[j];
+              const double cusp = like ? 0.25 : 0.5, range = like ? 0.8 : 0.9;
+              // The Padé convention subtracts A/B so u(infinity)=0;
+              // J=exp(-sum(u)) retains that physical wavefunction gauge.
+              independent_log_j += cusp * (distance / (1 + range * distance) - 1 / range);
+            }
+        CHECK(correlation_log == Approx(independent_log_j).epsilon(tolerance));
+        if (correlated) CHECK(std::abs(correlation_log) > 0.1);
         OperatorEstBase::MCPWalker walker(particles.getTotalNum());
         walker.Weight = sample ? 3.25 : 0.75;
         first.accumulate({walker}, {particles}, {*psi}, {}, rng);
@@ -212,6 +259,32 @@ TEST_CASE("SelfHealingOverlap matches independent two-determinant contractions",
     testing::checkEstimatorWeightErrors(first, particles, *psi);
     TrialWaveFunction undefined(runtime);
     testing::checkZeroWeight(first, particles, undefined);
+    if (std::getenv("QMC_ESTIMATOR_BENCH_SH_ACTUAL"))
+    {
+      namespace bench = testing::benchmark;
+      constexpr int calls = 256;
+      Vector<QMCTraits::ValueType> ratios(coefficients.size());
+      auto& msd = psi->findMSD()[0].get();
+      const auto ratio_times = bench::measure([]() {}, [&]() { msd.calcIndividualDetRatios(ratios); }, calls);
+      OperatorEstBase::MCPWalker measured(particles.getTotalNum()); measured.Weight = 1.25;
+      const auto total_times = bench::measure([&]() { first.zero(); },
+          [&]() { first.accumulate({measured}, {particles}, {*psi}, {}, rng); }, calls);
+      double log_j = 0;
+      for (const auto& component : psi->getOrbitals()) if (!component->isFermionic()) log_j += component->get_log_value().real();
+      for (size_t coefficient = 0; coefficient < ratios.size(); ++coefficient)
+      {
+        const auto expected_value = calls * measured.Weight * std::exp(-2 * log_j) * std::conj(std::complex<double>(ratios[coefficient]));
+#ifdef QMC_COMPLEX
+        const std::complex<double> actual(first.get_data()[2 * coefficient], first.get_data()[2 * coefficient + 1]);
+#else
+        const std::complex<double> actual(first.get_data()[coefficient], 0);
+#endif
+        CHECK(actual == ComplexApprox(expected_value).epsilon(tolerance));
+      }
+      const int index = int(polarized) + 2 * int(correlated) + 3 * int(unequal);
+      bench::print("SH_ACTUAL_BENCH", index, "unchanged_two_determinant_ratio_API", ratio_times);
+      bench::print("SH_ACTUAL_BENCH", index, "complete_estimator", total_times);
+    }
   }
 }
 TEST_CASE("SelfHealingOverlap rejects undefined coefficients before accumulating the sample", "[estimators][selfhealing][weight_contract]")
@@ -259,4 +332,82 @@ TEST_CASE("SelfHealingOverlap rejects undefined coefficients before accumulating
   CHECK(estimator.get_data()[1] == 1.5);
 #endif
 }
+
+TEST_CASE("SelfHealingOverlap cached consumer versus corrected dynamic discovery", "[.][selfhealing_benchmark]")
+{
+  namespace bench = testing::benchmark;
+  const std::array<int, 4> sizes{{2, 32, 256, 4096}};
+  for (int shape = 0; shape < sizes.size(); ++shape)
+  {
+    if (bench::selectedCase() >= 0 && shape != bench::selectedCase()) continue;
+    const int count = sizes[shape], calls = 256;
+    RuntimeOptions runtime;
+    TrialWaveFunction psi(runtime);
+    auto component = std::make_unique<testing::PresetDeterminantRatios>(count);
+    for (int c = 0; c < count; ++c)
+    {
+#ifdef QMC_COMPLEX
+      component->values[c] = QMCTraits::ValueType(0.125 * (c % 11 - 5), 0.0625 * (c % 7 - 3));
+#else
+      component->values[c] = 0.125 * (c % 11 - 5);
+#endif
+    }
+    auto& msd = *component;
+    psi.addComponent(std::move(component));
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<estimator type='SelfHealingOverlap' name='consumer'/>"));
+    SelfHealingOverlap estimator(SelfHealingOverlapInput(doc.getRoot()), psi);
+    Vector<QMCTraits::ValueType> ratios(count);
+    std::vector<double> reference(estimator.get_data().size()), contribution(reference.size());
+    OperatorEstBase::MCPWalker walker(1);
+    walker.Weight = 1.25;
+    FakeRandom<double> rng;
+    auto uncached = [&]() {
+      if (!qmcplusplus::isfinite(walker.Weight) || walker.Weight < 0) throw std::runtime_error("bad weight");
+      const auto determinants = psi.findMSD(); // Original dynamic classification/allocation.
+      if (determinants.size() != 1 || determinants[0].get().hasCSF() ||
+          determinants[0].get().getLinearExpansionCoefs().size() != count)
+        throw std::runtime_error("bad expansion");
+      WaveFunctionComponent::LogValue log_j = 0;
+      std::vector<WaveFunctionComponent*> correlations;
+      for (const auto& component : psi.getOrbitals())
+        if (!component->isFermionic()) correlations.push_back(component.get());
+      for (const auto* correlation : correlations) log_j += correlation->get_log_value();
+      const double scale = walker.Weight * std::exp(-2 * log_j.real());
+      if (!qmcplusplus::isfinite(scale)) throw std::runtime_error("bad prefactor");
+      determinants[0].get().calcIndividualDetRatios(ratios);
+      for (int c = 0; c < count; ++c)
+      {
+#ifdef QMC_COMPLEX
+        const auto value = scale * std::conj(std::complex<double>(ratios[c]));
+        if (!qmcplusplus::isfinite(std::real(ratios[c])) || !qmcplusplus::isfinite(std::imag(ratios[c])) ||
+            !qmcplusplus::isfinite(value.real()) || !qmcplusplus::isfinite(value.imag()))
+          throw std::runtime_error("bad ratio");
+        contribution[2 * c] = value.real(); contribution[2 * c + 1] = value.imag();
+#else
+        contribution[c] = scale * ratios[c];
+        if (!qmcplusplus::isfinite(ratios[c]) || !qmcplusplus::isfinite(contribution[c])) throw std::runtime_error("bad ratio");
+#endif
+      }
+      for (size_t c = 0; c < reference.size(); ++c) reference[c] += contribution[c];
+    };
+    auto cached = [&]() { estimator.accumulate({walker}, {}, {psi}, {}, rng); };
+    for (const bool first : {true, false})
+    {
+      const bool control = first != bench::reverse();
+      const auto times = control ? bench::measure([&]() { std::fill(reference.begin(), reference.end(), 0); }, uncached, calls) :
+                                   bench::measure([&]() { estimator.zero(); }, cached, calls);
+      bench::print("SH_BENCH", shape, control ? "corrected_dynamic_discovery" : "cached_validated_consumer", times,
+                   count * sizeof(QMCTraits::ValueType) + 2 * reference.size() * sizeof(double));
+    }
+    for (size_t element = 0; element < reference.size(); ++element)
+      CHECK(estimator.get_data()[element] == reference[element]);
+    CHECK(estimator.get_walkers_weight() == calls * walker.Weight);
+    const auto api_times = bench::measure([]() {}, [&]() { msd.calcIndividualDetRatios(ratios); }, calls);
+    for (int c = 0; c < count; ++c) CHECK(ratios[c] == msd.values[c]);
+    bench::print("SH_BENCH", shape, "preset_ratio_copy_only", api_times, count * sizeof(QMCTraits::ValueType));
+    if (!bench::verifyOnly()) std::cout << "SH_SHAPE," << shape << ',' << count << ',' << calls << ",synthetic_ratios\n";
+  }
+}
+
 } // namespace qmcplusplus
