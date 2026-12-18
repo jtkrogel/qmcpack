@@ -29,6 +29,9 @@ OperatorEstBase::OperatorEstBase(const OperatorEstBase& oth)
 
 void OperatorEstBase::collect(const RefVector<OperatorEstBase>& type_erased_operator_estimators)
 {
+  for (const OperatorEstBase& crowd : type_erased_operator_estimators)
+    if (crowd.get_data().size() != data_.size())
+      throw std::runtime_error("OperatorEstBase: crowd payload shape differs from rank payload");
   for (OperatorEstBase& crowd_oeb : type_erased_operator_estimators)
   {
     std::transform(data_.begin(), data_.end(), crowd_oeb.get_data().begin(), data_.begin(), std::plus<>{});

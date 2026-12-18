@@ -75,9 +75,23 @@ public:
 
   void reduceOperatorEstimators() { emn_.reduceOperatorEstimators(); }
   void addOperator(std::unique_ptr<OperatorEstBase> estimator)
-  { emn_.operator_ests_.push_back(std::move(estimator)); }
+  { emn_.addEstOperator(std::move(estimator)); }
 
   void stopBlockUpToWrite(unsigned long accept, unsigned long reject, double weight);
+  // Set up normal scalar records without creating files for collective tests.
+  void prepareBlockStorage()
+  {
+    emn_.reset();
+    emn_.AverageCache.resize(emn_.BlockAverages.size());
+    emn_.AverageCache = 0;
+    emn_.PropertyCache.resize(emn_.BlockProperties.size());
+    emn_.PropertyCache = 0;
+  }
+  void makeBlockAverages(unsigned long accept, unsigned long reject, double weight)
+  {
+    emn_.PropertyCache[emn_.weightInd] = weight;
+    emn_.makeBlockAverages(accept, reject);
+  }
 
   const ScalarEstimatorBase& getMainEstimator() { return *(emn_.main_estimator_.get()); }
   auto getBlockWeight() const { return emn_.PropertyCache[emn_.weightInd]; }

@@ -10,6 +10,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include "EstimatorManagerCrowd.h"
+#include <limits>
 
 namespace qmcplusplus
 {
@@ -28,6 +29,11 @@ void EstimatorManagerCrowd::accumulate(const RefVector<MCPWalker>& walkers,
                                        const RefVector<QMCHamiltonian>& hams,
                                        RandomBase<FullPrecRealType>& rng)
 {
+  if ((!psets.empty() && psets.size() != walkers.size()) || (!wfns.empty() && wfns.size() != walkers.size()) ||
+      (!hams.empty() && hams.size() != walkers.size()))
+    throw std::runtime_error("EstimatorManagerCrowd: inconsistent walker-dependent input sizes");
+  if (walkers.size() > std::numeric_limits<std::uint64_t>::max() - block_num_samples_)
+    throw std::runtime_error("EstimatorManagerCrowd: block sample count exceeds uint64 range");
   block_num_samples_ += walkers.size();
   for (MCPWalker& awalker : walkers)
     block_weight_ += awalker.Weight;

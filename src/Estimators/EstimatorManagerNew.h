@@ -59,15 +59,10 @@ public:
   ///destructor
   ~EstimatorManagerNew();
 
-  /** add a "non" physical operator estimator
-   *
-   *  this is a dratically reduced version of OperatorBase right now it just supports
-   *  what the SpinDensityNew estimator needs
-   *
-   *  What is actually important is that it has its own locality aware data and
-   *  EstimatorManagerNew doesn't know about or manage that data.
+  /** Transfer ownership of an operator with a unique ordinary HDF group name.
+   *  Returns its index. The manager validates scalar path collisions at run setup.
    */
-  int addEstOperator(OperatorEstBase& op_est);
+  int addEstOperator(std::unique_ptr<OperatorEstBase> op_est);
 
   /** construct estimators from already parsed input.
    *
@@ -263,6 +258,9 @@ private:
   std::vector<FullPrecRealType> reduced_operator_weights_;
   OperatorEstBase::Counters counter_send_buffer_;
   OperatorEstBase::Counters counter_recv_buffer_;
+  OperatorEstBase::Counters counter_send_limbs_, counter_recv_limbs_;
+  RefVector<OperatorEstBase> crowd_operator_refs_;
+  void validateOperatorNames(bool include_scalars) const;
   ///manager of scalar data
   RecordNamedProperty<FullPrecRealType> BlockAverages;
   ///manager of property data

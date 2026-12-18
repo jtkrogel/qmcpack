@@ -12,6 +12,9 @@
 #include "Concurrency/OpenMP.h"
 #include <array>
 #include <algorithm>
+#include <limits>
+#include <filesystem>
+#include "EstimatorManagerCrowd.h"
 
 namespace qmcplusplus
 {
@@ -90,9 +93,9 @@ TEST_CASE("Batched reductions combine simultaneous crowds across ranks", "[batch
   EstimatorManagerNew manager(ham, comm);
   testing::EstimatorManagerNewTestAccess access(manager);
   access.addOperator(std::make_unique<ReductionObservable>());
-  std::array<ReductionObservable, 2> crowds;
-  std::array<int, 2> observed_threads{{-1, -1}};
-  const int threads = std::min(2, omp_get_max_threads());
+  std::array<ReductionObservable, 4> crowds;
+  std::array<int, 4> observed_threads{{-1, -1, -1, -1}};
+  const int threads = std::min(4, omp_get_max_threads());
 #pragma omp parallel num_threads(threads)
   {
     const int id = omp_get_thread_num();
@@ -159,6 +162,140 @@ TEST_CASE("Batched additive counters remain exact above double integer precision
     const std::uint64_t ranks = comm.size();
     CHECK(counter.count == ranks * large + ranks * (ranks - 1) / 2);
   }
+}
+
+
+TEST_CASE("Batched managers collect genuinely absent local crowds", "[batched_reduction]")
+{
+  Communicate& comm = *OHMMS::Controller;
+  QMCHamiltonian ham;
+  EstimatorManagerNew manager(ham, comm);
+  testing::EstimatorManagerNewTestAccess access(manager);
+  manager.addEstOperator(std::make_unique<ReductionObservable>());
+  access.prepareBlockStorage();
+  std::vector<RefVector<OperatorEstBase>> operators;
+  std::vector<RefVector<ScalarEstimatorBase>> scalars;
+  RefVector<ScalarEstimatorBase> main;
+  std::unique_ptr<EstimatorManagerCrowd> crowd;
+  double local_weight = 0;
+  if (comm.size() == 1 || comm.rank() > 0)
+  {
+    crowd = std::make_unique<EstimatorManagerCrowd>(manager);
+    crowd->startBlock(1);
+    OperatorEstBase::MCPWalker walker(1);
+    walker.Weight = comm.rank() + 1.25;
+    walker.Properties(WalkerProperties::Indexes::LOCALENERGY) = comm.rank() + 2;
+    FakeRandom<QMCTraits::FullPrecRealType> rng;
+    crowd->accumulate({walker}, {}, {}, {}, rng);
+    local_weight = crowd->get_block_weight();
+    main.emplace_back(crowd->get_main_estimator());
+    scalars.push_back(crowd->get_scalar_estimators());
+    operators.push_back(crowd->get_operator_estimators());
+  }
+  CHECK_NOTHROW(manager.collectMainEstimators(main));
+  CHECK_NOTHROW(manager.collectScalarEstimators(scalars));
+  CHECK_NOTHROW(manager.collectOperatorEstimators(operators));
+  CHECK_NOTHROW(access.makeBlockAverages(0, 0, local_weight));
+  CHECK(access.getAcceptanceRatio() == 0);
+  CHECK_NOTHROW(access.reduceOperatorEstimators());
+  if (comm.rank() == 0)
+  {
+    double expected = 0, weight = 0;
+    for (int rank = 0; rank < comm.size(); ++rank)
+      if (comm.size() == 1 || rank > 0)
+      {
+        weight += rank + 1.25;
+        expected += (rank + 1.25) * (rank + 2);
+      }
+    CHECK(manager.get_AverageCache()[0] == Approx(expected / weight));
+    CHECK(access.getOperatorEstimators()[0].get().get_data()[0] == Approx(expected / weight));
+  }
+}
+
+TEST_CASE("Batched counters accept the full uint64 range and reject overflow collectively", "[batched_reduction]")
+{
+  Communicate& comm = *OHMMS::Controller;
+  QMCHamiltonian ham;
+  for (bool overflow : {false, true})
+  {
+    if (overflow && comm.size() == 1)
+      continue;
+    EstimatorManagerNew manager(ham, comm);
+    testing::EstimatorManagerNewTestAccess access(manager);
+    auto observable = std::make_unique<CountingObservable>();
+    auto& counter = *observable;
+    counter.count = comm.rank() == 0 ? std::numeric_limits<std::uint64_t>::max() :
+        (overflow && comm.rank() == 1 ? 1 : 0);
+    OperatorEstBase::MCPWalker walker(1);
+    walker.Weight = 1;
+    FakeRandom<QMCTraits::FullPrecRealType> rng;
+    counter.accumulate({walker}, {}, {}, {}, rng);
+    manager.addEstOperator(std::move(observable));
+    if (overflow)
+      CHECK_THROWS_AS(access.reduceOperatorEstimators(), UniformCommunicateError);
+    else
+    {
+      CHECK_NOTHROW(access.reduceOperatorEstimators());
+      if (comm.rank() == 0)
+        CHECK(counter.count == std::numeric_limits<std::uint64_t>::max());
+    }
+    int participants = 1;
+    comm.allreduce(participants);
+    CHECK(participants == comm.size());
+  }
+}
+
+TEST_CASE("Batched acceptance avoids signed and combined-count overflow", "[batched_reduction]")
+{
+  Communicate& comm = *OHMMS::Controller;
+  QMCHamiltonian ham;
+  EstimatorManagerNew manager(ham, comm);
+  testing::EstimatorManagerNewTestAccess access(manager);
+  access.prepareBlockStorage();
+  constexpr auto largest = std::numeric_limits<unsigned long>::max();
+  const auto accepted = comm.rank() == 0 ? largest : 0;
+  const auto rejected = comm.rank() == 0 ? largest / 2 : 0;
+  CHECK_NOTHROW(access.makeBlockAverages(accepted, rejected, comm.rank() == 0 ? 1 : 0));
+  CHECK(access.getAcceptanceRatio() == Approx(double(largest) / (double(largest) + double(largest / 2))));
+  if (comm.size() > 1 && std::numeric_limits<unsigned long>::digits == 64)
+  {
+    CHECK_THROWS_AS(access.makeBlockAverages(comm.rank() == 0 ? largest : comm.rank() == 1 ? 1 : 0, 0, 1),
+                    UniformCommunicateError);
+    int participants = 1;
+    comm.allreduce(participants);
+    CHECK(participants == comm.size());
+  }
+}
+
+TEST_CASE("Batched manager reports root file creation failure on every rank", "[batched_reduction]")
+{
+  Communicate& comm = *OHMMS::Controller;
+  QMCHamiltonian ham;
+  EstimatorManagerNew manager(ham, comm);
+  const std::string missing_directory = "estimator_output_missing_directory";
+  REQUIRE_FALSE(std::filesystem::exists(missing_directory));
+  CHECK_THROWS_AS(manager.startDriverRun(missing_directory + "/output"), UniformCommunicateError);
+  int participants = 1;
+  comm.allreduce(participants);
+  CHECK(participants == comm.size());
+  CHECK_NOTHROW(manager.startDriverRun("estimator_output_after_failure"));
+  manager.stopDriverRun();
+  const std::string blocked_root = "estimator_blocked_hdf";
+  if (comm.rank() == 0)
+  {
+    std::filesystem::remove(blocked_root + ".stat.h5");
+    std::filesystem::create_directory(blocked_root + ".stat.h5");
+  }
+  comm.barrier();
+  CHECK_THROWS_AS(manager.startDriverRun(blocked_root), UniformCommunicateError);
+  participants = 1;
+  comm.allreduce(participants);
+  CHECK(participants == comm.size());
+  if (comm.rank() == 0)
+    std::filesystem::remove(blocked_root + ".stat.h5");
+  comm.barrier();
+  CHECK_NOTHROW(manager.startDriverRun(blocked_root));
+  manager.stopDriverRun();
 }
 
 } // namespace qmcplusplus

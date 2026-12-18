@@ -13,6 +13,8 @@
 #include "Concurrency/OpenMP.h"
 #include <array>
 #include <algorithm>
+#include <fstream>
+#include <filesystem>
 
 namespace qmcplusplus
 {
@@ -21,14 +23,15 @@ namespace
 class WeightedObservable : public OperatorEstBase
 {
 public:
-  WeightedObservable() : OperatorEstBase(DataLocality::crowd, "observable", "test") { data_.resize(2); }
+  explicit WeightedObservable(const std::string& name = "observable") : OperatorEstBase(DataLocality::crowd, name, "test") { data_.resize(2); }
   WeightedObservable(const WeightedObservable& other) : OperatorEstBase(other) { data_.resize(2); }
   void startBlock(int) override {}
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override
   { return std::make_unique<WeightedObservable>(*this); }
   void registerOperatorEstimator(hdf_archive&) override
   {
-    h5desc_.emplace_back(hdf_path{"observable"});
+    h5desc_.clear();
+    h5desc_.emplace_back(hdf_path{getMyName()});
     h5desc_.back().set_dimensions({2}, 0);
   }
   void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>&,
@@ -183,6 +186,108 @@ TEST_CASE("EstimatorManagerNew ignores zero-payload diagnostics", "[estimators][
   diagnostic->get_data().clear();
   access.addOperator(std::move(diagnostic));
   CHECK_NOTHROW(access.reduceOperatorEstimators());
+}
+
+
+TEST_CASE("Operator collection rejects every mismatched crowd before accumulating", "[estimators][operator_contract]")
+{
+  WeightedObservable rank, good, wrong;
+  good.get_data()[0] = 7;
+  wrong.get_data().resize(1);
+  CHECK_THROWS_AS(rank.collect({good, wrong}), std::runtime_error);
+  CHECK(rank.get_data()[0] == 0);
+  CHECK(good.get_data()[0] == 7);
+
+  QMCHamiltonian ham;
+  EstimatorManagerNew manager(ham, *OHMMS::Controller);
+  manager.addEstOperator(std::make_unique<WeightedObservable>());
+  std::vector<RefVector<OperatorEstBase>> crowds{{good}, {wrong}};
+  CHECK_THROWS_AS(manager.collectOperatorEstimators(crowds), std::runtime_error);
+  CHECK(good.get_data()[0] == 7);
+  WeightedObservable other_name("different");
+  crowds = {{good}, {other_name}};
+  CHECK_THROWS_AS(manager.collectOperatorEstimators(crowds), std::runtime_error);
+  CHECK(good.get_data()[0] == 7);
+  testing::EstimatorManagerNewTestAccess access(manager);
+  access.prepareBlockStorage();
+  manager.get_AverageCache()[0] = 19;
+  FakeEstimator invalid_scalar;
+  invalid_scalar.scalars.resize(manager.get_AverageCache().size() + 1);
+  CHECK_THROWS_AS(manager.collectMainEstimators({invalid_scalar}), std::runtime_error);
+  CHECK(manager.get_AverageCache()[0] == 19);
+  invalid_scalar.scalars.resize(1);
+  invalid_scalar.FirstIndex = -1;
+  CHECK_THROWS_AS(manager.collectMainEstimators({invalid_scalar}), std::runtime_error);
+  CHECK(manager.get_AverageCache()[0] == 19);
+}
+
+TEST_CASE("EstimatorManagerNew rejects unsafe and colliding output names", "[estimators][operator_contract]")
+{
+  QMCHamiltonian ham;
+  EstimatorManagerNew manager(ham, *OHMMS::Controller);
+  CHECK_THROWS_AS(manager.addEstOperator(nullptr), UniformCommunicateError);
+  for (const auto& name : {std::string{}, std::string{"."}, std::string{".."}, std::string{"nested/name"},
+                           std::string{"null\0tail", 9}})
+    CHECK_THROWS_AS(manager.addEstOperator(std::make_unique<WeightedObservable>(name)), UniformCommunicateError);
+  CHECK(manager.addEstOperator(std::make_unique<WeightedObservable>("first")) == 0);
+  CHECK_THROWS_AS(manager.addEstOperator(std::make_unique<WeightedObservable>("first")), UniformCommunicateError);
+  CHECK(manager.addEstOperator(std::make_unique<WeightedObservable>("second")) == 1);
+  for (const auto& name : {"LocalEnergy", "BlockWeight", "AcceptRatio"})
+  {
+    EstimatorManagerNew collision(ham, *OHMMS::Controller);
+    collision.addEstOperator(std::make_unique<WeightedObservable>(name));
+    CHECK_THROWS_AS(collision.startDriverRun("must_not_create_collision"), UniformCommunicateError);
+  }
+  CHECK_FALSE(std::filesystem::exists("must_not_create_collision.stat.h5"));
+}
+
+TEST_CASE("EstimatorManagerNew restarts file records and closes each output", "[estimators][operator_contract]")
+{
+  QMCHamiltonian ham;
+  EstimatorManagerNew manager(ham, *OHMMS::Controller);
+  testing::EstimatorManagerNewTestAccess access(manager);
+  manager.addEstOperator(std::make_unique<WeightedObservable>());
+  auto& observable = access.getOperatorEstimators()[0].get();
+  FakeRandom<QMCTraits::FullPrecRealType> rng;
+  OperatorEstBase::MCPWalker walker(1);
+  walker.Weight = 2;
+  walker.Properties(WalkerProperties::Indexes::LOCALENERGY) = 3;
+  std::array<std::string, 2> headers;
+  for (int run = 0; run < 2; ++run)
+  {
+    const auto root = "manager_repeated_run_" + std::to_string(run);
+    manager.startDriverRun(root);
+    double energy = 0, variance = 0;
+    CHECK_THROWS_AS(manager.getApproximateEnergyVariance(energy, variance), UniformCommunicateError);
+    const int blocks = 2 - run;
+    for (int block = 0; block < blocks; ++block)
+    {
+      manager.startBlock(1);
+      manager.collectMainEstimators({});
+      observable.accumulate({walker}, {}, {}, {}, rng);
+      manager.stopBlock(0, 0, walker.Weight);
+      CHECK(access.getAcceptanceRatio() == 0);
+      CHECK(observable.get_walkers_weight() == 0);
+    }
+    manager.stopDriverRun();
+    hdf_archive file;
+    REQUIRE(file.open(root + ".stat.h5"));
+    std::vector<double> values;
+    std::array<size_t, 2> shape{{size_t(blocks), 2}};
+    REQUIRE_NOTHROW(file.readSlabReshaped(values, shape, "observable/value"));
+    REQUIRE(values.size() == 2 * blocks);
+    for (int block = 0; block < blocks; ++block)
+    {
+      CHECK(values[2 * block] == Approx(3));
+      CHECK(values[2 * block + 1] == Approx(9));
+    }
+    std::ifstream scalar(root + ".scalar.dat");
+    REQUIRE(std::getline(scalar, headers[run]));
+    int index = -1;
+    scalar >> index;
+    CHECK(index == 0);
+  }
+  CHECK(headers[0] == headers[1]);
 }
 
 } // namespace qmcplusplus

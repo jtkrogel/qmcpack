@@ -10,12 +10,15 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include <cassert>
+#include <array>
+#include <type_traits>
 #include <functional>
 #include <numeric>
 #include <algorithm>
 #include <variant>
 #include <cstdint>
 #include <limits>
+#include <set>
 #include "CPU/math.hpp"
 
 #include "EstimatorManagerNew.h"
@@ -52,6 +55,46 @@
 namespace qmcplusplus
 {
 
+namespace
+{
+bool ordinaryGroupName(const std::string& name)
+{
+  return !name.empty() && name != "." && name != ".." && name.find('/') == std::string::npos &&
+      name.find('\0') == std::string::npos;
+}
+// MPI rank counts fit in signed int. Summing 32-bit limbs in uint64_t cannot
+// overflow, even if summing the original uint64_t counters would wrap.
+static_assert(std::numeric_limits<int>::max() <= std::numeric_limits<std::uint32_t>::max());
+void validateScalarStorage(const ScalarEstimatorBase& estimator, std::size_t available)
+{
+  if (estimator.FirstIndex < 0 || estimator.size() < 0 ||
+      static_cast<std::size_t>(estimator.FirstIndex) > available ||
+      static_cast<std::size_t>(estimator.size()) > available - estimator.FirstIndex)
+    throw std::runtime_error("EstimatorManagerNew: crowd scalar payload lies outside the rank record");
+}
+void encodeCounters(const std::uint64_t* values, std::size_t count, std::uint64_t* limbs)
+{
+  constexpr std::uint64_t mask = std::numeric_limits<std::uint32_t>::max();
+  for (std::size_t i = 0; i < count; ++i)
+  {
+    limbs[2 * i] = values[i] & mask;
+    limbs[2 * i + 1] = values[i] >> 32;
+  }
+}
+bool decodeCounterSums(const std::uint64_t* limbs, std::size_t count, std::uint64_t* values)
+{
+  constexpr std::uint64_t mask = std::numeric_limits<std::uint32_t>::max();
+  bool valid = true;
+  for (std::size_t i = 0; i < count; ++i)
+  {
+    const auto high = limbs[2 * i + 1] + (limbs[2 * i] >> 32);
+    valid = valid && high <= mask;
+    values[i] = (high << 32) | (limbs[2 * i] & mask);
+  }
+  return valid;
+}
+}
+
 using SPOMap = SPOSet::SPOMap;
 
 EstimatorManagerNew::EstimatorManagerNew(const QMCHamiltonian& ham, Communicate& c)
@@ -60,6 +103,31 @@ EstimatorManagerNew::EstimatorManagerNew(const QMCHamiltonian& ham, Communicate&
   app_log() << " Legacy constructor adding a default LocalEnergyEstimator for the MainEstimator " << std::endl;
   max4ascii = ham.sizeOfObservables() + 3;
   addMainEstimator(std::make_unique<LocalEnergyEstimator>(ham, true));
+}
+
+int EstimatorManagerNew::addEstOperator(std::unique_ptr<OperatorEstBase> estimator)
+{
+  if (!estimator || !ordinaryGroupName(estimator->getMyName()))
+    throw UniformCommunicateError("EstimatorManagerNew: an operator requires a nonempty ordinary HDF name");
+  for (const auto& existing : operator_ests_)
+    if (existing->getMyName() == estimator->getMyName())
+      throw UniformCommunicateError("EstimatorManagerNew: duplicate operator name " + estimator->getMyName());
+  operator_ests_.push_back(std::move(estimator));
+  return operator_ests_.size() - 1;
+}
+void EstimatorManagerNew::validateOperatorNames(bool include_scalars) const
+{
+  std::set<std::string> names;
+  if (include_scalars)
+  {
+    for (const auto& name : BlockAverages.Names)
+      names.insert(name.substr(0, name.find('/')));
+    names.insert(BlockProperties.Names.begin(), BlockProperties.Names.end());
+  }
+  for (const auto& estimator : operator_ests_)
+    if (!ordinaryGroupName(estimator->getMyName()) || !names.insert(estimator->getMyName()).second)
+      throw UniformCommunicateError("EstimatorManagerNew: invalid, duplicate or scalar-colliding operator name " +
+                                    estimator->getMyName());
 }
 
 bool EstimatorManagerNew::areThereListeners() const
@@ -73,8 +141,8 @@ bool EstimatorManagerNew::createEstimator(EstimatorInput& input, Args&&... args)
 {
   if (has<EstInputType>(input))
   {
-    operator_ests_.push_back(std::make_unique<typename EstInputType::Consumer>(std::move(std::get<EstInputType>(input)),
-                                                                               std::forward<Args>(args)...));
+    addEstOperator(std::make_unique<typename EstInputType::Consumer>(std::move(std::get<EstInputType>(input)),
+                                                                    std::forward<Args>(args)...));
     return true;
   }
   else
@@ -105,6 +173,21 @@ void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
                                               const QMCHamiltonian& H,
                                               const PSPool& pset_pool)
 {
+  // Validate names before expensive basis/grid construction and before opening output.
+  std::set<std::string> names;
+  for (const auto& estimator : operator_ests_)
+    names.insert(estimator->getMyName());
+  for (const auto& input : emi.get_estimator_inputs())
+  {
+    const auto name = std::visit([](const auto& value) -> std::string {
+      if constexpr (std::is_same_v<std::decay_t<decltype(value)>, std::monostate>)
+        throw UniformCommunicateError("EstimatorManagerNew: uninitialized operator input");
+      else
+        return value.get_name();
+    }, input);
+    if (!ordinaryGroupName(name) || !names.insert(name).second)
+      throw UniformCommunicateError("EstimatorManagerNew: invalid or duplicate operator name " + name);
+  }
   for (auto& est_input : emi.get_estimator_inputs())
     if (!(createEstimator<SpinDensityInput>(est_input, pset.getLattice(), pset.getSpeciesSet()) ||
           createEstimator<MomentumDistributionInput>(est_input, pset) ||
@@ -157,6 +240,7 @@ EstimatorManagerNew::~EstimatorManagerNew() = default;
  */
 void EstimatorManagerNew::reset()
 {
+  BlockProperties.clear();
   //It's essential that this one is first, other code assumes weightInd always == 0
   weightInd = BlockProperties.add("BlockWeight");
   assert(weightInd == 0);
@@ -169,7 +253,9 @@ void EstimatorManagerNew::reset()
   for (int i = 0; i < scalar_ests_.size(); i++)
     scalar_ests_[i]->add2Record(BlockAverages);
   // possibly redundant variable
-  max4ascii += BlockAverages.size();
+  max4ascii = BlockAverages.size();
+  FieldWidth = 20;
+  validateOperatorNames(true);
 }
 
 void EstimatorManagerNew::makeConfigReport(std::ostream& os) const
@@ -212,13 +298,16 @@ void EstimatorManagerNew::addHeader(std::ostream& o)
 /// \todo clean up this method its a mess
 void EstimatorManagerNew::startDriverRun(const std::string& root_name)
 {
-  assert(!root_name.empty());
+  if (root_name.empty())
+    throw UniformCommunicateError("EstimatorManagerNew: output root name must be nonempty");
+  stopDriverRun();
   reset();
   RecordCount = 0;
   energyAccumulator.clear();
   varAccumulator.clear();
   BlockAverages.setValues(0.0);
   AverageCache.resize(BlockAverages.size());
+  AverageCache = 0;
   PropertyCache.resize(BlockProperties.size());
   PropertyCache = 0.0;
   // Now Estimatormanager New is actually valid i.e. in the state you would expect after the constructor.
@@ -234,28 +323,48 @@ void EstimatorManagerNew::startDriverRun(const std::string& root_name)
       app_warning() << "Could not open estimator debug archive " << fname << '\n';
   }
 #endif
+  std::string io_error;
   if (my_comm_.rank() == 0)
-  {
-    std::filesystem::path fname(root_name);
-    fname.concat(".scalar.dat");
-    Archive = std::make_unique<std::ofstream>(fname);
-    addHeader(*Archive);
-    if (h5desc.size())
+    try
     {
+      std::filesystem::path fname(root_name);
+      fname.concat(".scalar.dat");
+      Archive = std::make_unique<std::ofstream>(fname);
+      if (!*Archive)
+        throw std::runtime_error("cannot create scalar output " + fname.string());
+      addHeader(*Archive);
       h5desc.clear();
+      fname = root_name + ".stat.h5";
+      h_file = std::make_unique<hdf_archive>();
+      if (!h_file->create(fname))
+        throw std::runtime_error("cannot create HDF output " + fname.string());
+      main_estimator_->registerObservables(h5desc, *h_file);
+      for (auto& estimator : scalar_ests_)
+        estimator->registerObservables(h5desc, *h_file);
+      for (auto& estimator : operator_ests_)
+        estimator->registerOperatorEstimator(*h_file);
     }
-    fname  = root_name + ".stat.h5";
-    h_file = std::make_unique<hdf_archive>();
-    h_file->create(fname);
-    main_estimator_->registerObservables(h5desc, *h_file);
-    for (int i = 0; i < scalar_ests_.size(); i++)
-      scalar_ests_[i]->registerObservables(h5desc, *h_file);
-    for (auto& uope : operator_ests_)
-      uope->registerOperatorEstimator(*h_file);
+    catch (const std::exception& error)
+    {
+      io_error = error.what();
+      stopDriverRun();
+    }
+  bool opened = io_error.empty();
+  my_comm_.bcast(opened);
+  if (!opened)
+  {
+    my_comm_.bcast(io_error);
+    throw UniformCommunicateError("EstimatorManagerNew: " + io_error);
   }
 }
 
-void EstimatorManagerNew::stopDriverRun() { h_file.reset(); }
+void EstimatorManagerNew::stopDriverRun()
+{
+  h5desc.clear();
+  h_file.reset();
+  Archive.reset();
+  DebugArchive.reset();
+}
 
 void EstimatorManagerNew::startBlock(int steps)
 {
@@ -288,6 +397,8 @@ void EstimatorManagerNew::stopBlock(unsigned long accept, unsigned long reject, 
 
 void EstimatorManagerNew::collectMainEstimators(const RefVector<ScalarEstimatorBase>& main_estimators)
 {
+  for (const ScalarEstimatorBase& est : main_estimators)
+    validateScalarStorage(est, AverageCache.size());
   AverageCache = 0.0;
   for (ScalarEstimatorBase& est : main_estimators)
     est.addAccumulated(AverageCache.begin());
@@ -295,30 +406,42 @@ void EstimatorManagerNew::collectMainEstimators(const RefVector<ScalarEstimatorB
 
 void EstimatorManagerNew::collectScalarEstimators(const std::vector<RefVector<ScalarEstimatorBase>>& crowd_scalar_ests)
 {
-  assert(crowd_scalar_ests[0].size() == scalar_ests_.size());
-  for (int iop = 0; iop < scalar_ests_.size(); ++iop)
+  for (const auto& crowd : crowd_scalar_ests)
   {
-    RefVector<ScalarEstimatorBase> this_scalar_est_for_all_crowds;
-    for (int icrowd = 0; icrowd < crowd_scalar_ests.size(); ++icrowd)
-      this_scalar_est_for_all_crowds.emplace_back(crowd_scalar_ests[icrowd][iop]);
-    // There is actually state in each Scalar estimator that tells it what it's "first" index in the AverageCache
-    // is, It's quite unclear to me if that would really work so I'm doing this in anticipation of having to rework that
-    // if we don't drop multiple scalar estimators per crowd all together.
-    for (ScalarEstimatorBase& est : this_scalar_est_for_all_crowds)
-      est.addAccumulated(AverageCache.begin());
+    if (crowd.size() != scalar_ests_.size())
+      throw std::runtime_error("EstimatorManagerNew: crowd scalar estimator layout differs from rank layout");
+    for (const ScalarEstimatorBase& estimator : crowd)
+      validateScalarStorage(estimator, AverageCache.size());
   }
+  for (std::size_t estimator = 0; estimator < scalar_ests_.size(); ++estimator)
+    for (const auto& crowd : crowd_scalar_ests)
+      crowd[estimator].get().addAccumulated(AverageCache.begin());
 }
 
-void EstimatorManagerNew::collectOperatorEstimators(std::vector<RefVector<OperatorEstBase>>& crowd_op_ests)
+void EstimatorManagerNew::collectOperatorEstimators(std::vector<RefVector<OperatorEstBase>>& crowds)
 {
-  for (int iop = 0; iop < operator_ests_.size(); ++iop)
+  // Validate the complete layout before modifying any rank or crowd accumulator.
+  for (const auto& crowd : crowds)
   {
-    RefVector<OperatorEstBase> this_op_est_for_all_crowds;
-    for (int icrowd = 0; icrowd < crowd_op_ests.size(); ++icrowd)
-      this_op_est_for_all_crowds.emplace_back(crowd_op_ests[icrowd][iop]);
-    operator_ests_[iop]->collect(this_op_est_for_all_crowds);
-    operator_ests_[iop]->zero(this_op_est_for_all_crowds);
+    if (crowd.size() != operator_ests_.size())
+      throw std::runtime_error("EstimatorManagerNew: crowd operator count differs from rank layout");
+    for (std::size_t i = 0; i < operator_ests_.size(); ++i)
+      if (crowd[i].get().getMyName() != operator_ests_[i]->getMyName() ||
+          crowd[i].get().getMyType() != operator_ests_[i]->getMyType() ||
+          crowd[i].get().getFullDataSize() != operator_ests_[i]->getFullDataSize() ||
+          crowd[i].get().getCounterDataSize() != operator_ests_[i]->getCounterDataSize())
+        throw std::runtime_error("EstimatorManagerNew: crowd operator configuration differs from rank layout");
   }
+  crowd_operator_refs_.reserve(crowds.size());
+  for (std::size_t estimator = 0; estimator < operator_ests_.size(); ++estimator)
+  {
+    crowd_operator_refs_.clear();
+    for (const auto& crowd : crowds)
+      crowd_operator_refs_.emplace_back(crowd[estimator]);
+    operator_ests_[estimator]->collect(crowd_operator_refs_);
+    operator_ests_[estimator]->zero(crowd_operator_refs_);
+  }
+  crowd_operator_refs_.clear();
 }
 
 void EstimatorManagerNew::reduceBlockData()
@@ -359,25 +482,18 @@ void EstimatorManagerNew::reduceBlockData()
 
 void EstimatorManagerNew::makeBlockAverages(unsigned long accepts, unsigned long rejects)
 {
-  // accumulate unsigned long counters over ranks.
-  // Blocks ends are infrequent, two MPI transfers to preserve type
-  // these could be replaced with a singple call MPI_struct_type some packing scheme or even
-  // a pack into and out of an fp type that can be assured to hold the integral type exactly
-  // IMHO they should not be primarily stored in a vector with magic indexes
-  std::vector<unsigned long> accepts_and_rejects(my_comm_.size() * 2, 0);
-  accepts_and_rejects[my_comm_.rank()]                   = accepts;
-  accepts_and_rejects[my_comm_.size() + my_comm_.rank()] = rejects;
-  my_comm_.allreduce(accepts_and_rejects);
-  int64_t total_block_accept =
-      std::accumulate(accepts_and_rejects.begin(), accepts_and_rejects.begin() + my_comm_.size(), int64_t(0));
-  int64_t total_block_reject = std::accumulate(accepts_and_rejects.begin() + my_comm_.size(),
-                                               accepts_and_rejects.begin() + my_comm_.size() * 2, int64_t(0));
+  const std::array<std::uint64_t, 2> local{{accepts, rejects}};
+  TinyVector<std::uint64_t, 4> limbs;
+  encodeCounters(local.data(), local.size(), limbs.data());
+  my_comm_.allreduce(limbs);
+  std::array<std::uint64_t, 2> total;
+  if (!decodeCounterSums(limbs.data(), total.size(), total.data()))
+    throw UniformCommunicateError("EstimatorManagerNew: global acceptance counter exceeds uint64 range");
 
   reduceBlockData();
-
-  // now we put the correct accept ratio in
-  PropertyCache[acceptRatioInd] = static_cast<FullPrecRealType>(total_block_accept) /
-      static_cast<FullPrecRealType>(total_block_accept + total_block_reject);
+  const FullPrecRealType attempts = FullPrecRealType(total[0]) + FullPrecRealType(total[1]);
+  // A measured block may contain no attempted moves. Its acceptance is defined as zero.
+  PropertyCache[acceptRatioInd] = attempts > 0 ? FullPrecRealType(total[0]) / attempts : 0;
 
   //add the block average to summarize
   energyAccumulator(AverageCache[0]);
@@ -412,23 +528,31 @@ void EstimatorManagerNew::reduceOperatorEstimators()
   if (operator_ests_.empty())
     return;
   reduced_operator_weights_.resize(operator_ests_.size());
-  bool valid_weights = true;
+  int status = 0; // root bits: invalid statistical weight, overflowing integral count
   for (std::size_t iop = 0; iop < operator_ests_.size(); ++iop)
   {
     auto& estimator = *operator_ests_[iop];
     const std::size_t counter_count = estimator.getCounterDataSize();
     if (counter_count > 0)
     {
-      if (counter_count > static_cast<std::size_t>(std::numeric_limits<int>::max()))
-        throw UniformCommunicateError("EstimatorManagerNew: counter payload exceeds MPI count capacity");
+      if (counter_count > static_cast<std::size_t>(std::numeric_limits<int>::max()) / 2)
+        throw std::runtime_error("EstimatorManagerNew: counter payload exceeds MPI count capacity");
       counter_send_buffer_.resize(counter_count);
       counter_recv_buffer_.resize(counter_count);
       estimator.packCounters(counter_send_buffer_);
       if (counter_send_buffer_.size() != counter_count)
-        throw UniformCommunicateError("EstimatorManagerNew: counter serialized size mismatch");
-      my_comm_.reduce(counter_send_buffer_.data(), counter_recv_buffer_.data(), counter_count, 0);
+        throw std::runtime_error("EstimatorManagerNew: counter serialized size mismatch");
+      counter_send_limbs_.resize(2 * counter_count);
+      counter_recv_limbs_.resize(2 * counter_count);
+      encodeCounters(counter_send_buffer_.data(), counter_count, counter_send_limbs_.data());
+      my_comm_.reduce(counter_send_limbs_.data(), counter_recv_limbs_.data(), 2 * counter_count, 0);
       if (my_comm_.rank() == 0)
-        estimator.unpackCounters(counter_recv_buffer_);
+      {
+        if (decodeCounterSums(counter_recv_limbs_.data(), counter_count, counter_recv_buffer_.data()))
+          estimator.unpackCounters(counter_recv_buffer_);
+        else
+          status |= 2;
+      }
     }
     const std::size_t payload_size = estimator.getFullDataSize();
     // Diagnostics without statistical payloads do not participate in weighted reduction.
@@ -438,7 +562,7 @@ void EstimatorManagerNew::reduceOperatorEstimators()
       continue;
     }
     if (payload_size >= static_cast<std::size_t>(std::numeric_limits<int>::max()))
-      throw UniformCommunicateError("EstimatorManagerNew: operator payload exceeds MPI count capacity");
+      throw std::runtime_error("EstimatorManagerNew: operator payload exceeds MPI count capacity");
     const std::size_t size = payload_size + 1;
     operator_send_buffer_.clear();
     operator_send_buffer_.reserve(size);
@@ -446,7 +570,7 @@ void EstimatorManagerNew::reduceOperatorEstimators()
     auto weight = estimator.get_walkers_weight();
     operator_send_buffer_.add(weight);
     if (operator_send_buffer_.size() != size)
-      throw UniformCommunicateError("EstimatorManagerNew: operator serialized size does not match its declared size");
+      throw std::runtime_error("EstimatorManagerNew: operator serialized size does not match its declared size");
     operator_recv_buffer_.resize(size);
     my_comm_.reduce(operator_send_buffer_.data(), operator_recv_buffer_.data(), size, 0);
     if (my_comm_.rank() == 0)
@@ -454,12 +578,15 @@ void EstimatorManagerNew::reduceOperatorEstimators()
       estimator.unpackData(operator_recv_buffer_);
       operator_recv_buffer_.get(reduced_operator_weights_[iop]);
       const auto reduced_weight = reduced_operator_weights_[iop];
-      valid_weights = valid_weights && qmcplusplus::isfinite(reduced_weight) && reduced_weight > 0;
+      if (!qmcplusplus::isfinite(reduced_weight) || reduced_weight <= 0)
+        status |= 1;
     }
   }
   // Complete every reduction before reporting an error, so all ranks take the same path.
-  my_comm_.bcast(valid_weights);
-  if (!valid_weights)
+  my_comm_.bcast(status);
+  if (status & 2)
+    throw UniformCommunicateError("EstimatorManagerNew: additive counter sum exceeds uint64 range");
+  if (status & 1)
     throw UniformCommunicateError("EstimatorManagerNew: operator block has no finite positive global walker weight");
   if (my_comm_.rank() == 0)
     for (std::size_t iop = 0; iop < operator_ests_.size(); ++iop)

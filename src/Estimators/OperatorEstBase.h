@@ -132,6 +132,8 @@ public:
   // Additive integral metadata is reduced separately and is never weight-normalized.
   using Counters = std::vector<std::uint64_t>;
   virtual std::size_t getCounterDataSize() const { return 0; }
+  // The manager provides exactly getCounterDataSize() writable elements.
+  // Consumers fill them without changing the size; unpack receives that same shape.
   virtual void packCounters(Counters& buffer) const {}
   virtual void unpackCounters(const Counters& buffer) {}
 
