@@ -41,6 +41,8 @@ struct NonLocalECPotential::NonLocalECPotentialMultiWalkerResource : public Reso
   /// a crowds worth of per particle nonlocal ecp potential values
   Matrix<Real> ve_samples;
   Matrix<Real> vi_samples;
+  /// Physical walker indexes for compacted listener job batches; capacity is reused.
+  std::vector<size_t> listener_walkers;
 };
 
 /** constructor
@@ -322,6 +324,9 @@ void NonLocalECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase
   RefVector<const NLPPJob<Real>> batch_list;
   RefVector<VirtualParticleSet> vp_list;
   std::vector<Real> pairpots(nw);
+  auto& listener_walkers = O_leader.mw_res_handle_.getResource().listener_walkers;
+  if (listeners)
+    listener_walkers.reserve(nw);
   RefVector<std::vector<NonLocalData>> tmove_xy_all_batch_list;
 
   ecp_potential_list.reserve(nw);
@@ -350,6 +355,7 @@ void NonLocalECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase
       pset_list.clear();
       psi_list.clear();
       batch_list.clear();
+      listener_walkers.clear();
       tmove_xy_all_batch_list.clear();
       vp_list.reserve(nw);
       for (size_t iw = 0; iw < nw; iw++)
@@ -365,6 +371,8 @@ void NonLocalECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase
             vp_list.push_back(*O.vp_);
           psi_list.push_back(wf_list[iw]);
           batch_list.push_back(job);
+          if (listeners)
+            listener_walkers.push_back(iw);
           if (compute_txy_all)
             tmove_xy_all_batch_list.push_back(O.tmove_xy_all_);
         }
@@ -388,9 +396,8 @@ void NonLocalECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase
                                                                 : std::nullopt,
                                                 O_leader.use_DLA);
 
-      // Right now this is just over walker but could and probably should be over a set
-      // larger than the walker count.  The easiest way to not complicate the per particle
-      // reporting code would be to add the crowd walker index to the nlpp job meta data.
+      // Job lists omit walkers without this job. Listener rows retain physical
+      // crowd indexes even when the evaluation batch is compacted.
       for (size_t j = 0; j < ecp_potential_list.size(); j++)
       {
         NonLocalECPotential& ecp = ecp_potential_list[j];
@@ -400,8 +407,7 @@ void NonLocalECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase
         {
           auto& ve_samples = O_leader.mw_res_handle_.getResource().ve_samples;
           auto& vi_samples = O_leader.mw_res_handle_.getResource().vi_samples;
-          // CAUTION! This may not be so simple in the future
-          int iw = j;
+          const auto iw = listener_walkers[j];
           ve_samples(iw, batch_list[j].get().electron_id) += 0.5 * pairpots[j];
           vi_samples(iw, batch_list[j].get().ion_id) += 0.5 * pairpots[j];
         }

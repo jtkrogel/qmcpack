@@ -9,6 +9,7 @@
 // File created by: Peter Doak, doakpw@ornl.gov, Oak Ridge National Laboratory
 //////////////////////////////////////////////////////////////////////////////////////
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "Utilities/for_testing/Catch2Approx.h"
 
 #include "Configuration.h"
@@ -22,6 +23,7 @@
 #include "Utilities/StdRandom.h"
 #include "Utilities/StlPrettyPrint.hpp"
 #include "Utilities/RuntimeOptions.h"
+#include <array>
 
 namespace qmcplusplus
 {
@@ -605,6 +607,7 @@ TEST_CASE("NonLocalECPotential Tmove v1 batched matches serial, single walker", 
 
 TEST_CASE("NonLocalECPotential mw_evaluate ragged job counts", "[hamiltonian]")
 {
+  const bool use_VP = GENERATE(false, true);
   using Real         = QMCTraits::RealType;
   using FullPrecReal = QMCTraits::FullPrecRealType;
 
@@ -669,15 +672,15 @@ TEST_CASE("NonLocalECPotential mw_evaluate ragged job counts", "[hamiltonian]")
   elec3.R[2] = {0.0, 3.0, 0.0};
   elec3.update();
 
-  RefVectorWithLeader<ParticleSet> p_list(elec, {elec, elec2, elec3});
+  RefVectorWithLeader<ParticleSet> p_list(elec, {elec, elec3, elec2});
 
   RuntimeOptions runtime_options;
   TrialWaveFunction psi(runtime_options);
   TrialWaveFunction psi2(runtime_options);
   TrialWaveFunction psi3(runtime_options);
-  RefVectorWithLeader<TrialWaveFunction> twf_list(psi, {psi, psi2, psi3});
+  RefVectorWithLeader<TrialWaveFunction> twf_list(psi, {psi, psi3, psi2});
 
-  NonLocalECPotential nl_ecp(ions, elec, false /*use_DLA*/, false /*use_VP*/);
+  NonLocalECPotential nl_ecp(ions, elec, false /*use_DLA*/, use_VP);
 
   Communicate& comm(*OHMMS::Controller);
   ECPComponentBuilder ecp_comp_builder("test_read_ecp", comm, 4, 1);
@@ -698,7 +701,7 @@ TEST_CASE("NonLocalECPotential mw_evaluate ragged job counts", "[hamiltonian]")
   nl_ecp2.setRandomGenerator(&rng2);
   nl_ecp3.setRandomGenerator(&rng3);
 
-  RefVectorWithLeader<OperatorBase> o_list(nl_ecp, {nl_ecp, nl_ecp2, nl_ecp3});
+  RefVectorWithLeader<OperatorBase> o_list(nl_ecp, {nl_ecp, nl_ecp3, nl_ecp2});
   ResourceCollection pset_res("test_pset_res");
   elec.createResource(pset_res);
   ResourceCollectionTeamLock<ParticleSet> pset_lock(pset_res, p_list);
@@ -734,5 +737,43 @@ TEST_CASE("NonLocalECPotential mw_evaluate ragged job counts", "[hamiltonian]")
   CHECK(nl_ecp.getValue() == Approx(mw_value));
   CHECK(nl_ecp2.getValue() == Approx(mw_value2));
   CHECK(nl_ecp3.getValue() == Approx(mw_value3));
+
+  // A middle walker has fewer jobs. The last compact batch slot must still
+  // report to its original physical walker; unequal DMC weights expose a mix-up.
+  Matrix<Real> electron_values(3, elec.getTotalNum()), ion_values(3, ions.getTotalNum());
+  std::vector<ListenerVector<Real>> electron_listeners, ion_listeners;
+  electron_listeners.emplace_back("electrons", testing::getParticularListener(electron_values));
+  ion_listeners.emplace_back("ions", testing::getParticularListener(ion_values));
+  const ListenerOption<Real> listeners{electron_listeners, ion_listeners};
+  const std::array<FullPrecReal, 3> weights{{0.75, 2.5, 5.25}};
+  for (const bool txy : {false, true})
+    for (const int active : {3, 2, 3})
+    {
+      RefVectorWithLeader<OperatorBase> active_operators(nl_ecp);
+      RefVectorWithLeader<ParticleSet> active_particles(elec);
+      RefVectorWithLeader<TrialWaveFunction> active_wavefunctions(psi);
+      for (int walker = 0; walker < active; ++walker)
+      {
+        active_operators.push_back(o_list[walker]);
+        active_particles.push_back(p_list[walker]);
+        active_wavefunctions.push_back(twf_list[walker]);
+      }
+      testing::TestNonLocalECPotential::mw_evaluateImpl(nl_ecp, active_operators, active_wavefunctions,
+                                                        active_particles, txy, listeners, true);
+      FullPrecReal measured = 0, expected = 0;
+      for (int walker = 0; walker < active; ++walker)
+      {
+        const FullPrecReal electrons = std::accumulate(electron_values[walker],
+            electron_values[walker] + electron_values.cols(), FullPrecReal(0));
+        const FullPrecReal ions = std::accumulate(ion_values[walker],
+            ion_values[walker] + ion_values.cols(), FullPrecReal(0));
+        CHECK(electrons == Approx(0.5 * active_operators[walker].getValue()));
+        CHECK(ions == Approx(0.5 * active_operators[walker].getValue()));
+        measured += weights[walker] * (electrons + ions);
+        expected += weights[walker] * active_operators[walker].getValue();
+      }
+      CHECK(measured == Approx(expected));
+    }
+
 }
 } // namespace qmcplusplus
