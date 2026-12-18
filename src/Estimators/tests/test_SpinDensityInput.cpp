@@ -108,4 +108,19 @@ TEST_CASE("SpinDensityInput rejects invalid grid counts", "[estimators]")
   }
 }
 
+TEST_CASE("Rectilinear spacing and output sizes are checked before allocation", "[estimators][rectilinear]")
+{
+  Libxml2Document doc;
+  for (const auto spacing : {"0 1 1", "-0.1 1 1", "1e-300 1 1"})
+  {
+    REQUIRE(doc.parseFromString(std::string("<estimator type='spindensity'><parameter name='dr'>") +
+                               spacing + "</parameter></estimator>"));
+    CHECK_THROWS_AS([&] { SpinDensityInput input(doc.getRoot()); input.calculateDerivedParameters(testing::makeTestLattice()); }(),
+                    UniformCommunicateError);
+  }
+  REQUIRE(doc.parseFromString("<estimator type='spindensity'><parameter name='grid'>100000 100000 100000</parameter></estimator>"));
+  SpinDensityInput input(doc.getRoot());
+  CHECK_THROWS_AS(input.calculateDerivedParameters(testing::makeTestLattice()), UniformCommunicateError);
+}
+
 } // namespace qmcplusplus

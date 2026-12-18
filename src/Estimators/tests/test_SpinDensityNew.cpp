@@ -67,7 +67,7 @@ void accumulateFromPsets(int ncrowds, SpinDensityNew& sdn, UPtrVector<OperatorEs
     {
       psets.emplace_back(simulation_cell);
       ParticleSet& pset = psets.back();
-      pset.create({2});
+      pset.create({1, 1});
       pset.R[0] = ParticleSet::PosType(0.00000000, 0.00000000, 0.00000000);
       pset.R[1] = ParticleSet::PosType(0.68658058, 0.68658058, 0.68658058);
     }
@@ -107,9 +107,11 @@ void randomUpdateAccumulate(testing::RandomForTest<QMCT::RealType>& rft, UPtrVec
     {
       psets.emplace_back(simulation_cell);
       ParticleSet& pset = psets.back();
-      pset.create({2});
-      pset.R[0] = ParticleSet::PosType(*it_rng_reals++, *it_rng_reals++, *it_rng_reals++);
-      pset.R[1] = ParticleSet::PosType(*it_rng_reals++, *it_rng_reals++, *it_rng_reals++);
+      pset.create({1, 1});
+      pset.R[0] = ParticleSet::PosType(*it_rng_reals, *(it_rng_reals + 1), *(it_rng_reals + 2));
+      it_rng_reals += 3;
+      pset.R[1] = ParticleSet::PosType(*it_rng_reals, *(it_rng_reals + 1), *(it_rng_reals + 2));
+      it_rng_reals += 3;
     }
 
     std::vector<TrialWaveFunction> wfns;
@@ -197,7 +199,7 @@ TEST_CASE("SpinDensityNew::accumulate", "[estimators]")
   {
     psets.emplace_back(simulation_cell);
     ParticleSet& pset = psets.back();
-    pset.create({2});
+    pset.create({1, 1});
     pset.R[0] = ParticleSet::PosType(0.00000000, 0.00000000, 0.00000000);
     pset.R[1] = ParticleSet::PosType(1.68658058, 1.68658058, 1.68658058);
   }
@@ -730,9 +732,97 @@ TEST_CASE("SpinDensityNew algorithm comparison", "[estimators]")
   {
     if (data_ref_crowd[i] != data_ref_rank[i])
       FAIL_CHECK("crowd local " << data_ref_crowd[i] << " != rank local " << data_ref_rank[i] << " at index " << i);
-    break;
   }
 }
 
+
+TEST_CASE("SpinDensity sparse crowds preserve walker normalization and bound queue memory", "[estimators][rectilinear]")
+{
+  Lattice lattice;
+  lattice.R.diagonal(1);
+  lattice.BoxBConds = 0;
+  lattice.reset();
+  SimulationCell cell(lattice);
+  ParticleSet particles(cell);
+  particles.create({2});
+  SpeciesSet species;
+  species.addSpecies("u");
+  species(species.addAttribute("membersize"), 0) = 2;
+  FakeRandom<OHMMS_PRECISION_FULL> rng;
+  for (const auto grid : {"2 2 2", "20 20 20"})
+  {
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString(std::string("<estimator type='spindensity' save_memory='yes'><parameter name='grid'>") +
+          grid + "</parameter><parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter>"
+          "<parameter name='corner'>0 0 0</parameter></estimator>"));
+    SpinDensityNew rank(SpinDensityInput(doc.getRoot()), lattice, species);
+    REQUIRE(rank.get_data_locality() == DataLocality::rank);
+    auto crowd = rank.spawnCrowdClone();
+    REQUIRE(crowd->get_data_locality() == DataLocality::queue);
+    RefVector<OperatorEstBase> refs{*crowd};
+    OperatorEstBase::MCPWalker walker(2);
+    for (int block = 0; block < 3; ++block)
+    {
+      crowd->startBlock(8);
+      for (int sample = 0; sample < 8; ++sample)
+      {
+        walker.Weight = 2;
+        particles.R[0] = {0.25, 0.25, 0.25};
+        particles.R[1] = {0.75, 0.75, 0.75};
+        crowd->accumulate({walker}, {particles}, {}, {}, rng);
+      }
+      walker.Weight = 3;
+      particles.R[0] = {2, 2, 2};
+      particles.R[1] = {-1, -1, -1};
+      crowd->accumulate({walker}, {particles}, {}, {}, rng);
+      rank.collect(refs);
+      rank.zero(refs);
+      CHECK(rank.get_walkers_weight() == Approx(19));
+      rank.normalize(1.0 / rank.get_walkers_weight());
+      CHECK(std::accumulate(rank.get_data().begin(), rank.get_data().end(), 0.0) == Approx(32.0 / 19));
+      CHECK(crowd->get_walkers_weight() == 0);
+      rank.zero();
+    }
+  }
+}
+
+TEST_CASE("Rectilinear implicit cells wrap only periodic axes and avoid upper-bin overflow", "[estimators][rectilinear]")
+{
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='spindensity'><parameter name='grid'>2 2 2</parameter></estimator>"));
+  Lattice lattice;
+  lattice.R.diagonal(1);
+  lattice.BoxBConds = {1, 1, 0};
+  lattice.reset();
+  RectilinearGrid grid(SpinDensityInput(doc.getRoot()), lattice);
+  const auto bounds = grid.makeBounds();
+  CHECK(grid.index({-1e-30, 0.25, 0.25}, bounds) == std::optional<std::size_t>(0));
+  CHECK(grid.index({2.75, 0.25, 0.25}, bounds) == std::optional<std::size_t>(4));
+  CHECK_FALSE(grid.index({0.25, 0.25, 1.25}, bounds));
+  CHECK_FALSE(grid.index({0.25, 0.25, -1e-10}, bounds));
+}
+
+TEST_CASE("SpinDensity rejects a same-size change in species partition", "[estimators][rectilinear]")
+{
+  Lattice lattice;
+  lattice.R.diagonal(1);
+  lattice.BoxBConds = 1;
+  lattice.reset();
+  SimulationCell cell(lattice);
+  ParticleSet particles(cell);
+  particles.create({1, 2});
+  SpeciesSet species;
+  species.addSpecies("u");
+  species.addSpecies("d");
+  const int members = species.addAttribute("membersize");
+  species(members, 0) = 2;
+  species(members, 1) = 1;
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='spindensity'><parameter name='grid'>2 2 2</parameter></estimator>"));
+  SpinDensityNew estimator(SpinDensityInput(doc.getRoot()), lattice, species);
+  OperatorEstBase::MCPWalker walker(3);
+  FakeRandom<OHMMS_PRECISION_FULL> rng;
+  CHECK_THROWS_AS(estimator.accumulate({walker}, {particles}, {}, {}, rng), UniformCommunicateError);
+}
 
 } // namespace qmcplusplus

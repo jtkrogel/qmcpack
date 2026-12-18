@@ -724,6 +724,29 @@ Spin density estimator
 
 The spin density is similar to the total density described previously.  In this case, the sum over particles is performed independently for each spin component.
 
+For the CPU batched driver, each voxel stores the weighted mean particle count
+for its species. The denominator includes measured walkers with all particles
+outside a partial measurement cell. Summing a full-coverage species grid gives
+that species population. ``save_memory="yes"`` uses integer sparse crowd queues
+and switches a queue to a dense histogram when sparse storage would be larger.
+The two strategies have the same normalization.
+
+Batched geometry uses ``grid`` or positive finite ``dr``, and optionally ``cell``
+with ``corner`` or ``center``. An explicit nonfolded cell is fixed in Cartesian
+space. Implicit cells, and explicit commensurate folded cells, follow simulation
+cell changes in reduced coordinates. Implicit grids wrap only periodic axes;
+open axes have finite half-open reduced bounds. Fully open simulations require
+an explicit cell. Folding sums extensive supercell populations into the folded
+domain, without dividing by cell multiplicity.
+
+HDF output retains ``name/species/value`` block datasets and records grid shape,
+normalization, populations, ``coordinate_frame`` and ``geometry_role``. ``cell``
+and ``corner`` are the reference geometry when the output file is registered.
+For a reduced-coordinate grid spanning lattice changes, they describe its
+reference visualization frame, rather than a single instantaneous Cartesian
+geometry for every sample.
+
+
 
 .. code-block:: xml
 

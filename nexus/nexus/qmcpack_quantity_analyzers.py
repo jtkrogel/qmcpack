@@ -1970,36 +1970,37 @@ class DensityAnalyzerBase(HDFAnalyzer):
 class SpinDensityAnalyzer(DensityAnalyzerBase):
     def load_data_local(self,data=None):
         if data is None:
-            msg = 'attempted load without data'
-            raise ValueError(msg)
-        #end if
+            raise ValueError('attempted load without data')
         name = self.info.name
-        if name in data:
-            hdata = data[name]
-            hdata._remove_hidden()
-            self.data = QAHDFdata()
-            self.data.update(**hdata)
-            del data[name]
-        else:
+        if name not in data:
             self.info.should_remove = True
-        #end if
-
-        if 'grid' in self.info.xml:
+            return
+        hdata = data[name]
+        hdata._remove_hidden()
+        self.data = QAHDFdata()
+        self.metadata = obj()
+        for key,value in hdata.items():
+            if isinstance(value,HDFgroup) and 'value' in value:
+                self.data[key] = value
+            else:
+                self.metadata[key] = value
+        del data[name]
+        if 'grid' in self.metadata:
+            g = np.asarray(self.metadata.grid, dtype=int)
+        elif 'grid' in self.info.xml:
             g = self.info.xml.grid
         else:
             dr = self.info.xml.dr
-            g = np.array((np.ceil(sqrt(self.info.structure.axes[0].dot(self.info.structure.axes[0]))/dr[0]),
-                          np.ceil(sqrt(self.info.structure.axes[1].dot(self.info.structure.axes[1]))/dr[1]),
-                          np.ceil(sqrt(self.info.structure.axes[2].dot(self.info.structure.axes[2]))/dr[2])),dtype=int)
-        #end if
-
-        for d in self.data.values():
-            b = len(d.value)
-            npe.reshape_inplace(d.value, (b, g[0], g[1], g[2]))
-            if 'value_squared' in d:
-                npe.reshape_inplace(d.value_squared, (b, g[0], g[1], g[2]))
-            #end if
-        #end for
+            axes = self.info.xml.cell if 'cell' in self.info.xml else self.info.structure.axes
+            axes = np.asarray(axes).reshape(3,3)
+            g = np.ceil(np.linalg.norm(axes,axis=1)/dr).astype(int)
+        if len(g) != 3 or np.any(np.asarray(g) <= 0):
+            raise ValueError('invalid spin-density grid dimensions')
+        for channel in self.data.values():
+            blocks = len(channel.value)
+            npe.reshape_inplace(channel.value, (blocks, g[0], g[1], g[2]))
+            if 'value_squared' in channel:
+                npe.reshape_inplace(channel.value_squared, (blocks, g[0], g[1], g[2]))
     #end def load_data_local
 
 

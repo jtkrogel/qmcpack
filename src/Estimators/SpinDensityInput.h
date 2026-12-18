@@ -45,6 +45,7 @@ public:
     {
       // clang-format off
       section_name = type_tag;
+      section_name_alternates = {"measurement_grid"};
       attributes   = {"name", "report", "save_memory"};
       parameters   = {"dr", "grid", "corner", "center", "cell", "folding"};
       strings      = {"name"};
@@ -58,6 +59,8 @@ public:
   };
 
   SpinDensityInput(xmlNodePtr node);
+  SpinDensityInput(const InputSection& geometry, const std::string& name);
+  static void validateParameters(const InputSection& input, const std::string& context);
   /** default copy constructor
    *  This is required due to SDI being part of a variant used as a vector element.
    */
@@ -91,6 +94,7 @@ public:
   DerivedParameters calculateDerivedParameters(const Lattice& lattice) const;
 
 private:
+  void readGeometry(const InputSection& input);
   SpinDensityInputSection input_section_;
 
   ///name of this Estimator

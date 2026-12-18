@@ -22,72 +22,87 @@ namespace qmcplusplus
 SpinDensityInput::SpinDensityInput(xmlNodePtr cur)
 {
   input_section_.readXML(cur);
-  auto setIfInInput = LAMBDA_setIfInInput;
+  input_section_.setIfInInput(name_, "name");
+  readGeometry(input_section_);
+}
 
-  setIfInInput(name_, "name");
-  setIfInInput(write_report_, "report");
-  setIfInInput(save_memory_, "save_memory");
-  setIfInInput(folding_, "folding");
-  have_dr_     = setIfInInput(dr_, "dr");
-  have_corner_ = setIfInInput(corner_, "corner");
-  have_center_ = setIfInInput(center_, "center");
+SpinDensityInput::SpinDensityInput(const InputSection& geometry, const std::string& name) : name_(name)
+{
+  validateParameters(geometry, "Rectilinear grid input: ");
+  readGeometry(geometry);
+}
 
-  PosType input_grid;
-  have_grid_ = setIfInInput(input_grid, "grid");
+void SpinDensityInput::readGeometry(const InputSection& input)
+{
+  auto set = [&](auto& value, const std::string& key) {
+    if (!input.has(key))
+      return false;
+    value = input.get<std::decay_t<decltype(value)>>(key);
+    return true;
+  };
+  set(write_report_, "report");
+  set(save_memory_, "save_memory");
+  set(folding_, "folding");
+  have_dr_ = set(dr_, "dr");
+  have_corner_ = set(corner_, "corner");
+  have_center_ = set(center_, "center");
+  PosType counts;
+  have_grid_ = set(counts, "grid");
   if (have_grid_)
     for (int d = 0; d < DIM; ++d)
-      grid_[d] = static_cast<int>(input_grid[d]);
-
-  have_cell_ = input_section_.has("cell");
+      grid_[d] = static_cast<int>(counts[d]);
+  have_cell_ = input.has("cell");
   if (have_cell_)
   {
-    const std::vector<Real> cell_values = input_section_.get<std::vector<Real>>("cell");
+    const auto values = input.get<std::vector<Real>>("cell");
     Tensor<Real, DIM> axes;
     for (int i = 0; i < DIM; ++i)
       for (int j = 0; j < DIM; ++j)
-        axes(i, j) = cell_values[i * DIM + j];
+        axes(i, j) = values[i * DIM + j];
     cell_.set(axes);
   }
 }
 
 void SpinDensityInput::SpinDensityInputSection::checkParticularValidity()
 {
-  using namespace estimatorinput;
-  const std::string error_tag{"SpinDensity input: "};
+  SpinDensityInput::validateParameters(*this, "SpinDensity input: ");
+}
 
-  checkCenterCorner(*this, error_tag);
-
-  if (has("dr") && has("grid"))
-    throw UniformCommunicateError(error_tag + "dr and grid are provided, this is ambiguous");
-  if (!has("dr") && !has("grid"))
-    throw UniformCommunicateError(error_tag + "must provide dr or grid");
-
-  if (has("grid"))
-    for (Real count : get<PosType>("grid"))
-      if (!qmcplusplus::isfinite(count) || count < 1 || count > std::numeric_limits<int>::max() ||
-          count != std::trunc(count))
-        throw UniformCommunicateError(error_tag + "grid dimensions must be positive integers in the range of int");
-
-  if (has("folding") && get<bool>("folding") && !has("cell"))
-    throw UniformCommunicateError(error_tag + "folding requires an explicitly defined cell");
-
-  if (has("cell"))
+void SpinDensityInput::validateParameters(const InputSection& input, const std::string& context)
+{
+  if (input.has("corner") && input.has("center"))
+    throw UniformCommunicateError(context + "cannot define both center and corner");
+  if (input.has("dr") == input.has("grid"))
+    throw UniformCommunicateError(context + "provide exactly one of dr or grid");
+  if (input.has("grid"))
+    for (Real count : input.get<PosType>("grid"))
+      if (!qmcplusplus::isfinite(count) || count < 1 || count > std::numeric_limits<int>::max() || count != std::trunc(count))
+        throw UniformCommunicateError(context + "grid dimensions must be positive representable integers");
+  for (const auto& tag : {"corner", "center", "dr"})
+    if (input.has(tag))
+      for (Real value : input.get<PosType>(tag))
+        if (!qmcplusplus::isfinite(value) || (std::string_view(tag) == "dr" && value <= 0))
+          throw UniformCommunicateError(context + tag + " must be finite; spacing must be positive");
+  if (input.has("folding") && input.get<bool>("folding") && !input.has("cell"))
+    throw UniformCommunicateError(context + "folding requires an explicit cell");
+  if (input.has("cell"))
   {
-    const std::vector<Real>& cell_values = get<std::vector<Real>>("cell");
-    if (cell_values.size() != DIM * DIM)
-      throw UniformCommunicateError(error_tag + "cell must contain a " + std::to_string(DIM) + " by " +
-                                    std::to_string(DIM) + " matrix");
-
+    const auto values = input.get<std::vector<Real>>("cell");
+    if (values.size() != DIM * DIM)
+      throw UniformCommunicateError(context + "cell must contain a 3 by 3 matrix");
     Tensor<Real, DIM> axes;
     for (int i = 0; i < DIM; ++i)
       for (int j = 0; j < DIM; ++j)
-        axes(i, j) = cell_values[i * DIM + j];
-    const Real cell_volume = det(axes);
-    if (!qmcplusplus::isfinite(cell_volume) || cell_volume == 0.0)
-      throw UniformCommunicateError(error_tag + "cell must have a finite, nonzero volume");
-
-    if (!has("corner") && !has("center"))
-      throw UniformCommunicateError(error_tag + "must provide corner or center with explicitly defined cell");
+      {
+        const Real value = values[i * DIM + j];
+        if (!qmcplusplus::isfinite(value))
+          throw UniformCommunicateError(context + "cell vectors must be finite");
+        axes(i, j) = value;
+      }
+    if (!qmcplusplus::isfinite(det(axes)) || det(axes) == 0)
+      throw UniformCommunicateError(context + "cell must have finite nonzero volume");
+    if (!input.has("corner") && !input.has("center"))
+      throw UniformCommunicateError(context + "an explicit cell requires corner or center");
   }
 }
 
@@ -102,13 +117,22 @@ SpinDensityInput::DerivedParameters SpinDensityInput::calculateDerivedParameters
   TinyVector<int, DIM> grid;
   if (have_dr_)
     for (int d = 0; d < DIM; ++d)
-      grid[d] = (int)std::ceil(std::sqrt(dot(lattice.Rv[d], lattice.Rv[d])) / dr_[d]);
-  else if (have_grid_)
+    {
+      const Real count = std::ceil(std::sqrt(dot(lattice.Rv[d], lattice.Rv[d])) / dr_[d]);
+      if (!qmcplusplus::isfinite(count) || count < 1 || count > std::numeric_limits<int>::max())
+        throw UniformCommunicateError("Rectilinear grid: spacing produces unrepresentable dimensions");
+      grid[d] = static_cast<int>(count);
+    }
+  else
     grid = grid_;
 
-  size_t npoints = 1;
+  std::size_t npoints = 1;
   for (int d = 0; d < DIM; ++d)
+  {
+    if (static_cast<std::size_t>(grid[d]) > static_cast<std::size_t>(std::numeric_limits<int>::max()) / npoints)
+      throw UniformCommunicateError("Rectilinear grid: voxel count exceeds supported output dimensions");
     npoints *= grid[d];
+  }
 
   TinyVector<int, DIM> gdims;
   gdims[0] = npoints / grid[0];
