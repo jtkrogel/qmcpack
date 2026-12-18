@@ -469,17 +469,17 @@ void OneBodyDensityMatrices::validateParticles(const ParticleSet& particles) con
 {
   if (particles.getTotalNum() != psi_ratios_.size() || particles.groups() != species_sizes_.size() ||
       particles.isSpinor() != is_spinor_)
-    throw UniformCommunicateError("OneBodyDensityMatrices: particle/spin metadata changed");
+    throw std::runtime_error("OneBodyDensityMatrices: particle/spin metadata changed");
   for (size_t s = 0; s < species_sizes_.size(); ++s)
     if (particles.groupsize(s) != species_sizes_[s])
-      throw UniformCommunicateError("OneBodyDensityMatrices: species partition changed");
+      throw std::runtime_error("OneBodyDensityMatrices: species partition changed");
   for (int d = 0; d < 3; ++d)
   {
     if (particles.getLattice().BoxBConds[d] != lattice_.BoxBConds[d])
-      throw UniformCommunicateError("OneBodyDensityMatrices: boundary conditions changed; reconstruct the measurement basis");
+      throw std::runtime_error("OneBodyDensityMatrices: boundary conditions changed; reconstruct the measurement basis");
     for (int j = 0; j < 3; ++j)
       if (particles.getLattice().R(d, j) != lattice_.R(d, j))
-        throw UniformCommunicateError("OneBodyDensityMatrices: lattice changed; reconstruct the measurement basis");
+        throw std::runtime_error("OneBodyDensityMatrices: lattice changed; reconstruct the measurement basis");
   }
 }
 
@@ -571,16 +571,16 @@ void OneBodyDensityMatrices::proposal(const Position& r, Real spin, Real& densit
     }
   }
   if (!qmcplusplus::isfinite(density) || density <= 0)
-    throw UniformCommunicateError("OneBodyDensityMatrices: nonfinite/nonpositive proposal density");
+    throw std::runtime_error("OneBodyDensityMatrices: nonfinite/nonpositive proposal density");
   if (derivatives)
   {
     drift *= input_.get_timestep() / density;
     spin_drift *= input_.get_timestep() / density;
     for (int d = 0; d < 3; ++d)
       if (!qmcplusplus::isfinite(drift[d]))
-        throw UniformCommunicateError("OneBodyDensityMatrices: nonfinite proposal drift");
+        throw std::runtime_error("OneBodyDensityMatrices: nonfinite proposal drift");
     if (!qmcplusplus::isfinite(spin_drift))
-      throw UniformCommunicateError("OneBodyDensityMatrices: nonfinite spin proposal drift");
+      throw std::runtime_error("OneBodyDensityMatrices: nonfinite spin proposal drift");
   }
 }
 void OneBodyDensityMatrices::calcDensity(const Position& r, Real& density, ParticleSet& particles)
@@ -610,7 +610,7 @@ void OneBodyDensityMatrices::warmupSampling(ParticleSet& particles, RandomBase<F
   spcur_ = is_spinor_ ? 2 * M_PI * rng() : 0;
   proposal(rpcur_, spcur_, rhocur_, dpcur_, dspcur_, particles, input_.get_use_drift());
   if (rhocur_ <= 0)
-    throw UniformCommunicateError("OneBodyDensityMatrices: could not initialize a positive-density sample");
+    throw std::runtime_error("OneBodyDensityMatrices: could not initialize a positive-density sample");
   warmed_up_ = true;
   generateDensitySamples(false, input_.get_warmup_samples(), rng, particles);
 }
@@ -854,11 +854,14 @@ void OneBodyDensityMatrices::evaluateMatrix(ParticleSet& particles, TrialWaveFun
 void OneBodyDensityMatrices::implAccumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
                                            const RefVector<TrialWaveFunction>& wfns, RandomBase<FullPrecReal>& rng)
 {
+  validateWeights(walkers);
   if (walkers.size() != psets.size() || walkers.size() != wfns.size())
-    throw UniformCommunicateError("OneBodyDensityMatrices: inconsistent walker/ParticleSet/wavefunction counts");
+    throw std::runtime_error("OneBodyDensityMatrices: inconsistent walker/ParticleSet/wavefunction counts");
   validateProposalSources();
   for (size_t iw = 0; iw < walkers.size(); ++iw)
   {
+    if (walkers[iw].get().Weight == 0)
+      continue;
     evaluateMatrix(psets[iw], wfns[iw], walkers[iw], rng);
     walkers_weight_ += walkers[iw].get().Weight;
   }

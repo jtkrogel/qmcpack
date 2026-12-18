@@ -45,6 +45,7 @@ SelfHealingOverlap::SelfHealingOverlap(SelfHealingOverlapInput&& input, const Tr
     throw UniformCommunicateError("SelfHealingOverlap: invalid coefficient count");
   det_ratios.resize(count);
   data_.resize(count * components_per_value, 0);
+  contributions_.resize(data_.size());
 }
 
 SelfHealingOverlap::SelfHealingOverlap(const SelfHealingOverlap& other, DataLocality locality)
@@ -63,18 +64,35 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers, const R
     const RefVector<TrialWaveFunction>& wavefunctions, const RefVector<QMCHamiltonian>&,
     RandomBase<FullPrecRealType>&)
 {
+  validateWeights(walkers);
   if (walkers.size() != wavefunctions.size())
-    throw UniformCommunicateError("SelfHealingOverlap: walker and wavefunction counts differ");
+    throw std::runtime_error("SelfHealingOverlap: walker and wavefunction counts differ");
+  constexpr std::size_t components_per_value = IsComplex_t<ValueType>::value ? 2 : 1;
+  // Cached classification is valid for every measured positive-weight state.
+  // Check all known layouts before modifying any block sums.
   for (std::size_t iw = 0; iw < walkers.size(); ++iw)
   {
+    if (walkers[iw].get().Weight == 0)
+      continue;
     const auto& components = wavefunctions[iw].get().getOrbitals();
     if (components.size() != component_count_ || !components[msd_index_]->isMultiDet())
-      throw UniformCommunicateError("SelfHealingOverlap: wavefunction component layout changed");
+      throw std::runtime_error("SelfHealingOverlap: wavefunction component layout changed");
+    const auto& msd = static_cast<const MultiSlaterDetBase&>(*components[msd_index_]);
+    if (msd.hasCSF() || msd.getLinearExpansionCoefs().size() != data_.size() / components_per_value)
+      throw std::runtime_error("SelfHealingOverlap: CI coefficient mode or shape changed");
+    for (const auto index : correlation_indices_)
+      if (components[index]->isFermionic() || components[index]->isMultiDet())
+        throw std::runtime_error("SelfHealingOverlap: correlation component layout changed");
+  }
+  for (std::size_t iw = 0; iw < walkers.size(); ++iw)
+  {
+    if (walkers[iw].get().Weight == 0)
+      continue;
+    const auto& components = wavefunctions[iw].get().getOrbitals();
     auto& msd = static_cast<MultiSlaterDetBase&>(*components[msd_index_]);
     msd.calcIndividualDetRatios(det_ratios);
-    constexpr std::size_t components_per_value = IsComplex_t<ValueType>::value ? 2 : 1;
     if (det_ratios.size() * components_per_value != data_.size())
-      throw UniformCommunicateError("SelfHealingOverlap: determinant-ratio shape changed");
+      throw std::runtime_error("SelfHealingOverlap: determinant-ratio shape changed");
     WaveFunctionComponent::LogValue correlation_log = 0;
     for (const auto index : correlation_indices_)
       correlation_log += components[index]->get_log_value();
@@ -82,18 +100,26 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers, const R
     const FullPrecRealType weight = walkers[iw].get().Weight;
     const FullPrecRealType weighted_prefactor = weight * prefactor;
     if (!qmcplusplus::isfinite(weighted_prefactor))
-      throw UniformCommunicateError("SelfHealingOverlap: nonfinite correlation prefactor or walker weight");
-    walkers_weight_ += weight;
+      throw std::runtime_error("SelfHealingOverlap: nonfinite correlation prefactor or walker weight");
     for (std::size_t coefficient = 0; coefficient < det_ratios.size(); ++coefficient)
     {
 #ifndef QMC_COMPLEX
-      data_[coefficient] += weighted_prefactor * det_ratios[coefficient];
+      contributions_[coefficient] = weighted_prefactor * det_ratios[coefficient];
+      if (!qmcplusplus::isfinite(det_ratios[coefficient]) || !qmcplusplus::isfinite(contributions_[coefficient]))
+        throw std::runtime_error("SelfHealingOverlap: nonfinite determinant ratio or weighted contribution");
 #else
       const auto value = weighted_prefactor * std::conj(std::complex<FullPrecRealType>(det_ratios[coefficient]));
-      data_[2 * coefficient] += value.real();
-      data_[2 * coefficient + 1] += value.imag();
+      if (!qmcplusplus::isfinite(std::real(det_ratios[coefficient])) ||
+          !qmcplusplus::isfinite(std::imag(det_ratios[coefficient])) ||
+          !qmcplusplus::isfinite(value.real()) || !qmcplusplus::isfinite(value.imag()))
+        throw std::runtime_error("SelfHealingOverlap: nonfinite determinant ratio or weighted contribution");
+      contributions_[2 * coefficient] = value.real();
+      contributions_[2 * coefficient + 1] = value.imag();
 #endif
     }
+    walkers_weight_ += weight;
+    for (std::size_t element = 0; element < data_.size(); ++element)
+      data_[element] += contributions_[element];
   }
 }
 void SelfHealingOverlap::collect(const RefVector<OperatorEstBase>& estimators)

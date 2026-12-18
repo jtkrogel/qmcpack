@@ -191,8 +191,9 @@ void StructureFactorEstimator::computeRho(const ParticleSet& particles, Matrix<C
 void StructureFactorEstimator::accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
     const RefVector<TrialWaveFunction>&, const RefVector<QMCHamiltonian>&, RandomBase<FullPrecReal>&)
 {
+  validateWeights(walkers);
   if (walkers.size() != psets.size())
-    throw UniformCommunicateError("StructureFactor: walker and particle-set counts differ");
+    throw std::runtime_error("StructureFactor: walker and particle-set counts differ");
   // The Hamiltonian may regenerate its cache independently of this fixed grid.
   if (use_cache_ && !cacheMatches(elns_))
   {
@@ -201,18 +202,20 @@ void StructureFactorEstimator::accumulate(const RefVector<MCPWalker>& walkers, c
   }
   for (std::size_t iw = 0; iw < walkers.size(); ++iw)
   {
+    const Real weight = walkers[iw].get().Weight;
+    if (weight == 0)
+      continue;
     const auto& particles = psets[iw].get();
     if (particles.groups() != elec_num_species_ || particles.getTotalNum() != elns_.getTotalNum())
-      throw UniformCommunicateError("StructureFactor: measured particle populations changed");
+      throw std::runtime_error("StructureFactor: measured particle populations changed");
     for (int species = 0; species < elec_num_species_; ++species)
       if (particles.groupsize(species) != populations_[species])
-        throw UniformCommunicateError("StructureFactor: measured species populations changed");
+        throw std::runtime_error("StructureFactor: measured species populations changed");
     const auto& current_lattice = input_.has_kmax() || input_.has_kpoints() ? particles.getLattice() : particles.getLRBox();
     for (int i = 0; i < 3; ++i)
       for (int j = 0; j < 3; ++j)
         if (current_lattice.R(i, j) != phase_lattice_.R(i, j))
-          throw UniformCommunicateError("StructureFactor: lattice changed; construct a new estimator for the new reciprocal grid");
-    const Real weight = walkers[iw].get().Weight;
+          throw std::runtime_error("StructureFactor: lattice changed; construct a new estimator for the new reciprocal grid");
     computeRho(particles, rho_scratch_, input_.get_spin_resolved());
     for (std::size_t k = 0; k < getNumKPoints(); ++k)
     {

@@ -233,14 +233,12 @@ void PairCorrelationEstimator::accumulate(const RefVector<MCPWalker>& walkers,
                                           const RefVector<QMCHamiltonian>& hams,
                                           RandomBase<FullPrecReal>& rng)
 {
+  validateWeights(walkers);
   if (walkers.size() != psets.size())
     throw std::runtime_error("PairCorrelation: inconsistent walker/ParticleSet counts");
   // Validate the whole batch before mutating the block sums.
   for (size_t iw = 0; iw < walkers.size(); ++iw)
   {
-    const Real weight = walkers[iw].get().Weight;
-    if (!qmcplusplus::isfinite(weight) || weight < 0)
-      throw std::runtime_error("PairCorrelation: walker weight must be finite and nonnegative");
     validateParticles(psets[iw]);
   }
   for (int iw = 0; iw < walkers.size(); ++iw)

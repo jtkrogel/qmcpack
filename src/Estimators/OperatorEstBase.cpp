@@ -13,6 +13,7 @@
  */
 #include "Message/Communicate.h"
 #include "OperatorEstBase.h"
+#include "CPU/math.hpp"
 #include "QMCHamiltonians/QMCHamiltonian.h"
 
 namespace qmcplusplus
@@ -26,6 +27,13 @@ OperatorEstBase::OperatorEstBase(DataLocality data_locality, const std::string& 
 OperatorEstBase::OperatorEstBase(const OperatorEstBase& oth)
     : data_locality_(oth.data_locality_), my_name_(oth.my_name_), my_type_(oth.my_type_), walkers_weight_(0)
 {}
+
+void OperatorEstBase::validateWeights(const RefVector<MCPWalker>& walkers) const
+{
+  for (const auto& walker : walkers)
+    if (!qmcplusplus::isfinite(walker.get().Weight) || walker.get().Weight < 0)
+      throw std::runtime_error(my_type_ + ": walker weight must be finite and nonnegative");
+}
 
 void OperatorEstBase::collect(const RefVector<OperatorEstBase>& type_erased_operator_estimators)
 {

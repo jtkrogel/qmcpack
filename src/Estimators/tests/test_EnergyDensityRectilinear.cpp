@@ -13,6 +13,7 @@
 #include "FakeRandom.h"
 #include <numeric>
 #include <array>
+#include <limits>
 
 namespace qmcplusplus
 {
@@ -324,4 +325,83 @@ TEST_CASE("EnergyDensity local counts reject overflow before changing block data
   CHECK(rank.get_walkers_weight() == 1);
 }
 
+} // namespace qmcplusplus
+
+namespace qmcplusplus
+{
+TEST_CASE("Zero-weight energy measurements consume undefined reports and retain exact counts", "[estimators][energy_direct][weight_contract]")
+{
+  auto pool = energyPool();
+  auto& particles = *pool.getParticleSet("e");
+  Libxml2Document input;
+  REQUIRE(input.parseFromString("<estimator type='EnergyDensity' name='zero_energy' dynamic='e' static='ion'>" + full_grid + "</estimator>"));
+  NEEnergyDensityEstimator estimator(EnergyDensityInput(input.getRoot()), pool.getPool());
+  const auto nan = std::numeric_limits<Access::Real>::quiet_NaN();
+  Access::kinetic(estimator, 0, {nan, nan});
+  Access::potential(estimator, 0, {nan, nan});
+  Access::ionPotential(estimator, 0, {nan});
+  OperatorEstBase::MCPWalker walker(2);
+  walker.Weight = 0;
+  FakeRandom<double> rng;
+  CHECK_NOTHROW(estimator.accumulate({walker}, {particles}, {}, {}, rng));
+  CHECK(estimator.getSampleCount() == 1);
+  CHECK(estimator.get_walkers_weight() == 0);
+  for (const auto value : Access::grid(estimator, 0))
+    CHECK(value == 0);
+  // Consumed/inactive rows cannot leak into the next report-free measurement.
+  walker.Weight = 1;
+  estimator.accumulate({walker}, {particles}, {}, {}, rng);
+  CHECK(estimator.getSampleCount() == 2);
+  CHECK(estimator.get_walkers_weight() == 1);
+  const auto& values = Access::grid(estimator, 0);
+  CHECK(values(0, 0) + values(1, 0) == 3);
+  for (int cell = 0; cell < 2; ++cell)
+  {
+    CHECK(values(cell, 1) == 0);
+    CHECK(values(cell, 2) == 0);
+  }
+}
+TEST_CASE("EnergyDensity validates complete batches before consuming listener reports", "[estimators][energy_direct][weight_contract]")
+{
+  for (const bool malformed_report : {false, true})
+  {
+    auto pool = energyPool();
+    auto& particles = *pool.getParticleSet("e");
+    Lattice changed_lattice(particles.getLattice());
+    changed_lattice.R(0, 0) *= 2;
+    changed_lattice.reset();
+    const SimulationCell changed_cell(changed_lattice);
+    ParticleSet changed(changed_cell);
+    changed.create({2});
+    changed.R = particles.R;
+    Libxml2Document input;
+    REQUIRE(input.parseFromString("<estimator type='EnergyDensity' name='recover_energy' dynamic='e' static='ion'>" + full_grid + "</estimator>"));
+    NEEnergyDensityEstimator estimator(EnergyDensityInput(input.getRoot()), pool.getPool());
+    for (int walker = 0; walker < 2; ++walker)
+    {
+      Access::kinetic(estimator, walker, {1, 2});
+      Access::potential(estimator, walker, {3, 4});
+      Access::ionPotential(estimator, walker, {5});
+    }
+    if (malformed_report)
+      Access::ionPotential(estimator, 1, {5, 6});
+    OperatorEstBase::MCPWalker first(2), second(2);
+    first.Weight = 1; second.Weight = 2;
+    FakeRandom<double> rng;
+    RefVector<ParticleSet> states{particles, malformed_report ? particles : changed};
+    CHECK_THROWS_AS(estimator.accumulate({first, second}, states, {}, {}, rng), std::runtime_error);
+    CHECK(estimator.getSampleCount() == 0);
+    CHECK(estimator.get_walkers_weight() == 0);
+    for (const auto value : Access::grid(estimator, 0)) CHECK(value == 0);
+    // Repair only the invalid input. Every valid report must still be present.
+    if (malformed_report) Access::ionPotential(estimator, 1, {5});
+    CHECK_NOTHROW(estimator.accumulate({first, second}, {particles, particles}, {}, {}, rng));
+    CHECK(estimator.getSampleCount() == 2);
+    CHECK(estimator.get_walkers_weight() == 3);
+    const auto& grid = Access::grid(estimator, 0);
+    CHECK(grid(0, 0) + grid(1, 0) == 9);
+    CHECK(grid(0, 1) + grid(1, 1) == 9);
+    CHECK(grid(0, 2) + grid(1, 2) == 36);
+  }
+}
 } // namespace qmcplusplus

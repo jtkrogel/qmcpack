@@ -70,7 +70,7 @@ void MagnetizationDensity::prepareNodes(RandomBase<FullPrecReal>* rng)
   else
   {
     if (!rng)
-      throw UniformCommunicateError("MagnetizationDensity: Monte Carlo nodes require the crowd RNG");
+      throw std::runtime_error("MagnetizationDensity: Monte Carlo nodes require the crowd RNG");
     for (auto& node : spin_nodes_)
       node = FullPrecReal(2) * M_PI * (*rng)();
   }
@@ -112,24 +112,30 @@ void MagnetizationDensity::accumulate(const RefVector<MCPWalker>& walkers, const
                                       const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>&,
                                       RandomBase<FullPrecReal>& rng)
 {
+  validateWeights(walkers);
   if (walkers.size() != psets.size() || walkers.size() != wfns.size())
-    throw UniformCommunicateError("MagnetizationDensity: inconsistent walker/ParticleSet/wavefunction counts");
+    throw std::runtime_error("MagnetizationDensity: inconsistent walker/ParticleSet/wavefunction counts");
   for (size_t iw = 0; iw < walkers.size(); ++iw)
   {
+    const FullPrecReal weight = walkers[iw].get().Weight;
+    if (weight == 0)
+      continue;
     auto& particles = psets[iw].get();
     if (!particles.isSpinor())
-      throw UniformCommunicateError("MagnetizationDensity requires a spinor ParticleSet");
+      throw std::runtime_error("MagnetizationDensity requires a spinor ParticleSet");
 #ifndef QMC_COMPLEX
-    throw UniformCommunicateError("MagnetizationDensity requires a complex spinor calculation");
+    throw std::runtime_error("MagnetizationDensity requires a complex spinor calculation");
 #endif
     const auto& current = particles.getLattice();
     if (!qmcplusplus::isfinite(det(current.R)) || det(current.R) == 0 ||
         (geometry_.isFolded() && current.SuperCellEnum != SUPERCELL_BULK) ||
         (!geometry_.hasCustomCell() && current.SuperCellEnum == SUPERCELL_OPEN))
-      throw UniformCommunicateError("MagnetizationDensity: invalid changed simulation cell");
+      throw std::runtime_error("MagnetizationDensity: invalid changed simulation cell");
     lattice_ = current;
-    const auto bounds = geometry_.makeBounds();
-    const FullPrecReal weight = walkers[iw].get().Weight;
+    const auto bounds = [&]() {
+      try { return geometry_.makeBounds(); }
+      catch (const UniformCommunicateError& error) { throw std::runtime_error(error.what()); }
+    }();
     walkers_weight_ += weight;
     // Distance tables may refer to this physical walker. Reuse within its
     // particle loop, then destroy before switching to another walker/source.
@@ -148,20 +154,20 @@ void MagnetizationDensity::accumulate(const RefVector<MCPWalker>& walkers, const
 void MagnetizationDensity::collect(const RefVector<OperatorEstBase>& estimators)
 {
   if (data_locality_ != DataLocality::crowd)
-    throw UniformCommunicateError("MagnetizationDensity: collection requires crowd storage");
+    throw std::runtime_error("MagnetizationDensity: collection requires crowd storage");
   OperatorEstBase::collect(estimators);
 }
 size_t MagnetizationDensity::computeBin(const Position& r, unsigned int component) const
 {
   if (component >= DIM)
-    throw UniformCommunicateError("MagnetizationDensity: component index is out of range");
+    throw std::runtime_error("MagnetizationDensity: component index is out of range");
   const auto bin = geometry_.index(RectilinearGrid::Position(r), geometry_.makeBounds());
   return bin ? DIM * *bin + component : getFullDataSize();
 }
 void MagnetizationDensity::generateUniformGrid(std::vector<Real>& nodes, Real start, Real stop) const
 {
   if (nodes.size() < 2 || !qmcplusplus::isfinite(start) || !qmcplusplus::isfinite(stop) || stop <= start)
-    throw UniformCommunicateError("MagnetizationDensity: invalid uniform integration interval");
+    throw std::runtime_error("MagnetizationDensity: invalid uniform integration interval");
   for (size_t s = 0; s < nodes.size(); ++s)
     nodes[s] = FullPrecReal(start) + (FullPrecReal(stop) - start) * s / (nodes.size() - 1);
 }
@@ -169,7 +175,7 @@ void MagnetizationDensity::generateRandomGrid(std::vector<Real>& nodes, RandomBa
                                              Real start, Real stop) const
 {
   if (!qmcplusplus::isfinite(start) || !qmcplusplus::isfinite(stop) || stop <= start)
-    throw UniformCommunicateError("MagnetizationDensity: invalid Monte Carlo integration interval");
+    throw std::runtime_error("MagnetizationDensity: invalid Monte Carlo integration interval");
   for (auto& node : nodes)
     node = FullPrecReal(start) + (FullPrecReal(stop) - start) * rng();
 }

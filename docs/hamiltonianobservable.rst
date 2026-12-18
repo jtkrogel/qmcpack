@@ -537,6 +537,17 @@ be supported indefinitely, new inputs should use an ``<estimators>``
 container at either global or qmc section scope.  Bare ``<estimator>`` children of a
 ``<qmc>`` scope are deprecated as well.
 
+Batched CPU estimators form block means as ``sum(weight * observable) / sum(weight)``.
+Walker weights must be finite and nonnegative, matching the batched VMC/DMC
+population contract. Individual zero weights are valid and do not require a
+wavefunction or local-energy evaluation by the estimator. EnergyDensity still
+consumes their listener reports and includes them in its integer measurement
+count. A measured walker outside a partial grid contributes its weight to the
+normalization denominator. A block with zero total weight is an error on every
+rank. Skipping zero-weight sampling can change the RNG sequence relative to older
+versions; checkpoint restart preserves physical walker state rather than promising
+bitwise continuation across implementation changes.
+
 Estimators are generally not accumulated during wavefunction optimization sections. If
 
 ``estimator`` factory element:

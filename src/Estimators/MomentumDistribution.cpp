@@ -156,19 +156,19 @@ std::unique_ptr<OperatorEstBase> MomentumDistribution::spawnCrowdClone() const
 void MomentumDistribution::validateParticles(const ParticleSet& particles) const
 {
   if (input_.get_spin_resolved() && particles.isSpinor())
-    throw UniformCommunicateError("MomentumDistribution: species channels require a collinear ParticleSet");
+    throw std::runtime_error("MomentumDistribution: species channels require a collinear ParticleSet");
   if (particles.getTotalNum() != num_particles_)
-    throw UniformCommunicateError("MomentumDistribution: particle count changed");
+    throw std::runtime_error("MomentumDistribution: particle count changed");
   for (size_t species = 0; species < populations_.size(); ++species)
     if (particles.groups() != populations_.size() || particles.groupsize(species) != populations_[species])
-      throw UniformCommunicateError("MomentumDistribution: species partition changed");
+      throw std::runtime_error("MomentumDistribution: species partition changed");
   for (int d = 0; d < 3; ++d)
   {
     if (particles.getTwist()[d] != twist[d] || !particles.getLattice().BoxBConds[d])
-      throw UniformCommunicateError("MomentumDistribution: twist or boundary conditions changed");
+      throw std::runtime_error("MomentumDistribution: twist or boundary conditions changed");
     for (int j = 0; j < 3; ++j)
       if (particles.getLattice().R(d, j) != lattice.R(d, j))
-        throw UniformCommunicateError("MomentumDistribution: lattice changed; construct a new reciprocal grid");
+        throw std::runtime_error("MomentumDistribution: lattice changed; construct a new reciprocal grid");
   }
 }
 void MomentumDistribution::computePhases(const PosType* positions, size_t count, size_t kbegin, size_t nk,
@@ -284,10 +284,14 @@ void MomentumDistribution::accumulate(const RefVector<MCPWalker>& walkers, const
                                       const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>&,
                                       RandomBase<FullPrecRealType>& rng)
 {
+  validateWeights(walkers);
   if (walkers.size() != psets.size() || walkers.size() != wfns.size())
-    throw UniformCommunicateError("MomentumDistribution: inconsistent walker, ParticleSet or wavefunction counts");
+    throw std::runtime_error("MomentumDistribution: inconsistent walker, ParticleSet or wavefunction counts");
   for (size_t iw = 0; iw < walkers.size(); ++iw)
   {
+    const Real weight = walkers[iw].get().Weight;
+    if (weight == 0)
+      continue;
     auto& particles = psets[iw].get();
     validateParticles(particles);
     auto& psi = wfns[iw].get();
@@ -334,7 +338,6 @@ void MomentumDistribution::accumulate(const RefVector<MCPWalker>& walkers, const
         for (size_t particle = 0; particle < num_particles_; ++particle)
           psi_ratios_all(particle, sample) = psi_ratios[particle];
       }
-    const Real weight = walkers[iw].get().Weight;
     evaluateMomentum(particles, weight);
     walkers_weight_ += weight;
   }

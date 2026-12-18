@@ -144,7 +144,7 @@ struct SoaBasisSetBase
 
   virtual ~SoaBasisSetBase() = default;
 
-  /** Values/derivatives at the same effective position in a fixed environment
+  /** Values/derivatives at the same effective position and spin in a fixed environment
    * are independent of the representative electron. This does not certify
    * environment/parameter invariance or thread-safe shared workspaces.
    */

@@ -47,7 +47,7 @@ public:
   FullPrecValue integrateMagnetizationDensity(const std::vector<T>& values) const
   {
     if (values.size() != nsamples_)
-      throw UniformCommunicateError("MagnetizationDensity: integral array does not match the configured sample count");
+      throw std::runtime_error("MagnetizationDensity: integral array does not match the configured sample count");
     FullPrecValue sum = 0;
     for (size_t s = 0; s < values.size(); ++s)
       sum += FullPrecValue(values[s]) * quadrature_weights_[s];
@@ -63,7 +63,7 @@ private:
   FullPrecValue integrateBySimpsonsRule(const std::vector<T>& values, FullPrecReal spacing) const
   {
     if (values.size() < 3 || values.size() % 2 == 0 || !qmcplusplus::isfinite(spacing) || spacing <= 0)
-      throw UniformCommunicateError("MagnetizationDensity: invalid Simpson grid or spacing");
+      throw std::runtime_error("MagnetizationDensity: invalid Simpson grid or spacing");
     FullPrecValue sum = FullPrecValue(values.front()) + FullPrecValue(values.back());
     for (size_t s = 1; s + 1 < values.size(); ++s)
       sum += (s % 2 ? FullPrecReal(4) : FullPrecReal(2)) * FullPrecValue(values[s]);

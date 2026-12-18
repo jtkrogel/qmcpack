@@ -77,24 +77,30 @@ void SpinDensityNew::startBlock(int steps)
 void SpinDensityNew::accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
     const RefVector<TrialWaveFunction>&, const RefVector<QMCHamiltonian>&, RandomBase<FullPrecRealType>&)
 {
+  validateWeights(walkers);
   if (walkers.size() != psets.size())
-    throw UniformCommunicateError("SpinDensity: walker and particle-set counts differ");
+    throw std::runtime_error("SpinDensity: walker and particle-set counts differ");
   if (data_locality_ != DataLocality::crowd && data_locality_ != DataLocality::queue)
-    throw UniformCommunicateError("SpinDensity: accumulation requires a crowd clone");
-  const auto bounds = grid_.makeBounds();
+    throw std::runtime_error("SpinDensity: accumulation requires a crowd clone");
+  const auto bounds = [&]() {
+    try { return grid_.makeBounds(); }
+    catch (const UniformCommunicateError& error) { throw std::runtime_error(error.what()); }
+  }();
   const auto voxels = grid_.parameters().npoints;
   const int expected_particles = std::accumulate(species_size_.begin(), species_size_.end(), 0);
   for (std::size_t iw = 0; iw < walkers.size(); ++iw)
   {
     const auto& particles = psets[iw].get();
     const auto weight = walkers[iw].get().Weight;
+    if (weight == 0)
+      continue;
     if (particles.getTotalNum() != expected_particles)
-      throw UniformCommunicateError("SpinDensity: particle population differs from configured species");
+      throw std::runtime_error("SpinDensity: particle population differs from configured species");
     if (particles.groups() != species_size_.size())
-      throw UniformCommunicateError("SpinDensity: particle species layout changed");
+      throw std::runtime_error("SpinDensity: particle species layout changed");
     for (int species = 0; species < species_size_.size(); ++species)
       if (particles.groupsize(species) != species_size_[species])
-        throw UniformCommunicateError("SpinDensity: particle species populations changed");
+        throw std::runtime_error("SpinDensity: particle species populations changed");
     walkers_weight_ += weight;
     int particle = 0;
     for (int species = 0; species < species_size_.size(); ++species)
@@ -133,7 +139,7 @@ void SpinDensityNew::collect(const RefVector<OperatorEstBase>& estimators)
     return;
   }
   if (data_locality_ != DataLocality::rank)
-    throw UniformCommunicateError("SpinDensity: collection requires a rank or dense estimator");
+    throw std::runtime_error("SpinDensity: collection requires a rank or dense estimator");
   for (OperatorEstBase& erased : estimators)
   {
     auto& crowd = dynamic_cast<SpinDensityNew&>(erased);

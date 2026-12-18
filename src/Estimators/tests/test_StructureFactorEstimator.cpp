@@ -522,10 +522,10 @@ TEST_CASE("StructureFactor rejects changed lattice or species metadata", "[estim
   auto estimator = testing::StructureFactorAccess::makeStructureFactorEstimator(StructureFactorInput(doc.getRoot()), particles, particles);
   OperatorEstBase::MCPWalker walker(3);
   FakeRandom<OHMMS_PRECISION_FULL> rng;
-  CHECK_THROWS_AS(estimator.accumulate({walker}, {different_partition}, {}, {}, rng), UniformCommunicateError);
+  CHECK_THROWS_AS(estimator.accumulate({walker}, {different_partition}, {}, {}, rng), std::runtime_error);
   cell.getLattice().R *= 2;
   cell.getLattice().reset();
-  CHECK_THROWS_AS(estimator.accumulate({walker}, {particles}, {}, {}, rng), UniformCommunicateError);
+  CHECK_THROWS_AS(estimator.accumulate({walker}, {particles}, {}, {}, rng), std::runtime_error);
 }
 
 

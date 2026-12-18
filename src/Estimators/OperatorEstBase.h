@@ -218,6 +218,12 @@ public:
   DataLocality get_data_locality() const { return data_locality_; }
 
 protected:
+  /** Validate the whole local batch before any block sums or RNG state change.
+   * Batched VMC/DMC weights are finite and nonnegative; individual zeros are valid.
+   * Runtime faults can be rank-local and must not enter a communicator barrier.
+   */
+  void validateWeights(const RefVector<MCPWalker>& walkers) const;
+
   /** Shallow copy constructor!
    *  This alows us to keep the default copy constructors for derived classes which
    *  is quite useful to the spawnCrowdClone design. But this is a

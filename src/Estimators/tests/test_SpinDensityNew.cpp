@@ -822,7 +822,7 @@ TEST_CASE("SpinDensity rejects a same-size change in species partition", "[estim
   SpinDensityNew estimator(SpinDensityInput(doc.getRoot()), lattice, species);
   OperatorEstBase::MCPWalker walker(3);
   FakeRandom<OHMMS_PRECISION_FULL> rng;
-  CHECK_THROWS_AS(estimator.accumulate({walker}, {particles}, {}, {}, rng), UniformCommunicateError);
+  CHECK_THROWS_AS(estimator.accumulate({walker}, {particles}, {}, {}, rng), std::runtime_error);
 }
 
 } // namespace qmcplusplus

@@ -74,9 +74,9 @@ private:
   void prepareGrids();
   void deposit(const RectilinearGrid::Position& position, const std::array<FullPrecReal, 3>& values,
                std::optional<int> static_ion = std::nullopt);
-  static void combineActiveReports(CrowdEnergyValues<Real>& reports,
+  static void combineActiveReports(const CrowdEnergyValues<Real>& reports,
                                   std::vector<Vector<FullPrecReal>>& result,
-                                  std::size_t active_walkers, std::size_t particles);
+                                  const RefVector<MCPWalker>& walkers, std::size_t particles);
   EnergyDensityInput input_;
   ParticleSet pset_dynamic_;
   std::optional<ParticleSet> pset_static_;

@@ -11,6 +11,7 @@
 
 #include "EstimatorManagerCrowd.h"
 #include <limits>
+#include "CPU/math.hpp"
 
 namespace qmcplusplus
 {
@@ -34,13 +35,35 @@ void EstimatorManagerCrowd::accumulate(const RefVector<MCPWalker>& walkers,
     throw std::runtime_error("EstimatorManagerCrowd: inconsistent walker-dependent input sizes");
   if (walkers.size() > std::numeric_limits<std::uint64_t>::max() - block_num_samples_)
     throw std::runtime_error("EstimatorManagerCrowd: block sample count exceeds uint64 range");
+  FullPrecRealType batch_weight = 0;
+  bool contains_zero = false;
+  for (const MCPWalker& walker : walkers)
+  {
+    if (!qmcplusplus::isfinite(walker.Weight) || walker.Weight < 0)
+      throw std::runtime_error("EstimatorManagerCrowd: walker weight must be finite and nonnegative");
+    batch_weight += walker.Weight;
+    contains_zero = contains_zero || walker.Weight == 0;
+  }
+  if (!qmcplusplus::isfinite(block_weight_ + batch_weight))
+    throw std::runtime_error("EstimatorManagerCrowd: block weight exceeds accumulation range");
+  // Scalar estimators may multiply an undefined local energy by the weight.
+  // Retain all samples in the integer count, but omit zero-weight states from
+  // scalar evaluation. The usual positive-weight path needs no filtered list.
+  if (contains_zero)
+  {
+    positive_walkers_.clear();
+    positive_walkers_.reserve(walkers.size());
+    for (MCPWalker& walker : walkers)
+      if (walker.Weight != 0)
+        positive_walkers_.emplace_back(walker);
+  }
+  const auto& scalar_walkers = contains_zero ? positive_walkers_ : walkers;
   block_num_samples_ += walkers.size();
-  for (MCPWalker& awalker : walkers)
-    block_weight_ += awalker.Weight;
-  main_estimator_->accumulate(walkers);
+  block_weight_ += batch_weight;
+  main_estimator_->accumulate(scalar_walkers);
   int num_scalar_estimators = scalar_estimators_.size();
   for (int i = 0; i < num_scalar_estimators; ++i)
-    scalar_estimators_[i]->accumulate(walkers);
+    scalar_estimators_[i]->accumulate(scalar_walkers);
   for (int i = 0; i < operator_ests_.size(); ++i)
     operator_ests_[i]->accumulate(walkers, psets, wfns, hams, rng);
 }

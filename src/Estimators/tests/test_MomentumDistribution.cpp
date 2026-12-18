@@ -596,7 +596,7 @@ TEST_CASE("MomentumDistribution rejects changed physical metadata", "[estimators
   TrialWaveFunction psi(options);
   OperatorEstBase::MCPWalker walker(8);
   FakeRandom<double> rng;
-  CHECK_THROWS_AS(estimator.accumulate({walker}, {particles}, {psi}, {}, rng), UniformCommunicateError);
+  CHECK_THROWS_AS(estimator.accumulate({walker}, {particles}, {psi}, {}, rng), std::runtime_error);
   Lattice open;
   open.R.diagonal(2 * M_PI);
   open.reset();

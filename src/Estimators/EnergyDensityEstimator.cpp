@@ -119,16 +119,17 @@ ListenerVector<NEEnergyDensityEstimator::Real>::ReportingFunction NEEnergyDensit
 {
   return [&values](int walker, const std::string& component, const Vector<Real>& report) {
     if (walker < 0)
-      throw UniformCommunicateError("EnergyDensity: negative listener walker index");
+      throw std::runtime_error("EnergyDensity: negative listener walker index");
     auto& rows = values[component];
     if (rows.size() <= static_cast<std::size_t>(walker))
       rows.resize(walker + 1);
     rows[walker] = report;
   };
 }
-void NEEnergyDensityEstimator::combineActiveReports(CrowdEnergyValues<Real>& reports,
-    std::vector<Vector<FullPrecReal>>& result, std::size_t active, std::size_t particles)
+void NEEnergyDensityEstimator::combineActiveReports(const CrowdEnergyValues<Real>& reports,
+    std::vector<Vector<FullPrecReal>>& result, const RefVector<MCPWalker>& walkers, std::size_t particles)
 {
+  const std::size_t active = walkers.size();
   if (result.size() < active)
     result.resize(active);
   for (std::size_t walker = 0; walker < active; ++walker)
@@ -136,25 +137,28 @@ void NEEnergyDensityEstimator::combineActiveReports(CrowdEnergyValues<Real>& rep
     result[walker].resize(particles);
     std::fill(result[walker].begin(), result[walker].end(), 0);
   }
-  for (auto& [name, rows] : reports)
+  for (const auto& [name, rows] : reports)
   {
     const bool present = std::any_of(rows.begin(), rows.begin() + std::min(active, rows.size()),
                                   [](const auto& row) { return row.size() != 0; });
     if (present)
     {
       if (rows.size() < active)
-        throw UniformCommunicateError("EnergyDensity: incomplete active-walker reports from " + name);
+        throw std::runtime_error("EnergyDensity: incomplete active-walker reports from " + name);
       for (std::size_t walker = 0; walker < active; ++walker)
       {
         if (rows[walker].size() != particles)
-          throw UniformCommunicateError("EnergyDensity: wrong particle count in active report from " + name);
-        for (std::size_t particle = 0; particle < particles; ++particle)
-          result[walker][particle] += rows[walker][particle];
+          throw std::runtime_error("EnergyDensity: wrong particle count in active report from " + name);
+        if (walkers[walker].get().Weight != 0)
+          for (std::size_t particle = 0; particle < particles; ++particle)
+          {
+            const FullPrecReal value = rows[walker][particle];
+            if (!qmcplusplus::isfinite(value) || !qmcplusplus::isfinite(result[walker][particle] + value))
+              throw std::runtime_error("EnergyDensity: nonfinite active report from " + name);
+            result[walker][particle] += value;
+          }
       }
     }
-    // Preserve capacity while invalidating consumed and inactive rows.
-    for (auto& row : rows)
-      row.resize(0);
   }
 }
 void NEEnergyDensityEstimator::prepareGrids()
@@ -166,7 +170,8 @@ void NEEnergyDensityEstimator::prepareGrids()
       changed = changed || cached_simulation_cell_(i, j) != simulation.R(i, j);
   for (auto& grid : direct_grids_)
   {
-    grid.bounds = grid.geometry.makeBounds();
+    try { grid.bounds = grid.geometry.makeBounds(); }
+    catch (const UniformCommunicateError& error) { throw std::runtime_error(error.what()); }
     if (changed && pset_static_ && !input_.get_ion_points())
     {
       grid.ion_bins.resize(ion_count_);
@@ -180,27 +185,40 @@ void NEEnergyDensityEstimator::prepareGrids()
 void NEEnergyDensityEstimator::accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
     const RefVector<TrialWaveFunction>&, const RefVector<QMCHamiltonian>&, RandomBase<FullPrecReal>&)
 {
+  validateWeights(walkers);
   if (walkers.size() != psets.size())
-    throw UniformCommunicateError("EnergyDensity: walker and particle-set counts differ");
+    throw std::runtime_error("EnergyDensity: walker and particle-set counts differ");
   if (walkers.size() > std::numeric_limits<std::uint64_t>::max() - sample_count_)
     throw std::runtime_error("EnergyDensity: local measurement count exceeds uint64 range");
-  combineActiveReports(kinetic_values_, reduced_kinetic_, walkers.size(), dynamic_count_);
-  combineActiveReports(local_pot_values_, reduced_potential_, walkers.size(), dynamic_count_);
-  combineActiveReports(local_ion_pot_values_, reduced_ion_potential_, walkers.size(), ion_count_);
-  if (!legacy_)
-    prepareGrids();
+  // Validate every known shape and geometry before consuming a report or
+  // depositing a particle. Scratch reductions may change during validation;
+  // the reports and persistent block sums remain intact on failure.
   for (std::size_t walker = 0; walker < walkers.size(); ++walker)
   {
     if (psets[walker].get().getTotalNum() != dynamic_count_)
-      throw UniformCommunicateError("EnergyDensity: dynamic particle population changed");
+      throw std::runtime_error("EnergyDensity: dynamic particle population changed");
     for (int i = 0; i < 3; ++i)
       for (int j = 0; j < 3; ++j)
         if (psets[walker].get().getLattice().R(i, j) != pset_dynamic_.getLattice().R(i, j))
-          throw UniformCommunicateError("EnergyDensity: walker simulation cell differs from configured dynamic set");
+          throw std::runtime_error("EnergyDensity: walker simulation cell differs from configured dynamic set");
+  }
+  if (!legacy_)
+    prepareGrids();
+  combineActiveReports(kinetic_values_, reduced_kinetic_, walkers, dynamic_count_);
+  combineActiveReports(local_pot_values_, reduced_potential_, walkers, dynamic_count_);
+  combineActiveReports(local_ion_pot_values_, reduced_ion_potential_, walkers, ion_count_);
+  for (std::size_t walker = 0; walker < walkers.size(); ++walker)
+  {
     evaluate(psets[walker], walkers[walker], walker);
     walkers_weight_ += walkers[walker].get().Weight;
     ++sample_count_;
   }
+  // Preserve capacity while invalidating every consumed and inactive row,
+  // including undefined reports associated with a zero-weight state.
+  for (auto* reports : {&kinetic_values_, &local_pot_values_, &local_ion_pot_values_})
+    for (auto& [name, rows] : *reports)
+      for (auto& row : rows)
+        row.resize(0);
 }
 void NEEnergyDensityEstimator::deposit(const RectilinearGrid::Position& position,
     const std::array<FullPrecReal, 3>& values, std::optional<int> static_ion)
@@ -226,6 +244,12 @@ void NEEnergyDensityEstimator::deposit(const RectilinearGrid::Position& position
 void NEEnergyDensityEstimator::evaluate(ParticleSet& particles, const MCPWalker& walker, int walker_index)
 {
   const FullPrecReal weight = walker.Weight;
+  if (!qmcplusplus::isfinite(weight) || weight < 0)
+    throw std::runtime_error("EnergyDensity: walker weight must be finite and nonnegative");
+  // Accumulate consumes listener reports and counts this measurement even when
+  // the weight is zero. No undefined per-particle value should be multiplied by zero.
+  if (weight == 0)
+    return;
   auto dynamic_values = [&](std::size_t particle) {
     return std::array<FullPrecReal, 3>{{weight, weight * reduced_kinetic_[walker_index][particle],
                                              weight * reduced_potential_[walker_index][particle]}};

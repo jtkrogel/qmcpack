@@ -260,7 +260,7 @@ TEST_CASE("MagnetizationDensity::integralAPI", "[estimators]")
   CHECK(std::real(magdens_simpsons.integrateMagnetizationDensity(ygrid)) == Approx(2 * M_PI * M_PI * M_PI));
   std::vector<Value> constants(128, Value(2));
   CHECK(std::real(magdens_mc.integrateMagnetizationDensity(constants)) == Approx(2));
-  CHECK_THROWS_AS(magdens_mc.integrateMagnetizationDensity(ygrid), UniformCommunicateError);
+  CHECK_THROWS_AS(magdens_mc.integrateMagnetizationDensity(ygrid), std::runtime_error);
 
 }
 

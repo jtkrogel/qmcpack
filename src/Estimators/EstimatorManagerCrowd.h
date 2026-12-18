@@ -106,6 +106,8 @@ private:
   UPtrVector<ScalarEstimatorBase> scalar_estimators_;
 
   UPtrVector<OperatorEstBase> operator_ests_;
+  /// Retained scalar-only view used when a batch contains zero-weight states.
+  RefVector<MCPWalker> positive_walkers_;
 };
 
 } // namespace qmcplusplus

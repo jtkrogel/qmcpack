@@ -74,6 +74,8 @@ public:
   EstimatorManagerNewTestAccess(EstimatorManagerNew& emn) : emn_(emn) {}
 
   void reduceOperatorEstimators() { emn_.reduceOperatorEstimators(); }
+  void addScalar(std::unique_ptr<ScalarEstimatorBase> estimator)
+  { emn_.scalar_ests_.push_back(std::move(estimator)); }
   void addOperator(std::unique_ptr<OperatorEstBase> estimator)
   { emn_.addEstOperator(std::move(estimator)); }
 
