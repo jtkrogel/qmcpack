@@ -13,6 +13,9 @@
 // To make the customized qmcplusplus::numeric_limits/isnan/isfinite/isinf always effective,
 // this file must be compiled without -ffast-math.
 #include "math.hpp"
+#include "finite.hpp"
+#include <cstdint>
+#include <cstring>
 #include <cmath>
 #include <limits>
 
@@ -29,6 +32,28 @@ bool isnan(double a) { return std::isnan(a); }
 
 bool isfinite(float a) { return std::isfinite(a); }
 bool isfinite(double a) { return std::isfinite(a); }
+
+namespace
+{
+template<class Float, class UInt>
+bool allFiniteBits(const Float* values, std::size_t size, UInt exponent_mask)
+{
+  static_assert(std::numeric_limits<Float>::is_iec559 && sizeof(Float) == sizeof(UInt));
+  UInt invalid = 0;
+#pragma omp simd reduction(| : invalid)
+  for (std::size_t i = 0; i < size; ++i)
+  {
+    UInt bits;
+    std::memcpy(&bits, values + i, sizeof(bits));
+    invalid |= (bits & exponent_mask) == exponent_mask;
+  }
+  return invalid == 0;
+}
+}
+bool allFinite(const float* values, std::size_t size)
+{ return allFiniteBits(values, size, std::uint32_t(0x7f800000)); }
+bool allFinite(const double* values, std::size_t size)
+{ return allFiniteBits(values, size, std::uint64_t(0x7ff0000000000000)); }
 
 bool isinf(float a) { return std::isinf(a); }
 bool isinf(double a) { return std::isinf(a); }

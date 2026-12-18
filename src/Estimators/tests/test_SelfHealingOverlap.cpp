@@ -267,8 +267,11 @@ TEST_CASE("SelfHealingOverlap matches independent two-determinant contractions",
       auto& msd = psi->findMSD()[0].get();
       const auto ratio_times = bench::measure([]() {}, [&]() { msd.calcIndividualDetRatios(ratios); }, calls);
       OperatorEstBase::MCPWalker measured(particles.getTotalNum()); measured.Weight = 1.25;
+      const RefVector<OperatorEstBase::MCPWalker> measured_refs{measured};
+      const RefVector<ParticleSet> particle_refs{particles};
+      const RefVector<TrialWaveFunction> psi_refs{*psi};
       const auto total_times = bench::measure([&]() { first.zero(); },
-          [&]() { first.accumulate({measured}, {particles}, {*psi}, {}, rng); }, calls);
+          [&]() { first.accumulate(measured_refs, particle_refs, psi_refs, {}, rng); }, calls);
       double log_j = 0;
       for (const auto& component : psi->getOrbitals()) if (!component->isFermionic()) log_j += component->get_log_value().real();
       for (size_t coefficient = 0; coefficient < ratios.size(); ++coefficient)
@@ -391,7 +394,9 @@ TEST_CASE("SelfHealingOverlap cached consumer versus corrected dynamic discovery
       }
       for (size_t c = 0; c < reference.size(); ++c) reference[c] += contribution[c];
     };
-    auto cached = [&]() { estimator.accumulate({walker}, {}, {psi}, {}, rng); };
+    const RefVector<OperatorEstBase::MCPWalker> walker_refs{walker};
+    const RefVector<TrialWaveFunction> wavefunction_refs{psi};
+    auto cached = [&]() { estimator.accumulate(walker_refs, {}, wavefunction_refs, {}, rng); };
     for (const bool first : {true, false})
     {
       const bool control = first != bench::reverse();
@@ -410,4 +415,36 @@ TEST_CASE("SelfHealingOverlap cached consumer versus corrected dynamic discovery
   }
 }
 
+TEST_CASE("SelfHealingOverlap finite guards cover SIMD blocks and tails", "[estimators][selfhealing][weight_contract]")
+{
+  RuntimeOptions options;
+  TrialWaveFunction psi(options);
+  auto component = std::make_unique<testing::PresetDeterminantRatios>(65);
+  auto& values = component->values;
+  psi.addComponent(std::move(component));
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='SelfHealingOverlap' name='vector_finite'/>"));
+  SelfHealingOverlap estimator(SelfHealingOverlapInput(doc.getRoot()), psi);
+  OperatorEstBase::MCPWalker walker(1); walker.Weight = 0.5;
+  FakeRandom<double> rng;
+  for (const int coefficient : {0, 17, 64})
+  {
+    values = 1;
+    values[coefficient] = qmcplusplus::numeric_limits<QMCTraits::RealType>::quiet_NaN();
+    CHECK_THROWS_AS(estimator.accumulate({walker}, {}, {psi}, {}, rng), std::runtime_error);
+    CHECK(estimator.get_walkers_weight() == 0);
+    for (const double value : estimator.get_data()) CHECK(value == 0);
+#ifdef QMC_COMPLEX
+    values[coefficient] = QMCTraits::ValueType(1, qmcplusplus::numeric_limits<QMCTraits::RealType>::infinity());
+    CHECK_THROWS_AS(estimator.accumulate({walker}, {}, {psi}, {}, rng), std::runtime_error);
+    CHECK(estimator.get_walkers_weight() == 0);
+    for (const double value : estimator.get_data()) CHECK(value == 0);
+#endif
+  }
+  values = 1; values[32] = 8;
+  walker.Weight = std::numeric_limits<double>::max() / 4;
+  CHECK_THROWS_AS(estimator.accumulate({walker}, {}, {psi}, {}, rng), std::runtime_error);
+  CHECK(estimator.get_walkers_weight() == 0);
+  for (const double value : estimator.get_data()) CHECK(value == 0);
+}
 } // namespace qmcplusplus

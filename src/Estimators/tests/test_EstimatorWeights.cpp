@@ -1,5 +1,6 @@
 // Copyright (c) 2026 QMCPACK developers. Distributed under the UIUC/NCSA license.
 #include "EstimatorWeightTesting.h"
+#include "CPU/finite.hpp"
 #include "SpinDensityNew.h"
 #include "StructureFactorEstimator.h"
 #include "EnergyDensityEstimator.h"
@@ -207,5 +208,29 @@ TEST_CASE("Crowd weight preflight preserves counters and all accumulators", "[es
   with_zero[0] = original[0];
   CHECK(with_zero == original);
   CHECK(rng.calls == 0);
+}
+TEST_CASE("Bulk finite classification preserves IEEE diagnostics in fast-math callers", "[estimators][weight_contract]")
+{
+  auto check = [](auto initial) {
+    using T = decltype(initial);
+    std::array<T, 65> values;
+    values.fill(T(0.25));
+    values[0] = std::numeric_limits<T>::max();
+    values[1] = -std::numeric_limits<T>::max();
+    values[2] = -T(0);
+    values[3] = std::numeric_limits<T>::denorm_min();
+    CHECK(qmcplusplus::allFinite(values.data(), values.size()));
+    CHECK(qmcplusplus::allFinite(static_cast<const T*>(nullptr), 0));
+    for (const T invalid : {qmcplusplus::numeric_limits<T>::quiet_NaN(),
+                            qmcplusplus::numeric_limits<T>::infinity(), -qmcplusplus::numeric_limits<T>::infinity()})
+      for (const int index : {0, 17, 64})
+      {
+        values.fill(T(0.25)); values[index] = invalid;
+        CHECK_FALSE(qmcplusplus::allFinite(values.data(), values.size()));
+        CHECK(qmcplusplus::allFinite(values.data(), index));
+        CHECK(qmcplusplus::allFinite(values.data() + index + 1, values.size() - index - 1));
+      }
+  };
+  check(float(0)); check(double(0));
 }
 } // namespace qmcplusplus

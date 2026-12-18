@@ -7,6 +7,7 @@
 #include "TrialWaveFunction.h"
 #include "QMCWaveFunctions/Fermion/MultiSlaterDetBase.h"
 #include "CPU/math.hpp"
+#include "CPU/finite.hpp"
 #include <limits>
 #include <numeric>
 
@@ -93,6 +94,12 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers, const R
     msd.calcIndividualDetRatios(det_ratios);
     if (det_ratios.size() * components_per_value != data_.size())
       throw std::runtime_error("SelfHealingOverlap: determinant-ratio shape changed");
+    // std::complex guarantees array-oriented access to its real components.
+    // Check native ratios independently of products so fast-math cannot conceal
+    // an undefined ratio when a correlation prefactor underflows to zero.
+    if (!qmcplusplus::allFinite(reinterpret_cast<const RealType*>(det_ratios.data()),
+                               det_ratios.size() * components_per_value))
+      throw std::runtime_error("SelfHealingOverlap: nonfinite determinant ratio");
     WaveFunctionComponent::LogValue correlation_log = 0;
     for (const auto index : correlation_indices_)
       correlation_log += components[index]->get_log_value();
@@ -101,23 +108,20 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers, const R
     const FullPrecRealType weighted_prefactor = weight * prefactor;
     if (!qmcplusplus::isfinite(weighted_prefactor))
       throw std::runtime_error("SelfHealingOverlap: nonfinite correlation prefactor or walker weight");
+#pragma omp simd
     for (std::size_t coefficient = 0; coefficient < det_ratios.size(); ++coefficient)
     {
 #ifndef QMC_COMPLEX
       contributions_[coefficient] = weighted_prefactor * det_ratios[coefficient];
-      if (!qmcplusplus::isfinite(det_ratios[coefficient]) || !qmcplusplus::isfinite(contributions_[coefficient]))
-        throw std::runtime_error("SelfHealingOverlap: nonfinite determinant ratio or weighted contribution");
 #else
-      const auto value = weighted_prefactor * std::conj(std::complex<FullPrecRealType>(det_ratios[coefficient]));
-      if (!qmcplusplus::isfinite(std::real(det_ratios[coefficient])) ||
-          !qmcplusplus::isfinite(std::imag(det_ratios[coefficient])) ||
-          !qmcplusplus::isfinite(value.real()) || !qmcplusplus::isfinite(value.imag()))
-        throw std::runtime_error("SelfHealingOverlap: nonfinite determinant ratio or weighted contribution");
-      contributions_[2 * coefficient] = value.real();
-      contributions_[2 * coefficient + 1] = value.imag();
+      contributions_[2 * coefficient] = weighted_prefactor * std::real(det_ratios[coefficient]);
+      contributions_[2 * coefficient + 1] = -weighted_prefactor * std::imag(det_ratios[coefficient]);
 #endif
     }
+    if (!qmcplusplus::allFinite(contributions_.data(), contributions_.size()))
+      throw std::runtime_error("SelfHealingOverlap: nonfinite weighted contribution");
     walkers_weight_ += weight;
+#pragma omp simd
     for (std::size_t element = 0; element < data_.size(); ++element)
       data_[element] += contributions_[element];
   }
