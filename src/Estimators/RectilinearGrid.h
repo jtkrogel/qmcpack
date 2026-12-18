@@ -7,6 +7,7 @@
 #define QMCPLUSPLUS_RECTILINEAR_GRID_H
 #include "SpinDensityInput.h"
 #include "CPU/math.hpp"
+#include "CPU/finite.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -314,28 +315,33 @@ private:
     Real coordinate_scale = translation_scale;
     for (int d = 0; d < 3; ++d)
     {
-      if (!qmcplusplus::isfinite(stored[d])) return std::nullopt;
       coordinate_scale += std::abs(position[d]) + std::abs(bounds.origin[d]);
     }
     const auto u = dot(position - bounds.origin, bounds.inverse_cell);
     const Real inverse_uncertainty = bounds.inverse_error *
         std::max({std::abs(u[0]), std::abs(u[1]), std::abs(u[2])});
+    const Real roundoff_scale = 64 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), coordinate_scale);
+    const Position uncertainty = roundoff_scale * bounds.inverse_column_norm + Position(inverse_uncertainty);
+    // One bulk bit classification avoids nine scalar runtime calls in the
+    // ordinary particle path while remaining valid under fast-math.
+    const std::array<Real, 9> values{stored[0], stored[1], stored[2], u[0], u[1], u[2],
+                                    uncertainty[0], uncertainty[1], uncertainty[2]};
+    const bool finite = qmcplusplus::allFinite(values.data(), values.size());
+    if (!finite && !qmcplusplus::allFinite(stored.data(), 3)) return std::nullopt;
+    const bool precise_all = bounds.precise_only || !finite;
     std::size_t point = 0;
     for (int d = 0; d < 3; ++d)
     {
-      const Real uncertainty = 64 * std::numeric_limits<Real>::epsilon() *
-          std::max(Real(1), coordinate_scale) * bounds.inverse_column_norm[d] + inverse_uncertainty;
-      bool precise = bounds.precise_only || !qmcplusplus::isfinite(u[d]) ||
-          !qmcplusplus::isfinite(uncertainty);
+      bool precise = precise_all;
       int bin;
       if (!precise)
       {
         const bool outside = !bounds.wrap_axes[d] && (u[d] < 0 || u[d] >= 1);
-        if (outside && std::abs(u[d] - (u[d] < 0 ? 0 : 1)) > uncertainty)
+        if (outside && std::abs(u[d] - (u[d] < 0 ? 0 : 1)) > uncertainty[d])
           return std::nullopt;
         const Real fraction = bounds.wrap_axes[d] ? wrapped(u[d]) : u[d];
         const Real scaled = parameters_.grid[d] * fraction;
-        precise = outside || std::abs(scaled - std::nearbyint(scaled)) <= parameters_.grid[d] * uncertainty;
+        precise = outside || std::abs(scaled - std::nearbyint(scaled)) <= parameters_.grid[d] * uncertainty[d];
         if (!precise) bin = std::min(static_cast<int>(scaled), parameters_.grid[d] - 1);
       }
       if (precise)

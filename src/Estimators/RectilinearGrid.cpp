@@ -6,14 +6,124 @@
 #include "RectilinearGrid.h"
 #include <boost/multiprecision/cpp_int.hpp>
 #include <stdexcept>
+#include <cstring>
+#include <cmath>
+#include <cfenv>
 
 namespace qmcplusplus
 {
+namespace
+{
+// Error-free expansions resolve ordinary diagonal-cell faces without allocating
+// arbitrary-precision integers. This source is compiled with strict FP; the
+// exponent guard keeps every exact product/sum far from underflow and overflow,
+// including on CPUs whose surrounding performance build flushes subnormals.
+struct Expansion
+{
+  std::array<double, 64> terms{};
+  int size = 0;
+  bool add(double value)
+  {
+    int used = 0;
+    for (int i = 0; i < size; ++i)
+    {
+      const double sum = value + terms[i];
+      const double recovered = sum - value;
+      const double error = (value - (sum - recovered)) + (terms[i] - recovered);
+      if (error != 0) terms[used++] = error;
+      value = sum;
+    }
+    if (value != 0)
+    {
+      if (used == terms.size()) return false;
+      terms[used++] = value;
+    }
+    size = used;
+    return true;
+  }
+  bool addProduct(double left, double right)
+  {
+    const double product = left * right;
+    return add(std::fma(left, right, -product)) && add(product);
+  }
+  int sign() const { return size == 0 ? 0 : terms[size - 1] > 0 ? 1 : -1; }
+};
+bool safeExpansionInput(double value)
+{
+  std::uint64_t bits;
+  std::memcpy(&bits, &value, sizeof(bits));
+  return (bits & 0x7fffffffffffffffULL) == 0 ||
+      (std::abs(value) >= 0x1p-256 && std::abs(value) <= 0x1p256);
+}
+struct DiagonalResult { bool supported; std::optional<int> bin; };
+DiagonalResult diagonalBin(const RectilinearGrid::Position& position, const RectilinearGrid::Position& origin,
+                           double length, int axis, int bins, bool periodic,
+                           const Tensor<double, 3>* image_cell,
+                           const std::array<std::int64_t, 3>* images)
+{
+#if !defined(QMC_RECTILINEAR_STRICT_FP) || defined(__FAST_MATH__)
+  // Unknown toolchains that cannot apply the source-level strict-FP option keep
+  // the exact rational fallback instead of using reassociated expansions.
+  return {false, {}};
+#else
+  if (std::fegetround() != FE_TONEAREST) return {false, {}};
+  if (!safeExpansionInput(position[axis]) || !safeExpansionInput(origin[axis]) || !safeExpansionInput(length))
+    return {false, {}};
+  Expansion numerator;
+  numerator.add(position[axis]); numerator.add(-origin[axis]);
+  if (images)
+    for (int i = 0; i < 3; ++i)
+    {
+      if ((*images)[i] < -std::int64_t(0x10000000000000LL) ||
+          (*images)[i] > std::int64_t(0x10000000000000LL) || !safeExpansionInput((*image_cell)(i, axis)))
+        return {false, {}};
+      if (!numerator.addProduct(double((*images)[i]), (*image_cell)(i, axis))) return {false, {}};
+    }
+  const double approximate = numerator.size ? numerator.terms[numerator.size - 1] / length * bins : 0;
+  if (!std::isfinite(approximate) || std::abs(approximate) >= 0x1p51) return {false, {}};
+  std::int64_t candidate = static_cast<std::int64_t>(std::floor(approximate));
+  Expansion scaled;
+  for (int i = 0; i < numerator.size; ++i)
+    if (!scaled.addProduct(numerator.terms[i], double(bins))) return {false, {}};
+  const auto compare = [&](std::int64_t boundary) {
+    Expansion difference = scaled;
+    if (!difference.addProduct(-double(boundary), length)) return 2;
+    return length > 0 ? difference.sign() : -difference.sign();
+  };
+  for (int attempt = 0; attempt < 3; ++attempt)
+  {
+    const int lower = compare(candidate), upper = compare(candidate + 1);
+    if (lower == 2 || upper == 2) return {false, {}};
+    if (lower < 0) --candidate;
+    else if (upper >= 0) ++candidate;
+    else
+    {
+      if (!periodic && (candidate < 0 || candidate >= bins)) return {true, {}};
+      auto bin = candidate % bins;
+      if (bin < 0) bin += bins;
+      return {true, int(bin)};
+    }
+  }
+  return {false, {}};
+#endif
+}
+}
+
 std::optional<int> RectilinearGrid::preciseBin(const Tensor<Real, 3>& cell, const Position& position,
                                              const Position& origin, int axis, int bins, bool periodic,
                                              const Tensor<Real, 3>* image_cell,
                                              const std::array<std::int64_t, 3>* images)
 {
+  bool diagonal_axis = true;
+  for (int row = 0; row < 3; ++row)
+    if (row != axis && cell(row, axis) != 0) diagonal_axis = false;
+  // A diagonal reciprocal axis can be classified independently even when the
+  // other two measurement axes have shear.
+  if (diagonal_axis && cell(axis, axis) != 0)
+  {
+    const auto result = diagonalBin(position, origin, cell(axis, axis), axis, bins, periodic, image_cell, images);
+    if (result.supported) return result.bin;
+  }
   // All inputs are finite doubles, hence exact binary rationals. Cramer's rule
   // resolves which side of a periodic face a stored point occupies, including
   // one-ulp Cartesian displacements lost by a composed double transformation.
@@ -21,10 +131,25 @@ std::optional<int> RectilinearGrid::preciseBin(const Tensor<Real, 3>& cell, cons
   using Rational = boost::multiprecision::cpp_rational;
   using Integer = boost::multiprecision::cpp_int;
   using Matrix = std::array<std::array<Rational, 3>, 3>;
+  // Decode IEEE storage directly: surrounding fast-math programs may enable
+  // DAZ/FTZ, which must not turn a stored subnormal into an exact zero here.
+  const auto exact = [](double value) -> Rational {
+    std::uint64_t bits;
+    std::memcpy(&bits, &value, sizeof(bits));
+    const unsigned exponent = (bits >> 52) & 0x7ff;
+    Integer significand = bits & 0x000fffffffffffffULL;
+    if (exponent != 0) significand += Integer(1) << 52;
+    if (bits >> 63) significand = -significand;
+    const int power = exponent == 0 ? -1074 : int(exponent) - 1075;
+    Rational result(significand);
+    if (power >= 0) result *= Integer(1) << power;
+    else result /= Integer(1) << -power;
+    return result;
+  };
   Matrix matrix;
   for (int i = 0; i < 3; ++i)
     for (int j = 0; j < 3; ++j)
-      matrix[i][j] = cell(i, j);
+      matrix[i][j] = exact(cell(i, j));
   const auto determinant = [](const Matrix& a) -> Rational {
     return a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) -
            a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
@@ -35,10 +160,10 @@ std::optional<int> RectilinearGrid::preciseBin(const Tensor<Real, 3>& cell, cons
     throw std::runtime_error("Rectilinear grid: singular cell in boundary classification");
   for (int j = 0; j < 3; ++j)
   {
-    matrix[axis][j] = Rational(position[j]) - Rational(origin[j]);
+    matrix[axis][j] = exact(position[j]) - exact(origin[j]);
     if (images)
       for (int i = 0; i < 3; ++i)
-        matrix[axis][j] += Rational((*images)[i]) * Rational((*image_cell)(i, j));
+        matrix[axis][j] += Rational((*images)[i]) * exact((*image_cell)(i, j));
   }
   const Rational coordinate = determinant(matrix) / volume;
   const Integer denominator = boost::multiprecision::denominator(coordinate);

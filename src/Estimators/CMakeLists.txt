@@ -49,6 +49,12 @@ set(QMCEST_SRC
     StructureFactorInput.cpp
     StructureFactorEstimator.cpp)
 
+# Error-free diagonal boundary expansions must not be reassociated by fast-math.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
+  set_property(SOURCE RectilinearGrid.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-fast-math -ffp-contract=off)
+  set_property(SOURCE RectilinearGrid.cpp APPEND PROPERTY COMPILE_DEFINITIONS QMC_RECTILINEAR_STRICT_FP)
+endif()
+
 ####################################
 # create libqmcestimators
 ####################################

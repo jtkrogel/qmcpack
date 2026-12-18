@@ -16,6 +16,8 @@
 #include "SpinDensityInput.h"
 #include "ValidSpinDensityInput.h"
 #include "SpinDensityNew.h"
+#include <boost/multiprecision/cpp_int.hpp>
+#include <cfenv>
 #include "RandomForTest.h"
 #include "ParticleSet.h"
 #include "TrialWaveFunction.h"
@@ -1253,6 +1255,80 @@ TEST_CASE("General image bounds include simulation-inverse cancellation", "[esti
   above[0]=std::nextafter(face[0], std::numeric_limits<double>::infinity());
   CHECK(grid.index(below, bounds) == std::optional<std::size_t>(5));
   CHECK(grid.index(above, bounds) == std::optional<std::size_t>(8));
+}
+
+
+TEST_CASE("Diagonal exact predicates agree with rational bins", "[estimators][rectilinear][diagonal_predicate]")
+{
+  using Rational = boost::multiprecision::cpp_rational;
+  using Integer = boost::multiprecision::cpp_int;
+  for (const double length : {.7, -.7, .125, -2.0})
+  for (const bool periodic : {false, true})
+  {
+    Lattice simulation; simulation.BoxBConds = periodic;
+    simulation.R = Lattice::Tensor_t(length, 0, 0, 0, 1, 0, 0, 0, 1); simulation.reset();
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>11 1 1</parameter>"
+        "<parameter name='cell'>" + std::to_string(length) + " 0 0 0 1 0 0 0 1</parameter>"
+        "<parameter name='corner'>.125 0 0</parameter></estimator>"));
+    RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
+    const auto bounds = grid.makeBounds();
+    for (int numerator = -22; numerator <= 33; ++numerator)
+    for (const int side : {-1, 0, 1})
+    {
+      const double center = .125 + length * numerator / 11;
+      const double x = side == 0 ? center : std::nextafter(center,
+          side < 0 ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity());
+      const Rational coordinate = (Rational(x) - Rational(.125)) / Rational(length);
+      std::optional<std::size_t> expected;
+      if (periodic || (coordinate >= 0 && coordinate < 1))
+      {
+        const Integer denominator = boost::multiprecision::denominator(coordinate);
+        Integer remainder = boost::multiprecision::numerator(coordinate) % denominator;
+        if (remainder < 0) remainder += denominator;
+        const Integer bin = remainder * 11 / denominator;
+        expected = bin.convert_to<std::size_t>();
+      }
+      CAPTURE(length, periodic, numerator, side, x);
+      CHECK(grid.index({x, .25, .25}, bounds) == expected);
+    }
+  }
+}
+
+TEST_CASE("Exact fallback retains subnormal stored positions", "[estimators][rectilinear][diagonal_predicate]")
+{
+  Lattice simulation; simulation.BoxBConds = true; simulation.R.diagonal(1); simulation.reset();
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>8 1 1</parameter>"
+      "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>0 0 0</parameter></estimator>"));
+  RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
+  const auto bounds = grid.makeBounds();
+  const double tiny = std::numeric_limits<double>::denorm_min();
+  CHECK(grid.index({tiny, .25, .25}, bounds) == std::optional<std::size_t>(0));
+  CHECK(grid.index({-tiny, .25, .25}, bounds) == std::optional<std::size_t>(7));
+}
+
+
+TEST_CASE("Exact diagonal fallback supports directed rounding modes", "[estimators][rectilinear][diagonal_predicate]")
+{
+  Lattice simulation; simulation.BoxBConds = true; simulation.R.diagonal(1); simulation.reset();
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>2 1 1</parameter>"
+      "<parameter name='cell'>.5 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>1 0 0</parameter></estimator>"));
+  RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
+  const auto bounds=grid.makeBounds();
+  const int original=std::fegetround();
+  struct RestoreRounding { int mode; ~RestoreRounding() { std::fesetround(mode); } } restore{original};
+  for (const int mode : {FE_TONEAREST, FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO})
+  {
+    const int status = std::fesetround(mode);
+    CHECK(status == 0);
+    if (status == 0)
+    {
+      CHECK_FALSE(grid.index({-1e-30, .25, .25}, bounds));
+      CHECK(grid.index({1e-30, .25, .25}, bounds) == std::optional<std::size_t>(0));
+    }
+  }
 }
 
 } // namespace qmcplusplus
