@@ -23,8 +23,8 @@
 
 namespace qmcplusplus
 {
-HDFWalkerInputManager::HDFWalkerInputManager(WalkerConfigurations& wc_list, size_t num_ptcls, Communicate& c)
-    : wc_list_(wc_list), num_ptcls_(num_ptcls), myComm(c)
+HDFWalkerInputManager::HDFWalkerInputManager(WalkerConfigurations& wc_list, size_t num_ptcls, Communicate& c, bool is_spinor)
+    : wc_list_(wc_list), num_ptcls_(num_ptcls), is_spinor_(is_spinor), myComm(c)
 {}
 
 HDFWalkerInputManager::~HDFWalkerInputManager() {}
@@ -49,7 +49,7 @@ bool HDFWalkerInputManager::put(xmlNodePtr cur)
   bool success = false;
   if (in_version >= start_version)
   {
-    HDFWalkerInput_0_4 win(wc_list_, num_ptcls_, myComm, in_version);
+    HDFWalkerInput_0_4 win(wc_list_, num_ptcls_, myComm, in_version, is_spinor_);
     success = win.put(cur);
     cfile   = win.FileName_noext;
   }

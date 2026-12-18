@@ -22,6 +22,8 @@
 #include "OhmmsData/FileUtility.h"
 #include "hdf/HDFVersion.h"
 #include <numeric>
+#include "CPU/math.hpp"
+#include "Message/UniformCommunicateError.h"
 #include <iostream>
 #include <sstream>
 #include "Message/Communicate.h"
@@ -30,9 +32,10 @@
 
 namespace qmcplusplus
 {
-HDFWalkerOutput::HDFWalkerOutput(size_t num_ptcls, Communicate& c)
+HDFWalkerOutput::HDFWalkerOutput(size_t num_ptcls, Communicate& c, bool is_spinor)
     : number_of_walkers_(0),
       number_of_particles_(num_ptcls),
+      is_spinor_(is_spinor),
       myComm(c)
 { block = -1; }
 
@@ -46,6 +49,28 @@ bool HDFWalkerOutput::dump(const WalkerConfigurations& W, const std::string& fna
     RemoteData[0].resize(wb * W.getActiveWalkers());
     RemoteDataW[0].resize(W.getActiveWalkers());
     W.putConfigurations(RemoteData[0].data(), RemoteDataW[0].data());
+    if (is_spinor_)
+    {
+      RemoteDataS[0].resize(number_of_particles_ * W.getActiveWalkers());
+      int invalid = 0;
+      for (size_t iw = 0; iw < W.getActiveWalkers(); ++iw)
+      {
+        if (W[iw]->spins.size() != number_of_particles_)
+        {
+          invalid = 1;
+          continue;
+        }
+        for (size_t ip = 0; ip < number_of_particles_; ++ip)
+        {
+          const auto spin = W[iw]->spins[ip];
+          invalid = invalid || !qmcplusplus::isfinite(spin);
+          RemoteDataS[0][iw * number_of_particles_ + ip] = spin;
+        }
+      }
+      myComm.allreduce(invalid);
+      if (invalid)
+        throw UniformCommunicateError("HDFWalkerOutput: invalid spinor walker spin coordinates");
+    }
     block = nblock;
   }
 
@@ -56,7 +81,12 @@ bool HDFWalkerOutput::dump(const WalkerConfigurations& W, const std::string& fna
   file_name.concat(hdf::config_ext);
 
 #if defined(ENABLE_PHDF5)
-  write_hdf_parallel(W, file_name, nblock);
+  // The generic hyperslab proxy interprets zero counts as automatic extents.
+  // Use the gather path when any rank owns no walkers.
+  if (std::adjacent_find(walker_offsets.begin(), walker_offsets.end()) != walker_offsets.end())
+    write_hdf_rank0(W, file_name, nblock);
+  else
+    write_hdf_parallel(W, file_name, nblock);
 #else
   write_hdf_rank0(W, file_name, nblock);
 #endif
@@ -112,6 +142,14 @@ void HDFWalkerOutput::write_hdf_parallel(const WalkerConfigurations& W,
     hyperslab_proxy<std::vector<QMCTraits::FullPrecRealType>, 1> slab(RemoteDataW[0], gcounts, counts, offsets);
     hout.write(slab, hdf::walker_weights);
   }
+  if (is_spinor_)
+  {
+    std::array<size_t, 2> gcounts{number_of_walkers_, number_of_particles_};
+    std::array<size_t, 2> counts{W.getActiveWalkers(), number_of_particles_};
+    std::array<size_t, 2> offsets{static_cast<size_t>(walker_offsets[myComm.rank()]), 0};
+    hyperslab_proxy<std::vector<QMCTraits::FullPrecRealType>, 2> slab(RemoteDataS[0], gcounts, counts, offsets);
+    hout.write(slab, hdf::walker_spins);
+  }
   hout.close();
 }
 
@@ -143,6 +181,17 @@ void HDFWalkerOutput::write_hdf_rank0(const WalkerConfigurations& W,
     if (!myComm.rank())
       RemoteDataW[1].resize(walker_offsets[myComm.size()]);
     myComm.gatherv(RemoteDataW[0], RemoteDataW[1], counts, displ);
+    if (is_spinor_)
+    {
+      for (int i = 0; i < myComm.size(); ++i)
+      {
+        counts[i] *= number_of_particles_;
+        displ[i] *= number_of_particles_;
+      }
+      if (!myComm.rank())
+        RemoteDataS[1].resize(number_of_particles_ * number_of_walkers_);
+      myComm.gatherv(RemoteDataS[0], RemoteDataS[1], counts, displ);
+    }
   }
   if (!myComm.rank())
   {
@@ -163,6 +212,11 @@ void HDFWalkerOutput::write_hdf_rank0(const WalkerConfigurations& W,
     {
       std::array<size_t, 1> gcounts{number_of_walkers_};
       hout.writeSlabReshaped(RemoteDataW[buffer_id], gcounts, hdf::walker_weights);
+    }
+    if (is_spinor_)
+    {
+      std::array<size_t, 2> gcounts{number_of_walkers_, number_of_particles_};
+      hout.writeSlabReshaped(RemoteDataS[buffer_id], gcounts, hdf::walker_spins);
     }
     hout.close();
   }

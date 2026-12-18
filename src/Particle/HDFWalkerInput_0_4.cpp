@@ -71,13 +71,34 @@ void validateWalkerWeights(Communicate& comm, bool read_ok, const std::vector<QM
   if (invalid)
     throw UniformCommunicateError("HDFWalkerInput_0_4: found malformed or invalid walker_weights in dataset.");
 }
+int walkerSpinStatus(hdf_archive& archive, size_t count, size_t particles)
+{
+  const auto exists = H5Lexists(archive.top(), hdf::walker_spins, H5P_DEFAULT);
+  if (exists == 0)
+    return 0;
+  std::vector<int> shape;
+  return exists > 0 && archive.getShape<QMCTraits::FullPrecRealType>(hdf::walker_spins, shape) &&
+          shape.size() == 2 && shape[0] == count && shape[1] == particles ? 1 : -1;
+}
+
+void validateWalkerSpins(Communicate& comm, bool read_ok,
+                         const std::vector<QMCTraits::FullPrecRealType>& spins)
+{
+  int invalid = !read_ok || std::any_of(spins.begin(), spins.end(), [](auto spin) {
+    return !qmcplusplus::isfinite(spin) || !qmcplusplus::isfinite(static_cast<PtclOnLatticeTraits::Scalar_t>(spin));
+  });
+  comm.allreduce(invalid);
+  if (invalid)
+    throw UniformCommunicateError("HDFWalkerInput_0_4: spinor restart requires finite walker_spins[number_of_walkers, number_of_particles]; checkpoint is missing or invalid");
+}
 } // namespace
 
 HDFWalkerInput_0_4::HDFWalkerInput_0_4(WalkerConfigurations& wc_list,
                                        size_t num_ptcls,
                                        Communicate& c,
-                                       const HDFVersion& v)
-    : wc_list_(wc_list), num_ptcls_(num_ptcls), myComm(c), cur_version(0, 4)
+                                       const HDFVersion& v,
+                                       bool is_spinor)
+    : wc_list_(wc_list), num_ptcls_(num_ptcls), is_spinor_(is_spinor), myComm(c), cur_version(0, 4)
 { i_info.version = v; }
 
 HDFWalkerInput_0_4::~HDFWalkerInput_0_4()
@@ -161,9 +182,9 @@ bool HDFWalkerInput_0_4::put(xmlNodePtr cur)
     auto h5name = std::filesystem::path(FileName_noext).concat(hdf::config_ext);
     //success |= read_hdf5_scatter(h5name);
 #ifdef ENABLE_PHDF5
-    success |= read_phdf5(h5name);
+    success = read_phdf5(h5name) && success;
 #else
-    success |= read_hdf5(h5name);
+    success = read_hdf5(h5name) && success;
 #endif
   }
   return success;
@@ -210,9 +231,22 @@ bool HDFWalkerInput_0_4::read_hdf5(const std::filesystem::path& h5name)
   // Legacy checkpoints without walker_weights: every loaded walker gets weight 1.0 (weights_in default).
   const bool weights_ok = weight_status >= 0 && (weight_status == 0 || hin.readEntry(weights_in, hdf::walker_weights));
   validateWalkerWeights(myComm, weights_ok, weights_in); // coordinate errors and abort if needed
+  const int spin_status = walkerSpinStatus(hin, nw_in, num_ptcls_);
+  std::vector<QMCTraits::FullPrecRealType> spins_in(spin_status == 1 ? nw_in * num_ptcls_ : 0);
+  const std::array<size_t, 2> spin_dims{nw_in, num_ptcls_};
+  hyperslab_proxy<std::vector<QMCTraits::FullPrecRealType>, 2> spin_slab(spins_in, spin_dims, spin_dims, std::array<size_t, 2>{0, 0});
+  const bool spins_ok = spin_status >= 0 && (spin_status != 0 || !is_spinor_) &&
+      (spin_status != 1 || hin.readEntry(spin_slab, hdf::walker_spins));
+  validateWalkerSpins(myComm, spins_ok, spins_in);
 
   std::vector<int> woffsets;
-  hin.read(woffsets, "walker_partition");
+  hin.readEntry(woffsets, "walker_partition");
+  int partition_invalid = !woffsets.empty() &&
+      (woffsets.size() < 2 || woffsets.front() != 0 || woffsets.back() != nw_in ||
+       !std::is_sorted(woffsets.begin(), woffsets.end()));
+  myComm.allreduce(partition_invalid);
+  if (partition_invalid)
+    throw UniformCommunicateError("HDFWalkerInput_0_4: invalid walker_partition dataset");
 
   int np1 = myComm.size() + 1;
   if (woffsets.size() != np1)
@@ -233,7 +267,12 @@ bool HDFWalkerInput_0_4::read_hdf5(const std::filesystem::path& h5name)
       copy(it, it + nitems, get_first_address(wc_list_[i + curWalker]->R));
     const auto woffset = woffsets[myComm.rank()];
     for (int i = 0; i < nw_in; ++i)
+    {
       wc_list_[i + curWalker]->Weight = weights_in[i + woffset];
+      if (spin_status == 1)
+        std::copy_n(spins_in.begin() + (i + woffset) * num_ptcls_, num_ptcls_,
+                    wc_list_[i + curWalker]->spins.begin());
+    }
   }
 
   return true;
@@ -308,6 +347,8 @@ bool HDFWalkerInput_0_4::read_hdf5_scatter(const std::filesystem::path& h5name)
   Buffer_t posin(nw_in * nitems);
   std::vector<QMCTraits::FullPrecRealType> weights_in(nw_in, 1.0);
   bool has_weights{false};
+  bool has_spins = false, spins_ok = true;
+  std::vector<QMCTraits::FullPrecRealType> spins_in;
   bool weights_ok = true;
   bool success2 = false;
   if (myComm.rank() == 0)
@@ -321,12 +362,33 @@ bool HDFWalkerInput_0_4::read_hdf5_scatter(const std::filesystem::path& h5name)
       const int weight_status = walkerWeightStatus(hin, nw_in);
       has_weights             = weight_status == 1;
       weights_ok              = weight_status >= 0 && (!has_weights || hin.readEntry(weights_in, hdf::walker_weights));
+      const int spin_status = walkerSpinStatus(hin, nw_in, num_ptcls_);
+      has_spins = spin_status == 1;
+      if (has_spins)
+        spins_in.resize(nw_in * num_ptcls_);
+      const std::array<size_t, 2> spin_dims{nw_in, num_ptcls_};
+      hyperslab_proxy<std::vector<QMCTraits::FullPrecRealType>, 2> spin_slab(spins_in, spin_dims, spin_dims, std::array<size_t, 2>{0, 0});
+      spins_ok = spin_status >= 0 && (has_spins || !is_spinor_) &&
+          (!has_spins || hin.readEntry(spin_slab, hdf::walker_spins));
     }
   }
   myComm.bcast(success2);
   if (!success2)
     return false;
   validateWalkerWeights(myComm, weights_ok, weights_in); // coordinate errors and abort if needed
+  validateWalkerSpins(myComm, spins_ok, spins_in);
+  myComm.bcast(has_spins);
+  std::vector<QMCTraits::FullPrecRealType> spins_out;
+  if (has_spins)
+  {
+    std::vector<int> spin_counts(counts_weights), spin_offsets(woffsets_weights);
+    for (auto& count : spin_counts)
+      count *= num_ptcls_;
+    for (auto& offset : spin_offsets)
+      offset *= num_ptcls_;
+    spins_out.resize(spin_counts[myComm.rank()]);
+    myComm.scatterv(spins_in, spins_out, spin_counts, spin_offsets);
+  }
 
   Buffer_t posout(counts[myComm.rank()]);
   std::vector<QMCTraits::FullPrecRealType> weights_out(counts_weights[myComm.rank()], 1.0);
@@ -344,7 +406,11 @@ bool HDFWalkerInput_0_4::read_hdf5_scatter(const std::filesystem::path& h5name)
   for (int i = 0; i < nw_loc; ++i, it += nitems)
     std::copy(it, it + nitems, get_first_address(wc_list_[i + curWalker]->R));
   for (int i = 0; i < nw_loc; ++i)
+  {
     wc_list_[i + curWalker]->Weight = weights_out[i];
+    if (has_spins)
+      std::copy_n(spins_out.begin() + i * num_ptcls_, num_ptcls_, wc_list_[i + curWalker]->spins.begin());
+  }
   return true;
 }
 
@@ -354,72 +420,49 @@ bool HDFWalkerInput_0_4::read_phdf5(const std::filesystem::path& h5name)
   std::vector<int> woffsets;
   int woffsets_size = 0;
   bool success      = false;
-  int weight_status = 0;
+  int weight_status = 0, spin_status = 0;
 
-  { // handle small dataset with master rank
+  int partition_invalid = 0;
+  { // handle small datasets on rank 0 before collective file access
     if (myComm.rank() == 0)
     {
-      hdf_archive hin;
-      success = hin.open(h5name, H5F_ACC_RDONLY);
-      //check if hdf and xml versions can work together
-      HDFVersion aversion;
-
-      hin.read(aversion, hdf::version);
-      if (!(aversion < i_info.version))
+      hdf_archive metadata;
+      HDFVersion version;
+      success = metadata.open(h5name, H5F_ACC_RDONLY) && metadata.readEntry(version, hdf::version) &&
+          !(version < i_info.version) && metadata.is_group(hdf::main_state);
+      if (success)
       {
-        if (!hin.is_group(hdf::main_state))
+        metadata.push(hdf::main_state);
+        success = metadata.readEntry(nw_in, hdf::num_walkers) && nw_in > 0;
+        if (success)
         {
-          app_error() << " HDF5 group " << hdf::main_state << " not found in " << h5name << std::endl;
-          success = false;
+          metadata.readEntry(woffsets, "walker_partition");
+          woffsets_size = woffsets.size();
+          partition_invalid = !woffsets.empty() &&
+              (woffsets.size() < 2 || woffsets.front() != 0 || woffsets.back() != nw_in ||
+               !std::is_sorted(woffsets.begin(), woffsets.end()));
+          weight_status = walkerWeightStatus(metadata, nw_in);
+          spin_status = walkerSpinStatus(metadata, nw_in, num_ptcls_);
         }
-        else
-        {
-          hin.push(hdf::main_state);
-          hin.read(nw_in, hdf::num_walkers);
-          if (nw_in == 0)
-          {
-            app_error() << " No walkers in " << h5name << std::endl;
-            success = false;
-          }
-          else
-          {
-            // load woffsets by master
-            // can not read collectively since the size may differ from Nranks+1.
-            hin.read(woffsets, "walker_partition");
-            woffsets_size = woffsets.size();
-            assert(woffsets[woffsets_size - 1] == nw_in);
-            weight_status = walkerWeightStatus(hin, nw_in);
-          }
-        }
-      }
-      else
-      {
-        app_error() << " Mismatched version. xml = " << i_info.version << " hdf = " << aversion << std::endl;
-        success = false;
       }
     }
     myComm.bcast(success);
     if (!success)
       return false;
+    myComm.bcast(partition_invalid);
+    if (partition_invalid)
+      throw UniformCommunicateError("HDFWalkerInput_0_4: invalid walker_partition dataset");
     myComm.bcast(weight_status);
     if (weight_status < 0)
       throw UniformCommunicateError("HDFWalkerInput_0_4: found malformed or invalid walker_weights in dataset.");
-
+    myComm.bcast(spin_status);
+    if (spin_status < 0 || (spin_status == 0 && is_spinor_))
+      throw UniformCommunicateError("HDFWalkerInput_0_4: spinor restart requires valid walker_spins dataset");
+    myComm.bcast(nw_in);
     myComm.bcast(woffsets_size);
     woffsets.resize(woffsets_size);
     myComm.bcast(woffsets.data(), woffsets_size);
-    nw_in = woffsets[woffsets_size - 1];
   }
-
-  hdf_archive hin(myComm, true); //everone reads this
-  if (!hin.open(h5name, H5F_ACC_RDONLY))
-    return false;
-  if (!hin.is_group(hdf::main_state))
-  {
-    app_error() << " HDF5 group " << hdf::main_state << " not found in " << h5name << std::endl;
-    return false;
-  }
-  hin.push(hdf::main_state);
 
   using Buffer_t = std::vector<QMCTraits::RealType>;
   std::array<size_t, 3> dims{nw_in, num_ptcls_, OHMMS_DIM};
@@ -430,6 +473,21 @@ bool HDFWalkerInput_0_4::read_phdf5(const std::filesystem::path& h5name)
     woffsets.resize(myComm.size() + 1, 0);
     FairDivideLow(nw_in, myComm.size(), woffsets);
   }
+
+  // Empty ranks cannot be expressed by the generic auto-extent hyperslab proxy.
+  // All ranks select the same root/scatter fallback before collective I/O opens.
+  if (std::adjacent_find(woffsets.begin(), woffsets.end()) != woffsets.end())
+    return read_hdf5_scatter(h5name);
+
+  hdf_archive hin(myComm, true); //everone reads this
+  if (!hin.open(h5name, H5F_ACC_RDONLY))
+    return false;
+  if (!hin.is_group(hdf::main_state))
+  {
+    app_error() << " HDF5 group " << hdf::main_state << " not found in " << h5name << std::endl;
+    return false;
+  }
+  hin.push(hdf::main_state);
 
   const size_t nw_loc = woffsets[myComm.rank() + 1] - woffsets[myComm.rank()];
 
@@ -447,6 +505,13 @@ bool HDFWalkerInput_0_4::read_phdf5(const std::filesystem::path& h5name)
   const bool has_weights = weight_status == 1;
   const bool weights_ok  = !has_weights || hin.readEntry(slab_w, hdf::walker_weights);
   validateWalkerWeights(myComm, weights_ok, weights_in); // coordinate errors and abort if needed
+  const bool has_spins = spin_status == 1;
+  std::vector<QMCTraits::FullPrecRealType> spins_in(has_spins ? nw_loc * num_ptcls_ : 0);
+  std::array<size_t, 2> dims_s{dims[0], num_ptcls_}, counts_s{nw_loc, num_ptcls_};
+  std::array<size_t, 2> offsets_s{static_cast<size_t>(woffsets[myComm.rank()]), 0};
+  hyperslab_proxy<std::vector<QMCTraits::FullPrecRealType>, 2> slab_s(spins_in, dims_s, counts_s, offsets_s);
+  const bool spins_ok = !has_spins || hin.readEntry(slab_s, hdf::walker_spins);
+  validateWalkerSpins(myComm, spins_ok, spins_in);
 
   app_log() << " HDFWalkerInput_0_4::put getting " << dims[0] << " walkers " << posin.size() << std::endl;
   nw_in = woffsets[myComm.rank() + 1] - woffsets[myComm.rank()];
@@ -458,7 +523,11 @@ bool HDFWalkerInput_0_4::read_phdf5(const std::filesystem::path& h5name)
     for (int i = 0; i < nw_in; ++i, it += nitems)
       copy(it, it + nitems, get_first_address(wc_list_[i + curWalker]->R));
     for (int i = 0; i < nw_in; ++i)
+    {
       wc_list_[i + curWalker]->Weight = weights_in[i];
+      if (has_spins)
+        std::copy_n(spins_in.begin() + i * num_ptcls_, num_ptcls_, wc_list_[i + curWalker]->spins.begin());
+    }
   }
   return true;
 }

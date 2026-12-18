@@ -427,9 +427,15 @@ TEST_CASE("HDFWalkerInput_0_4 error handling", "[particle]")
   // Reading non-existent file returns false
   const bool success_nonexistent = hinp.read_hdf5("non_existent_file.config.h5");
   CHECK(!success_nonexistent);
+  Libxml2Document missing_doc;
+  REQUIRE(missing_doc.parseFromString("<mcwalkerset fileroot='non_existent_file' collected='yes'/>"));
+  CHECK_FALSE(hinp.put(missing_doc.getRoot()));
 
   const bool success_scatter_nonexistent = hinp.read_hdf5_scatter("non_existent_file.config.h5");
   CHECK(!success_scatter_nonexistent);
+#if defined(ENABLE_PHDF5)
+  CHECK_FALSE(hinp.read_phdf5("non_existent_file.config.h5"));
+#endif
 
   // Put with empty or invalid node returns false
   const std::string xml_str = "<mcwalkerset/>";
@@ -451,6 +457,183 @@ TEST_CASE("HDFWalkerInputManager outdated version throws", "[particle]")
   REQUIRE(doc.parseFromString(R"(<mcwalkerset version="0 3"/>)"));
   CHECK_THROWS_MATCHES(win_mgr.put(doc.getRoot()), UniformCommunicateError,
                        Catch::Matchers::Message("Outdated restart file!"));
+}
+
+
+namespace
+{
+PtclOnLatticeTraits::Scalar_t expected_spin(size_t walker, size_t particle)
+{
+  // Preserve negative angles and angles outside [0,2*pi] without wrapping.
+  return -9.1234567890123 + 6.25 * walker + 0.375 * particle;
+}
+
+bool read_spin_checkpoint(HDFWalkerInput_0_4& input, Reader reader, const std::filesystem::path& file)
+{
+  switch (reader)
+  {
+  case Reader::Serial:
+    return input.read_hdf5(file);
+  case Reader::Scatter:
+    return input.read_hdf5_scatter(file);
+  case Reader::Parallel:
+    return input.read_phdf5(file);
+  }
+  return false;
+}
+} // namespace
+
+TEST_CASE("HDF spinor checkpoints preserve walker particle spins", "[particle][spin_checkpoint]")
+{
+  Communicate& comm(*OHMMS::Controller);
+  constexpr size_t particles = 3;
+  const std::string root = "test_spin_checkpoint";
+  const std::filesystem::path file = root + ".config.h5";
+  for (const int total : {2, 5})
+  {
+    CAPTURE(total);
+    std::vector<int> offsets(comm.size() + 1);
+    FairDivideLow(total, comm.size(), offsets);
+    const int local = offsets[comm.rank() + 1] - offsets[comm.rank()];
+    WalkerConfigurations output;
+    output.createWalkers(local, particles);
+    output.setWalkerOffsets(offsets);
+    for (int iw = 0; iw < local; ++iw)
+    {
+      const int global = offsets[comm.rank()] + iw;
+      output[iw]->Weight = expected_weight(global);
+      for (size_t ip = 0; ip < particles; ++ip)
+      {
+        output[iw]->spins[ip] = expected_spin(global, ip);
+        for (int d = 0; d < OHMMS_DIM; ++d)
+          output[iw]->R[ip][d] = expected_R(global, ip, d);
+      }
+    }
+    HDFWalkerOutput writer(particles, comm, true);
+    REQUIRE(writer.dump(output, root, 0));
+    comm.barrier();
+    if (comm.rank() == 0)
+    {
+      hdf_archive archive;
+      REQUIRE(archive.open(file, H5F_ACC_RDONLY));
+      std::vector<int> shape;
+      REQUIRE(archive.getShape<double>("state_0/walker_spins", shape));
+      CHECK(shape == std::vector<int>{total, static_cast<int>(particles)});
+    }
+    for (const auto reader : all_readers)
+    {
+      CAPTURE(to_string(reader));
+      WalkerConfigurations loaded;
+      loaded.createWalkers(1, particles);
+      loaded[0]->spins = 19.5;
+      HDFWalkerInput_0_4 input(loaded, particles, comm, HDFVersion(0, 4), true);
+      REQUIRE(read_spin_checkpoint(input, reader, file));
+      REQUIRE(loaded.getActiveWalkers() == local + 1);
+      for (size_t ip = 0; ip < particles; ++ip)
+        CHECK(loaded[0]->spins[ip] == 19.5);
+      for (int iw = 0; iw < local; ++iw)
+      {
+        const int global = offsets[comm.rank()] + iw;
+        CHECK(loaded[iw + 1]->Weight == expected_weight(global));
+        for (size_t ip = 0; ip < particles; ++ip)
+        {
+          CHECK(loaded[iw + 1]->spins[ip] == expected_spin(global, ip));
+          for (int d = 0; d < OHMMS_DIM; ++d)
+            CHECK(loaded[iw + 1]->R[ip][d] == expected_R(global, ip, d));
+        }
+      }
+    }
+    // Exercise manager -> XML put propagation, including collective PHDF5 when configured.
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<mcwalkerset fileroot='" + root + "' version='0 4' collected='yes'/>"));
+    WalkerConfigurations managed;
+    HDFWalkerInputManager input_manager(managed, particles, comm, true);
+    REQUIRE(input_manager.put(doc.getRoot()));
+    REQUIRE(managed.getActiveWalkers() == local);
+    for (int iw = 0; iw < local; ++iw)
+      for (size_t ip = 0; ip < particles; ++ip)
+        CHECK(managed[iw]->spins[ip] == expected_spin(offsets[comm.rank()] + iw, ip));
+
+    // Fail uniformly before opening/replacing a checkpoint if one rank has invalid spin data.
+    if (local > 0 && offsets[comm.rank()] == 0)
+      output[0]->spins[0] = qmcplusplus::numeric_limits<QMCTraits::RealType>::infinity();
+    CHECK_THROWS_AS(writer.dump(output, root, 1), UniformCommunicateError);
+    comm.barrier();
+  }
+}
+
+TEST_CASE("HDF spinor checkpoint validation and repartition", "[particle][spin_checkpoint]")
+{
+  Communicate& comm(*OHMMS::Controller);
+  constexpr int total = 2, particles = 3;
+  const std::filesystem::path file = "test_spin_checkpoint_validation.config.h5";
+  // Good, missing, short particle dimension, wrong rank, nonfinite, wrong type.
+  std::vector<int> problems{0, 1, 2, 3, 4, 5, 6, 7, 8};
+  for (const int problem : problems)
+  {
+    CAPTURE(problem);
+    if (comm.rank() == 0)
+    {
+      writeWeightTestFile(file, WeightCase::Missing, total, particles);
+      hdf_archive archive;
+      REQUIRE(archive.open(file, H5F_ACC_RDWR));
+      archive.push(hdf::main_state);
+      if (problem == 6)
+        archive.write(std::string("not numeric"), hdf::walker_spins);
+      else if (problem != 1)
+      {
+        const int np = problem == 2 ? particles - 1 : particles;
+        const int count = problem == 8 ? total + 1 : total;
+        std::vector<double> spins(count * np);
+        for (int iw = 0; iw < count; ++iw)
+          for (int ip = 0; ip < np; ++ip)
+            spins[iw * np + ip] = expected_spin(iw, ip);
+        if (problem == 4)
+          spins.back() = qmcplusplus::numeric_limits<double>::quiet_NaN();
+        if (problem == 5)
+          spins.back() = qmcplusplus::numeric_limits<double>::infinity();
+        if (problem == 7)
+          spins.back() = std::numeric_limits<double>::max();
+        if (problem == 3)
+          archive.write(spins, hdf::walker_spins);
+        else
+          archive.writeSlabReshaped(spins, std::array<size_t, 2>{static_cast<size_t>(count), static_cast<size_t>(np)}, hdf::walker_spins);
+      }
+    }
+    comm.barrier();
+    for (const auto reader : all_readers)
+    {
+      CAPTURE(to_string(reader));
+      WalkerConfigurations loaded;
+      loaded.createWalkers(1, particles);
+      loaded[0]->spins = -21.5;
+      HDFWalkerInput_0_4 input(loaded, particles, comm, HDFVersion(0, 4), true);
+      if (problem == 0 || problem == 7)
+      {
+        std::vector<int> offsets(comm.size() + 1);
+        FairDivideLow(total, comm.size(), offsets);
+        const int local = offsets[comm.rank() + 1] - offsets[comm.rank()];
+        REQUIRE(read_spin_checkpoint(input, reader, file));
+        REQUIRE(loaded.getActiveWalkers() == local + 1);
+        for (int iw = 0; iw < local; ++iw)
+          for (int ip = 0; ip < particles; ++ip)
+          {
+            const int global = offsets[comm.rank()] + iw;
+            const double expected = problem == 7 && global == total - 1 && ip == particles - 1 ?
+                std::numeric_limits<double>::max() : expected_spin(global, ip);
+            CHECK(loaded[iw + 1]->spins[ip] == expected);
+          }
+      }
+      else
+      {
+        CHECK_THROWS_AS(read_spin_checkpoint(input, reader, file), UniformCommunicateError);
+        REQUIRE(loaded.getActiveWalkers() == 1);
+      }
+      for (int ip = 0; ip < particles; ++ip)
+        CHECK(loaded[0]->spins[ip] == -21.5);
+    }
+    comm.barrier();
+  }
 }
 
 } // namespace qmcplusplus

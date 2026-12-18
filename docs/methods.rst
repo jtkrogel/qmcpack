@@ -83,7 +83,14 @@ Additional information:
 
    - **[n]** Write the checkpoint files after every :math:`n` blocks, and also at the end of the QMC section.
 
-The particle configurations are written to a ``.config.h5`` file, and the random number generator state is written to a ``.random.h5`` file.
+The particle configurations are written to a ``.config.h5`` file, and the random number generator state is written to a ``.random.h5`` file. Spinor
+configurations include native continuous spin coordinates in
+``state_0/walker_spins[walkers,particles]`` alongside positions and weights.
+Spinor restarts require this dataset; old checkpoints that omitted spins cannot
+preserve their physical state and are rejected. Old spinless checkpoints remain
+supported. Shape, finiteness and native precision representability are checked
+before restoring walkers, including after MPI repartitioning. This does not
+promise exact stochastic continuation of all driver and wavefunction caches.
 
 .. code-block:: xml
   :caption: The following is an example of running a simulation that can be restarted.

@@ -31,6 +31,7 @@ namespace qmcplusplus
  *  - `/state_0/number_of_walkers`: total number of walkers across all ranks
  *  - `/state_0/walker_partition`: rank offsets partition array
  *  - `/state_0/walkers`: 3D array of walker configurations `(total_walkers, num_particles, OHMMS_DIM)`
+ *  - `/state_0/walker_spins`: spinor-only 2D array `(total_walkers, num_particles)`
  *  - `/state_0/walker_weights`: 1D array of walker weights `(total_walkers)`
  *
  *  Supports two writing modes:
@@ -45,6 +46,8 @@ class HDFWalkerOutput
   size_t number_of_walkers_;
   /// Number of particles per walker
   const size_t number_of_particles_;
+  /// Spinor checkpoints must also preserve each walker's native spin coordinates.
+  const bool is_spinor_;
   /// Communicator coordinating parallel execution
   Communicate& myComm;
 
@@ -53,7 +56,7 @@ public:
    * @param num_ptcls Number of particles per walker configuration
    * @param c Communicator
    */
-  HDFWalkerOutput(size_t num_ptcls, Communicate& c);
+  HDFWalkerOutput(size_t num_ptcls, Communicate& c, bool is_spinor = false);
   /// Destructor
   ~HDFWalkerOutput();
 
@@ -74,6 +77,7 @@ private:
   std::array<std::vector<QMCTraits::FullPrecRealType>, 2> RemoteDataW;
   /// Cached block number to prevent redundant buffer serialization within the same block
   int block;
+  std::array<std::vector<QMCTraits::FullPrecRealType>, 2> RemoteDataS;
 
   /** Write configurations using parallel HDF5 collective I/O and hyperslabs.
    * @param W Walker configurations

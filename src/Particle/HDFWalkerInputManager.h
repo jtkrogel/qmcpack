@@ -27,11 +27,12 @@ class HDFWalkerInputManager
   WalkerConfigurations& wc_list_;
   /// number of particles
   const size_t num_ptcls_;
+  const bool is_spinor_;
   Communicate& myComm;
   std::string CurrentFileRoot;
 
 public:
-  HDFWalkerInputManager(WalkerConfigurations& w, size_t num_ptcls, Communicate& c);
+  HDFWalkerInputManager(WalkerConfigurations& w, size_t num_ptcls, Communicate& c, bool is_spinor = false);
   ~HDFWalkerInputManager();
   bool put(xmlNodePtr cur);
   //bool put(std::vector<xmlNodePtr>& mset, int pid);

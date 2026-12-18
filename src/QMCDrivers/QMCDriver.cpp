@@ -197,7 +197,7 @@ void QMCDriver::process(xmlNodePtr cur)
   branchEngine->put(cur);
   Estimators->put(H, cur);
   if (!wOut)
-    wOut = std::make_unique<HDFWalkerOutput>(W.getTotalNum(), myComm);
+    wOut = std::make_unique<HDFWalkerOutput>(W.getTotalNum(), myComm, W.isSpinor());
   branchEngine->write(RootName);
   //use new random seeds
   if (ResetRandom)
@@ -237,7 +237,7 @@ void QMCDriver::putWalkers(std::vector<xmlNodePtr>& wset)
   if (wset.empty())
     return;
   int nfile = wset.size();
-  HDFWalkerInputManager W_in(W, W.getTotalNum(), myComm);
+  HDFWalkerInputManager W_in(W, W.getTotalNum(), myComm, W.isSpinor());
   for (int i = 0; i < wset.size(); i++)
     if (W_in.put(wset[i]))
       h5FileRoot = W_in.getFileRoot();
