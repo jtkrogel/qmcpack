@@ -250,4 +250,17 @@ TEST_CASE("MomentumDistribution::spawnCrowdClone", "[estimators]")
   CHECK_THROWS_AS(clone = fail_md.spawnCrowdClone(), std::runtime_error);
 }
 
+
+TEST_CASE("MomentumDistributionInput rejects invalid sampling and cutoffs", "[estimators][momentum_input_contract]")
+{
+  for (const auto& invalid : {"samples=\"0\"", "samples=\"-1\"", "kmax=\"-0.1\"", "kmax1=\"-2\""})
+  {
+    const std::string xml = std::string("<estimator type=\"MomentumDistribution\" ") + invalid + "/>";
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString(xml));
+    CAPTURE(invalid);
+    CHECK_THROWS_AS(MomentumDistributionInput(doc.getRoot()), UniformCommunicateError);
+  }
+}
+
 } // namespace qmcplusplus

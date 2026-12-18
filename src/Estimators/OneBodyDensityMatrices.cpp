@@ -135,7 +135,7 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& obd
   samples_weights_.resize(samples_);
   psi_ratios_.resize(nparticles);
 
-  if (input_.get_evaluator() == Evaluator::MATRIX)
+  // Both accepted evaluator spellings use the matrix implementation.
   {
     Phi_MB_.resize(samples_, basis_size_);
     Phi_NB_.reserve(nspecies);
@@ -334,7 +334,7 @@ inline void OneBodyDensityMatrices::generateDensitySamples(bool save,
       calcDensityDrift(rp, rhop, dp, pset_target);                        //get trial drift and density
       ratio = rhop / rho;                                                 //density ratio
       ds    = dp + d;                                                     //drift sum
-      Pacc  = ratio * std::exp(-ot * (dot(diff, ds) + .5 * dot(ds, ds))); //acceptance probability
+      Pacc  = ratio * std::exp(logProposalRatio(dot(diff, ds), dot(ds, ds), ot)); //acceptance probability
     }
     else
     {
@@ -400,8 +400,8 @@ inline void OneBodyDensityMatrices::generateDensitySamplesWithSpin(bool save,
       ratio        = rhop / rho;                                          //density ratio
       ds           = dp + d;                                              //drift sum
       auto spin_ds = dspinp + dspcur_;                                    //spin drift sum
-      Pacc         = ratio * std::exp(-ot * (dot(diff, ds) + .5 * dot(ds, ds))) *
-          std::exp(-ot * (sdiff * spin_ds) + 0.5 * spin_ds * spin_ds); //acceptance probability
+      Pacc         = ratio * std::exp(logProposalRatio(dot(diff, ds) + sdiff * spin_ds,
+                                                    dot(ds, ds) + spin_ds * spin_ds, ot)); //acceptance probability
     }
     else
     {
@@ -443,6 +443,13 @@ OneBodyDensityMatrices::Position OneBodyDensityMatrices::diffuse(const Real sqt,
   assignGaussRand(&diff[0], OHMMS_DIM, rng);
   diff *= sqt;
   return diff;
+}
+
+OneBodyDensityMatrices::Real OneBodyDensityMatrices::logProposalRatio(Real noise_dot_drift_sum,
+                                                                     Real drift_sum_squared,
+                                                                     Real inverse_timestep)
+{
+  return -inverse_timestep * (noise_dot_drift_sum + 0.5 * drift_sum_squared);
 }
 
 OneBodyDensityMatrices::Real OneBodyDensityMatrices::diffuseSpin(const Real sqt, RandomBase<FullPrecReal>& rng)

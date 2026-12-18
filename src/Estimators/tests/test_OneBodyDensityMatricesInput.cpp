@@ -73,4 +73,31 @@ TEST_CASE("OneBodyDensityMatricesInput::volume_normed", "[estimators]")
   CHECK_FALSE(obdmi.get_volume_normalized());
 }
 
+
+TEST_CASE("OneBodyDensityMatricesInput defaults and legacy evaluator", "[estimators][obdm_input_contract]")
+{
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString(R"(<estimator type="OneBodyDensityMatrices" name="rdm"><parameter name="basis">spo</parameter></estimator>)"));
+  OneBodyDensityMatricesInput defaults(doc.getRoot());
+  CHECK(defaults.get_integrator() == OneBodyDensityMatricesInput::Integrator::UNIFORM_GRID);
+  CHECK(defaults.get_evaluator() == OneBodyDensityMatricesInput::Evaluator::MATRIX);
+  REQUIRE(doc.parseFromString(R"(<estimator type="OneBodyDensityMatrices" name="rdm"><parameter name="basis">spo</parameter><parameter name="integrator">density</parameter><parameter name="evaluator">loop</parameter><parameter name="warmup">7</parameter></estimator>)"));
+  OneBodyDensityMatricesInput legacy(doc.getRoot());
+  CHECK(legacy.get_warmup_samples() == 7);
+  CHECK(legacy.get_evaluator() == OneBodyDensityMatricesInput::Evaluator::MATRIX);
+}
+
+TEST_CASE("OneBodyDensityMatricesInput rejects invalid numerical controls", "[estimators][obdm_input_contract]")
+{
+  for (const auto& name : {"samples", "points", "warmup", "timestep", "scale"})
+    for (const auto& value : {"0", "-1"})
+    {
+      const std::string xml = std::string("<estimator type=\"OneBodyDensityMatrices\" name=\"rdm\"><parameter name=\"basis\">spo</parameter><parameter name=\"integrator\">density</parameter><parameter name=\"") + name + "\">" + value + "</parameter></estimator>";
+      CAPTURE(name, value);
+      Libxml2Document doc;
+      REQUIRE(doc.parseFromString(xml));
+      CHECK_THROWS_AS(OneBodyDensityMatricesInput(doc.getRoot()), UniformCommunicateError);
+    }
+}
+
 } // namespace qmcplusplus

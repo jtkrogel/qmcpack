@@ -250,6 +250,9 @@ private:
   /// produce a position difference vector from timestep
   Position diffuse(const Real sqt, RandomBase<FullPrecReal>& rng);
 
+  // Log reverse/forward ratio for a Gaussian proposal with variance timestep.
+  static Real logProposalRatio(Real noise_dot_drift_sum, Real drift_sum_squared, Real inverse_timestep);
+
   /// spin diffusion
   Real diffuseSpin(const Real sqt, RandomBase<FullPrecReal>& rng);
 

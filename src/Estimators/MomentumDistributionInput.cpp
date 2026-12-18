@@ -9,6 +9,7 @@
 // Some code refactored from: MomentumDistribution.cpp
 //////////////////////////////////////////////////////////////////////////////////////
 #include "MomentumDistributionInput.h"
+#include "CPU/math.hpp"
 
 namespace qmcplusplus
 {
@@ -25,6 +26,11 @@ MomentumDistributionInput::MomentumDistributionInput(xmlNodePtr cur)
   setIfInInput(kmax0_, "kmax0");
   setIfInInput(kmax1_, "kmax1");
   setIfInInput(kmax2_, "kmax2");
+  if (samples_ <= 0)
+    throw UniformCommunicateError("MomentumDistribution input: samples must be positive");
+  for (const Real cutoff : {kmax_, kmax0_, kmax1_, kmax2_})
+    if (!qmcplusplus::isfinite(cutoff) || cutoff < 0)
+      throw UniformCommunicateError("MomentumDistribution input: momentum cutoffs must be finite and nonnegative");
 }
 
 

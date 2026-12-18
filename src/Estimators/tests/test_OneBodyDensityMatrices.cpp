@@ -224,6 +224,23 @@ public:
   void dumpData(OneBodyDensityMatrices& obdm)
   { app_log() << "Here is what is in your OneBodyDensityMatrices:\n" << NativePrint(obdm.data_) << '\n'; }
 
+  void testProposalDetailedBalance()
+  {
+    for (const double timestep : {0.25, 0.5, 1.0, 2.0})
+      for (const double noise : {-0.4, 0.0, 0.4})
+      {
+        const double old_drift = 0.2, new_drift = 0.1;
+        const double displacement = noise + old_drift;
+        const double reverse_noise = -displacement - new_drift;
+        const double forward_log_density = -noise * noise / (2 * timestep);
+        const double reverse_log_density = -reverse_noise * reverse_noise / (2 * timestep);
+        const double drift_sum = old_drift + new_drift;
+        CHECK(OneBodyDensityMatrices::logProposalRatio(noise * drift_sum, drift_sum * drift_sum,
+                                                       1 / timestep) ==
+              Approx(reverse_log_density - forward_log_density).margin(1e-7));
+      }
+  }
+
 private:
   Data getEvaluateMatrixData(OBDMI::Integrator integrator);
   Data getAccumulateData();
@@ -231,6 +248,12 @@ private:
 };
 
 } // namespace testing
+
+TEST_CASE("OneBodyDensityMatrices Gaussian proposal detailed balance", "[estimators][obdm_input_contract]")
+{
+  testing::OneBodyDensityMatricesTests<QMCTraits::FullPrecRealType> tests;
+  tests.testProposalDetailedBalance();
+}
 
 TEST_CASE("OneBodyDensityMatrices::OneBodyDensityMatrices", "[estimators]")
 {
