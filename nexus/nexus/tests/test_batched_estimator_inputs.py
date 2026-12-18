@@ -1,0 +1,133 @@
+"""Native batched estimator schemas, generation and XML round trips."""
+import os
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from ..qmcpack_input import (
+    QIobj, onebodydensitymatrices, density_matrix_basis, momentumdistribution,
+    structurefactor, energydensity, measurement_grid, generate_estimators_batched,
+    momentum, wavefunction, bspline_builder, sposet, make_collection,
+)
+from ..xmlreader import XMLreader
+
+
+def parse(cls, text):
+    tree = XMLreader('', xml=text).obj
+    tree.condense()
+    return cls(tree.estimator)
+
+
+def native_cases():
+    return dict(
+        structure=structurefactor(type='StructureFactor',name='sf',target='e',spin_resolved=True,writerho=True,
+                                  kpoints=np.array([[3,-1,0],[0,0,0],[2,1,-2]],dtype=int)),
+        energy_top=energydensity(type='EnergyDensity',name='ed',grid=[4,3,2],cell=np.eye(3),corner=[0,0,0]),
+        energy_multi=energydensity(type='EnergyDensity',name='ed_multi',measurement_grids=[
+            measurement_grid(name='left',grid=[2,2,2],cell=np.diag([0.5,1,1]),corner=[0,0,0]),
+            measurement_grid(name='right',dr=[0.1,0.2,0.3],cell=np.diag([0.5,1,1]),corner=[0.5,0,0])]),
+        momentum=momentumdistribution(type='MomentumDistribution',name='nk',samples=8,kmax=2.5,spin_resolved=True),
+        rdm_shared=onebodydensitymatrices(type='OneBodyDensityMatrices',name='shared',basis=['spo_up','spo_virtual'],
+                                        integrator='density',samples=65,warmup=0,use_drift=True),
+        rdm_species=onebodydensitymatrices(type='OneBodyDensityMatrices',name='separate',species_bases=[
+            density_matrix_basis(species='u',sposets=['spo_up','spo_virtual']),
+            density_matrix_basis(species='d',sposets='spo_down')],integrator='uniform_grid',points=8,
+                                          normalization_points=16),
+    )
+
+
+def test_native_batched_roundtrip_and_export(monkeypatch):
+    monkeypatch.setattr(QIobj,'permissive_write',False)
+    monkeypatch.setattr(QIobj,'permissive_read',False)
+    export = os.environ.get('QMCPACK_ESTIMATOR_XML_CASES')
+    if export:
+        Path(export).mkdir(parents=True,exist_ok=True)
+    for label,est in native_cases().items():
+        text = est.write(first=True)
+        again = parse(type(est),text)
+        assert again.write(first=True)==text
+        assert ET.fromstring(text).get('name')==est.name
+        if export:
+            (Path(export)/(label+'.xml')).write_text(text)
+    sf = native_cases()['structure']
+    root = ET.fromstring(sf.write())
+    points = root.find("parameter[@name='kpoints']").text.split()
+    assert [int(v) for v in points]==[3,-1,0,0,0,0,2,1,-2]
+
+
+@pytest.mark.parametrize('count',[1,2])
+def test_density_basis_children_do_not_collide_with_shared_parameter(count):
+    body = "<basis species='u' sposets='a b'/>"+("<basis species='d' sposets='c'/>" if count==2 else '')
+    est = parse(onebodydensitymatrices,"<estimator type='OneBodyDensityMatrices' name='rdm'>"+body+"</estimator>")
+    assert 'basis' not in est
+    assert len(est.species_bases)==count
+    assert len(ET.fromstring(est.write()).findall('basis'))==count
+    for shared in ["<parameter name='basis'>a b</parameter>","<basis>a b</basis>"]:
+        est = parse(onebodydensitymatrices,"<estimator type='OneBodyDensityMatrices' name='rdm'>"+shared+"</estimator>")
+        assert 'species_bases' not in est
+        assert len(ET.fromstring(est.write()).findall('basis'))==0
+        assert ET.fromstring(est.write()).find("parameter[@name='basis']") is not None
+
+
+def test_density_basis_conflicts_are_errors():
+    for body in ["<basis species='u' sposets='a'/><basis species='u' sposets='b'/>",
+                 "<parameter name='basis'>shared</parameter><basis species='u' sposets='a'/>",
+                 "<basis species='u'/>"]:
+        with pytest.raises(ValueError):
+            parse(onebodydensitymatrices,"<estimator type='OneBodyDensityMatrices' name='rdm'>"+body+"</estimator>")
+
+
+def test_attribute_parameter_forms_are_canonical():
+    est = parse(momentumdistribution,"<estimator type='MomentumDistribution' name='nk'>"
+                "<parameter name='samples'>8</parameter><parameter name='kmax'>2.5</parameter>"
+                "<parameter name='spin_resolved'>yes</parameter></estimator>")
+    root = ET.fromstring(est.write())
+    assert root.get('samples')=='8'
+    assert root.get('spin_resolved')=='yes'
+    assert not root.findall('parameter')
+    est = parse(structurefactor,"<estimator type='StructureFactor' name='sf'>"
+                "<parameter name='spin_resolved'>yes</parameter><parameter name='kmax'>2.5</parameter></estimator>")
+    root = ET.fromstring(est.write())
+    assert root.get('spin_resolved')=='yes'
+    assert root.find("parameter[@name='kmax']") is not None
+    with pytest.raises(ValueError,match='Duplicate'):
+        parse(momentumdistribution,"<estimator type='MomentumDistribution' samples='4'>"
+              "<parameter name='samples'>8</parameter></estimator>")
+
+
+def test_batched_generator_preserves_names_species_and_distinct_instances():
+    cases = native_cases()
+    estimators = generate_estimators_batched([cases['rdm_shared'],cases['rdm_species'],cases['momentum']])
+    assert set(estimators.keys())=={'shared','separate','nk'}
+    assert list(estimators.shared.basis)==['spo_up','spo_virtual']
+    assert len(estimators.separate.species_bases)==2
+    for est in estimators:
+        assert 'energy_matrix' not in est.write()
+        assert 'reuse=' not in est.write()
+    assert 'energy_matrix' not in onebodydensitymatrices.defaults
+    converted = generate_estimators_batched([momentum(name='old',hdf5=True,wavefunction='psi0',samples=5,kmax=2.5)])
+    assert converted.old.type=='MomentumDistribution'
+    assert 'hdf5' not in converted.old
+    assert 'wavefunction' not in converted.old
+
+
+def test_batched_generator_retains_spo_object_construction():
+    wf = wavefunction(name='psi0',target='e')
+    wf.sposet_builders = make_collection([
+        bspline_builder(type='bspline',href='orbitals.h5',sposets=[sposet(name='occupied',size=2)])])
+    est = onebodydensitymatrices(name='rdm',basis=sposet(name='virtual',type='bspline',size=3))
+    generated = generate_estimators_batched([est],wf_elem=wf)
+    assert generated.rdm.basis==['virtual']
+    assert 'virtual' in wf.sposet_builders.bspline.sposets
+    assert 'energy_matrix' not in generated.rdm
+
+
+def test_native_estimator_defaults_emit_supported_types():
+    for est,expected in [(structurefactor(kmax=2.5),'StructureFactor'),
+                         (energydensity(grid=[2,2,2]),'EnergyDensity')]:
+        est.incorporate_defaults()
+        root = ET.fromstring(est.write())
+        assert root.get('type')==expected
+        assert root.get('name')==expected

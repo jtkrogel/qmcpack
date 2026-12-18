@@ -2611,10 +2611,18 @@ class localenergy(QIxml):
 class energydensity(QIxml):
     tag = 'estimator'
     attributes  = ('type','name','dynamic','static','ion_points')
-    elements    = ('reference_points','spacegrid')
+    elements    = ('reference_points','spacegrid','measurement_grid')
+    parameters  = ('grid','dr','cell','corner','center','folding')
     identifier  = 'name'
-    write_types = obj(ion_points=yesno)
+    write_types = obj(ion_points=yesno,folding=yesno)
 #end class energydensity
+
+class measurement_grid(QIxml):
+    attributes = ('name','report','save_memory')
+    parameters = ('grid','dr','cell','corner','center','folding')
+    identifier = 'name'
+    write_types = obj(report=yesno,save_memory=yesno,folding=yesno)
+#end class measurement_grid
 
 class reference_points(QIxml):
     attributes = ('coord',)
@@ -2677,9 +2685,13 @@ class magnetizationdensity(QIxml):
 
 class structurefactor(QIxml):
     tag = 'estimator'
-    attributes  = ('type','name','report')
-    write_types = obj(report=yesno)
-    identifier  = 'name'
+    attributes = ('type','name','report','source','target','hdf5','writerho','writeionion','spin_resolved')
+    parameters = ('kmax','kpoints','include_k0')
+    write_types = obj(report=yesno,hdf5=yesno,writerho=yesno,writeionion=yesno,spin_resolved=yesno,include_k0=yesno)
+    identifier = 'name'
+
+    def init_from_xml(self,xml):
+        QIxml.init_from_xml(self,_canonical_attribute_parameters(xml,{'spin_resolved'}))
 #end class structurefactor
 
 class force(QIxml):
@@ -2766,11 +2778,40 @@ class momentum(QIxml): # legacy
     write_types = obj(hdf5=yesno)
 #end class momentum
 
+def _canonical_attribute_parameters(xml,names):
+    """Canonicalize estimator parameters whose native schema also accepts attributes."""
+    xml = deepcopy(xml)
+    names_object = Names()
+    for key in list(xml._elements.keys()):
+        if names_object.condense_name(key)!='parameter':
+            continue
+        nodes = xml._elements[key]
+        if not isinstance(nodes,(list,tuple)):
+            nodes = [nodes]
+        remaining = []
+        for node in nodes:
+            name = names_object.condense_name(node.name)
+            if name in names:
+                if name in xml._attributes:
+                    raise ValueError(f'Duplicate estimator parameter {name!r}')
+                xml._attributes[name] = node.text.strip()
+            else:
+                remaining.append(node)
+        if remaining:
+            xml._elements[key] = remaining
+        else:
+            del xml._elements[key]
+    return xml
+
+
 class momentumdistribution(QIxml): # batched
     tag = 'estimator'
-    attributes = ('type','name','grid','samples','hdf5','wavefunction','kmax','kmax0','kmax1','kmax2')
+    attributes = ('type','name','samples','kmax','kmax0','kmax1','kmax2','spin_resolved')
     identifier = 'name'
-    write_types = obj(hdf5=yesno)
+    write_types = obj(spin_resolved=yesno)
+
+    def init_from_xml(self,xml):
+        QIxml.init_from_xml(self,_canonical_attribute_parameters(xml,set(self.attributes)-{'type','name'}))
 #end class momentumdistribution
 
 class dm1b(QIxml): # legacy
@@ -2781,12 +2822,59 @@ class dm1b(QIxml): # legacy
     write_types = obj(energy_matrix=yesno,check_overlap=yesno,check_derivatives=yesno,acceptance_ratio=yesno,rstats=yesno,normalized=yesno,volume_normed=yesno)
 #end class dm1b
 
+class density_matrix_basis(QIxml):
+    # Internal child key differs from the shared `basis` parameter; XML remains native.
+    tag = 'basis'
+    attributes = ('species','sposets')
+    identifier = 'species'
+    collection_id = 'density_matrix_basis'
+#end class density_matrix_basis
+
+
 class onebodydensitymatrices(QIxml): # batched
-    tag         = 'estimator'
-    identifier  = 'type'
-    attributes  = ('type','name','reuse')#reuse is a temporary dummy keyword
-    parameters  = ('energy_matrix','basis_size','integrator','points','scale','basis','evaluator','center','check_overlap','check_derivatives','acceptance_ratio','rstats','normalized','volume_normed','samples')
-    write_types = obj(energy_matrix=yesno,check_overlap=yesno,check_derivatives=yesno,acceptance_ratio=yesno,rstats=yesno,normalized=yesno,volume_normed=yesno)
+    tag = 'estimator'
+    identifier = 'name'
+    attributes = ('type','name','reuse') # reuse is consumed during SPO-object generation
+    parameters = ('integrator','points','scale','basis','evaluator','center','corner','warmup','timestep',
+                  'use_drift','acceptance_ratio','rstats','normalized','volume_normed','samples','normalization_points')
+    elements = ('density_matrix_basis',)
+    write_types = obj(use_drift=yesno,acceptance_ratio=yesno,rstats=yesno,normalized=yesno,volume_normed=yesno)
+
+    def init_from_xml(self,xml):
+        xml = deepcopy(xml)
+        shared = None
+        for key in list(xml._elements.keys()):
+            if self.condense_name(key)=='basis':
+                children = xml._elements[key]
+                if not isinstance(children,(list,tuple)):
+                    children = [children]
+                if len(children)==1 and not children[0]._attributes:
+                    shared = param(children[0])
+                else:
+                    species = []
+                    for child in children:
+                        attrs = {self.condense_name(k):v for k,v in child._attributes.items()}
+                        if not attrs.get('species') or not attrs.get('sposets'):
+                            raise ValueError('1RDM basis children require species and sposets')
+                        species.append(attrs['species'])
+                    if len(set(species))!=len(species):
+                        raise ValueError('Duplicate 1RDM species basis')
+                    xml._elements['density_matrix_basis'] = children
+                del xml._elements[key]
+        QIxml.init_from_xml(self,xml)
+        if shared is not None:
+            if 'basis' in self:
+                raise ValueError('Duplicate shared 1RDM basis')
+            self.basis = shared
+        self._check_basis_conflict()
+
+    def _check_basis_conflict(self):
+        if 'basis' in self and ('species_bases' in self or 'density_matrix_basis' in self):
+            raise ValueError('Supply a shared 1RDM basis or species basis children')
+
+    def write(self,indent_level=0,pad='   ',*,first=False):
+        self._check_basis_conflict()
+        return QIxml.write(self,indent_level,pad,first=first)
 #end class onebodydensitymatrices
 
 
@@ -3162,7 +3250,7 @@ class gen(QIxml):
 classes = [   #standard classes
     simulation,project,application,random,qmcsystem,simulationcell,particleset,
     group,hamiltonian,constant,pseudopotential,coulomb,pseudo,mpc,chiesa,density,
-    localenergy,energydensity,spacegrid,origin,axis,wavefunction,
+    localenergy,energydensity,measurement_grid,spacegrid,origin,axis,wavefunction,
     determinantset,slaterdeterminant,basisset,grid,determinant,occupation,
     jastrow1,jastrow2,jastrow3,
     correlation,coefficients,loop,linear,cslinear,vmc,dmc,vmc_batch,dmc_batch,linear_batch,
@@ -3176,7 +3264,7 @@ classes = [   #standard classes
     nofk,mpc_est,flux,orbitalimages,distancetable,cpp,element,spline,setparams,
     backflow,transformation,cubicgrid,molecular_orbital_builder,cmc,sk,skall,gofr,
     host,date,user,rpa_jastrow,momentum,override_variational_parameters,
-    momentumdistribution,onebodydensitymatrices,estimators,rotated_sposet,
+    momentumdistribution,onebodydensitymatrices,density_matrix_basis,estimators,rotated_sposet,
     # afqmc classes
     afqmcinfo,walkerset,propagator,execute,back_propagation,onerdm
     ]
@@ -3200,6 +3288,8 @@ plurals = obj(
     pseudos         = 'pseudo',
     estimators      = 'estimator',
     spacegrids      = 'spacegrid',
+    measurement_grids = 'measurement_grid',
+    species_bases   = 'density_matrix_basis',
     axes            = 'axis',
     wavefunctions   = 'wavefunction',
     grids           = 'grid',
@@ -3391,6 +3481,8 @@ pressure.defaults.update(
 momentum.defaults.update(
     type='momentum'
     )
+structurefactor.defaults.update(type='StructureFactor',name='StructureFactor')
+energydensity.defaults.update(type='EnergyDensity',name='EnergyDensity',dynamic='e')
 momentumdistribution.defaults.update(
     type='MomentumDistribution',name='nofk'
     )
@@ -3399,7 +3491,7 @@ dm1b.defaults.update(
     evaluator='matrix',
     )
 onebodydensitymatrices.defaults.update(
-    type = 'OneBodyDensityMatrices',name='DensityMatrices',energy_matrix=False,
+    type = 'OneBodyDensityMatrices',name='DensityMatrices',
     evaluator='matrix',
     )
 
@@ -7203,9 +7295,23 @@ def generate_estimators_batched(estimators,
                 )
             raise TypeError(msg)
         elif isinstance(estimator,momentum):
+            if 'grid' in estimator or ('hdf5' in estimator and not boolmap.get(estimator.hdf5,estimator.hdf5)):
+                raise ValueError('Batched momentum requires reciprocal cutoffs and HDF output')
+            if 'wavefunction' in estimator and estimator.wavefunction!=wfname:
+                raise ValueError('Batched momentum uses the simulation wavefunction')
+            for key in ('hdf5','wavefunction'):
+                if key in estimator:
+                    del estimator[key]
             estimator.type = 'MomentumDistribution'
         elif isinstance(estimator,onebodydensitymatrices):
-            est = process_dm1b_estimator(estimator,wfname,wf_elem)
+            if 'basis' in estimator and isinstance(estimator.basis,sposet):
+                est = process_dm1b_estimator(estimator,wfname,wf_elem)
+            else:
+                # Existing SPO names and species mappings already identify their bases.
+                if 'reuse' in est:
+                    del est.reuse
+                est.incorporate_defaults()
+                est._check_basis_conflict()
         #end if
         if est is not None:
             ests.append(est)

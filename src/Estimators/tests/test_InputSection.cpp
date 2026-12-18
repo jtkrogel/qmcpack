@@ -17,10 +17,16 @@
 #include "Utilities/string_utils.h"
 #include "Utilities/ModernStringUtils.hpp"
 #include "EstimatorInput.h"
+#include "StructureFactorInput.h"
+#include "EnergyDensityInput.h"
+#include "MomentumDistributionInput.h"
+#include "OneBodyDensityMatricesInput.h"
 
 #include <stdio.h>
 #include <sstream>
 #include <map>
+#include <filesystem>
+#include <cstdlib>
 
 namespace qmcplusplus
 {
@@ -666,4 +672,54 @@ TEST_CASE("InputSection::Delegate", "[estimators]")
   CHECK_THROWS_AS(dti = DelegatingInput(cur), UniformCommunicateError);
 }
 
+
+// Export fixtures with the Nexus test_batched_estimator_inputs.py suite, then
+// explicitly run this hidden cross-language schema test with the same directory.
+TEST_CASE("Nexus native estimator XML is accepted by C++ inputs", "[.][native_input_roundtrip]")
+{
+  const char* directory = std::getenv("QMCPACK_ESTIMATOR_XML_CASES");
+  REQUIRE(directory != nullptr);
+  for (const auto& label : {"structure", "energy_top", "energy_multi", "momentum", "rdm_shared", "rdm_species"})
+  {
+    const auto path = std::filesystem::path(directory) / (std::string(label) + ".xml");
+    CAPTURE(path);
+    Libxml2Document doc;
+    REQUIRE(doc.parse(path.string()));
+    const auto node = doc.getRoot();
+    if (std::string(label) == "structure")
+    {
+      StructureFactorInput input(node);
+      REQUIRE(input.get_spin_resolved());
+      REQUIRE(input.get_kpoints().size() == 3);
+      CHECK(input.get_kpoints()[0][0] == 3);
+      CHECK(input.get_kpoints()[2][2] == -2);
+    }
+    else if (std::string(label).find("energy") == 0)
+    {
+      EnergyDensityInput input(node);
+      CHECK(input.usesDirectGrids());
+      CHECK(input.get_measurement_grids().size() == (std::string(label) == "energy_top" ? 1 : 2));
+    }
+    else if (std::string(label) == "momentum")
+    {
+      MomentumDistributionInput input(node);
+      CHECK(input.get_spin_resolved());
+      CHECK(input.get_samples() == 8);
+    }
+    else
+    {
+      OneBodyDensityMatricesInput input(node);
+      if (std::string(label) == "rdm_shared")
+      {
+        CHECK(input.get_basis_sets().size() == 2);
+        CHECK(input.get_warmup_samples() == 0);
+      }
+      else
+      {
+        CHECK(input.get_species_basis_sets().size() == 2);
+        CHECK(input.get_normalization_points() == 16);
+      }
+    }
+  }
+}
 } // namespace qmcplusplus

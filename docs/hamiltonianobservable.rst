@@ -1632,6 +1632,16 @@ records its SPO list and normalization factors; the root group records the
 integration measure, proposal, measurement cell and populations. Nexus retains
 different species dimensions and separates this metadata from block arrays.
 
+Nexus inputs use ``onebodydensitymatrices(...,species_bases=[
+density_matrix_basis(species='u',sposets='spo_up'),
+density_matrix_basis(species='d',sposets='spo_down')])`` for the native child
+form. A shared ``basis=['spo_up','spo_virtual']`` remains supported. Batched
+generation preserves supplied SPO names and named instances, while an SPO
+object can still request construction of an additional basis set. Direct energy
+grids use ``energydensity(...,measurement_grids=[measurement_grid(...)])`` or
+top-level geometry. These direct objects do not use the legacy energy-grid
+generator. Generated native XML is round-trip tested against the C++ parsers.
+
 Energy density estimator
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
