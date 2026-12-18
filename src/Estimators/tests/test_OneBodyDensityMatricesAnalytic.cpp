@@ -1587,7 +1587,8 @@ TEST_CASE("1RDM basis-first contraction preserves complex spin ratios", "[estima
       CHECK(estimator.get_data()[element] == Approx(expected).epsilon(tolerance).margin(tolerance));
       CHECK(estimator.get_data()[element+1] == Approx(0).margin(tolerance));
     }
-    CHECK(particles.spins == initial_spins);
+    for (int particle = 0; particle < particles.getTotalNum(); ++particle)
+      CHECK(particles.spins[particle] == initial_spins[particle]);
   }
 }
 #endif
