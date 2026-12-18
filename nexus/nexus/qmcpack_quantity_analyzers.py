@@ -445,6 +445,14 @@ class EnergyDensityAnalyzer(HDFAnalyzer):
         if name in data:
             hdfg = data[name]
             hdfg._remove_hidden(deep=False)
+            if 'backend' in hdfg:
+                backend = np.asarray(hdfg.backend).reshape(-1)[0]
+                if isinstance(backend,bytes):
+                    backend = backend.decode()
+                if backend == 'rectilinear':
+                    self._load_rectilinear(hdfg)
+                    del data[name]
+                    return
             self.data.update(**hdfg)
             del data[name]
         else:
@@ -453,7 +461,75 @@ class EnergyDensityAnalyzer(HDFAnalyzer):
     #end def load_data_local
 
 
+    def _load_rectilinear(self,hdfg):
+        hdfg._remove_hidden()
+        self.info.direct_rectilinear = True
+        self.metadata = obj()
+        for name,value in hdfg.items():
+            if name not in {'grids','outside','ions'}:
+                self.metadata[name] = value
+        self.metadata.grids = obj()
+        self.data.grids = HDFgroup()
+        for name,grid in hdfg.grids.items():
+            metadata = obj()
+            for key,value in grid.items():
+                if key not in {'value','outside'}:
+                    metadata[key] = value
+            self.metadata.grids[name] = metadata
+            channel = HDFgroup()
+            channel.value = grid.value
+            channel.outside = HDFgroup()
+            channel.outside.value = grid.outside
+            self.data.grids[name] = channel
+        for name in ('outside','ions'):
+            if name in hdfg:
+                self.data[name] = hdfg[name]
+        for group in self.data.values():
+            group._remove_hidden()
+    #end def _load_rectilinear
+
+
+    def _analyze_rectilinear(self):
+        nbe = QAanalyzer.method_info.nblocks_exclude
+        self.info.nblocks_exclude = nbe
+        def summarize(values,shape=None):
+            values = np.asarray(values)
+            if values.ndim < 2 or values.shape[-1] != 3 or len(values) <= nbe:
+                raise ValueError('invalid or empty rectilinear energy-density blocks')
+            result = obj()
+            fields = obj(W=values[...,0],T=values[...,1],V=values[...,2],
+                         E=values[...,1]+values[...,2])
+            for name,blocks in fields.items():
+                mean,variance,error,kappa = simstats(blocks[nbe:,...],dim=0)
+                if shape is not None:
+                    mean = np.asarray(mean).reshape(shape)
+                    variance = np.asarray(variance).reshape(shape)
+                    error = np.asarray(error).reshape(shape)
+                result[name] = obj(mean=mean,variance=variance,error=error,kappa=kappa)
+            return result
+        self.grids = obj()
+        for name,channel in self.data.grids.items():
+            metadata = self.metadata.grids[name]
+            shape = tuple(np.asarray(metadata.grid,dtype=int))
+            if len(shape) != 3 or np.prod(shape) != channel.value.shape[1]:
+                raise ValueError('energy-density measurement shape mismatch: '+name)
+            grid = summarize(channel.value,shape)
+            grid.metadata = metadata
+            # Sum each block before estimating errors, preserving voxel covariance.
+            grid.integral = summarize(channel.value.sum(axis=1))
+            grid.outside = summarize(channel.outside.value)
+            self.grids[name] = grid
+        self.outside = summarize(self.data.outside.value)
+        if 'ions' in self.data:
+            self.ions = summarize(self.data.ions.value)
+            self.ions.integral = summarize(self.data.ions.value.sum(axis=1))
+    #end def _analyze_rectilinear
+
+
     def analyze_local(self):
+        if 'direct_rectilinear' in self.info and self.info.direct_rectilinear:
+            self._analyze_rectilinear()
+            return
         nbe = QAanalyzer.method_info.nblocks_exclude
         self.info.nblocks_exclude = nbe
         data = self.data
@@ -1978,15 +2054,17 @@ class SpinDensityAnalyzer(DensityAnalyzerBase):
         hdata = data[name]
         hdata._remove_hidden()
         self.data = QAHDFdata()
-        self.metadata = obj()
+        metadata = obj()
         for key,value in hdata.items():
             if isinstance(value,HDFgroup) and 'value' in value:
                 self.data[key] = value
             else:
-                self.metadata[key] = value
+                metadata[key] = value
         del data[name]
-        if 'grid' in self.metadata:
-            g = np.asarray(self.metadata.grid, dtype=int)
+        if metadata:
+            self.metadata = metadata
+        if 'grid' in metadata:
+            g = np.asarray(metadata.grid, dtype=int)
         elif 'grid' in self.info.xml:
             g = self.info.xml.grid
         else:

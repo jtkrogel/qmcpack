@@ -5,7 +5,7 @@ import pytest
 from ..developer import obj
 from ..hdfreader import HDFgroup
 from ..qmcpack_analyzer_base import QAanalyzer
-from ..qmcpack_quantity_analyzers import StructureFactorAnalyzer
+from ..qmcpack_quantity_analyzers import EnergyDensityAnalyzer, StructureFactorAnalyzer
 
 
 def group(**fields):
@@ -42,3 +42,32 @@ def test_structure_factor_legacy_total_only():
     analyzer.load_data_local(source)
     assert set(analyzer.data.keys()) == {'total'}
     np.testing.assert_array_equal(analyzer.data.total.value, np.ones((3, 2)))
+
+
+def test_direct_energy_density_uses_plain_grid_fields_and_covariant_integrals(monkeypatch):
+    blocks = np.array([[[1.,2.,3.],[1.,4.,5.]],
+                       [[1.,3.,4.],[1.,5.,6.]],
+                       [[1.,4.,5.],[1.,6.,7.]]])
+    measured = group(value=blocks.copy(),outside=np.zeros((3,3)),
+                     grid=np.array([2,1,1]),cell=np.eye(3),corner=np.zeros(3),
+                     coordinate_frame='fixed Cartesian',reference_voxel_volume=0.5)
+    payload = group(backend='rectilinear',fields=np.array(['W','T','V']),
+                    grids=group(measured=measured),outside=group(value=np.zeros((3,3))),
+                    ions=group(value=np.array([[[1.,0.,10.]]]*3)),
+                    variables=group(nsamples=np.array([[2],[2],[2]],dtype=np.uint64)))
+    source = obj(energy=payload)
+    analyzer = EnergyDensityAnalyzer('energy')
+    monkeypatch.setattr(QAanalyzer, 'method_info', obj(nblocks_exclude=1))
+    analyzer.load_data_local(source)
+    assert not source
+    analyzer.analyze_local()
+    assert set(analyzer.grids.keys()) == {'measured'}
+    result = analyzer.grids.measured
+    np.testing.assert_allclose(result.W.mean, np.ones((2,1,1)))
+    np.testing.assert_allclose(result.E.mean.ravel(), [8.,12.])
+    assert result.integral.E.mean == 20.
+    assert result.integral.T.mean == 9.
+    assert analyzer.ions.integral.E.mean == 10.
+    assert result.metadata.reference_voxel_volume == 0.5
+    analyzer.data.normalize(2)
+    np.testing.assert_allclose(analyzer.data.grids.measured.value,blocks/2)

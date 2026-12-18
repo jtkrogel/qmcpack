@@ -1,207 +1,98 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-//
-// Copyright (c) 2025 QMCPACK developers.
-//
-// File developed by: Jaron T. Krogel, krogeljt@ornl.gov, Oak Ridge National Laboratory
-//                    Mark A. Berrill, berrillma@ornl.gov, Oak Ridge National Laboratory
-//                    Peter W. Doak, doakpw@ornl.gov, Oak Ridge National Laboratory
-//
-// Some code refactored from: QMCHamiltonian/EnergyDensityEstimator.h
+// Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
-
 #ifndef QMCPLUSPLUS_ESTIMATOR_ENERGY_DENSITY_H
 #define QMCPLUSPLUS_ESTIMATOR_ENERGY_DENSITY_H
-
 #include "OperatorEstBase.h"
-#include "OhmmsPETE/OhmmsMatrix.h"
-#include "NEReferencePoints.h"
-#include "NESpaceGrid.h"
 #include "EnergyDensityInput.h"
+#include "RectilinearGrid.h"
 #include <ParticleSetPool.h>
+#include <array>
 
 namespace qmcplusplus
 {
+template<typename T> class NESpaceGrid;
+namespace testing { class EnergyDensityAccess; }
+
+/** CPU energy-density consumer. Direct grids use plain affine geometry and
+ * contiguous W/T/V block arrays. Legacy input is isolated in LegacyBackend.
+ */
 class NEEnergyDensityEstimator : public OperatorEstBase
 {
 public:
-  using Real         = QMCTraits::RealType;
+  using Real = QMCTraits::RealType; // Hamiltonian listener evaluation precision
   using FullPrecReal = QMCTraits::FullPrecRealType;
-  using Point        = typename NEReferencePoints::Point;
-  using Points       = typename NEReferencePoints::Points;
-  using POLT         = PtclOnLatticeTraits;
-  using ParticlePos  = POLT::ParticlePos;
-  using PSPool       = typename ParticleSetPool::PoolType;
-
-  /** Constructor
-   *
-   *  \param[in] input        immutable parameters from user input
-   *  \param[in] pset_pool    global particle set pool object to allow arbitrarily named static pset to be used. (Necessary?)
-   *  \param[in] dl           datalocality tag for alternate memory management implementations. Currently EDE only implements
-   *                          crowd locality which duplicates the full estimator data object per crowd + 1 at ranks scope.
-   */
-  NEEnergyDensityEstimator(const EnergyDensityInput& input, const PSPool& PSP, DataLocality dl = DataLocality::crowd);
-  NEEnergyDensityEstimator(const NEEnergyDensityEstimator& ede, const DataLocality dl);
-
-private:
-  /** shared construction code
-   *  stateful setup from legacy.
-   * removed redundant turnOnPerParticleSK this is handled via the EstimatorManagerNew if listeners are detected through
-   * CoulombPBCAA{AB} which are the actual operators that need it.
-   * Although it is possible that our copies of the particle sets will need per particle structure factors I don't think
-   * they do. I think it is needed for the actual particle sets involved in walking.
-   */
-  void constructToReferencePoints(ParticleSet& pset_dynamic, const std::optional<ParticleSet>& pset_static);
-
-public:
-  /** @ingroup OperatorEstBase Overrides
-   *  should NESpaceGrid have anything to do with OperatorEstBase API?
-   *  @{
-   */
+  using ParticlePos = ParticleSet::ParticlePos;
+  using PSPool = ParticleSetPool::PoolType;
+  NEEnergyDensityEstimator(const EnergyDensityInput& input, const PSPool& pool,
+                           DataLocality locality = DataLocality::crowd);
+  NEEnergyDensityEstimator(const NEEnergyDensityEstimator& other, DataLocality locality);
   ~NEEnergyDensityEstimator() override;
-
-  /** Register listeners for energy values
-   */
-  void registerListeners(QMCHamiltonian& ham_leader) override;
-
-  ListenerVector<Real>::ReportingFunction getListener();
-
-  /** accumulate 1 or more walkers of EnergyDensity samples
-   */
-  void accumulate(const RefVector<MCPWalker>& walkers,
-                  const RefVector<ParticleSet>& psets,
-                  const RefVector<TrialWaveFunction>& wfns,
-                  const RefVector<QMCHamiltonian>& hams,
+  void registerListeners(QMCHamiltonian& leader) override;
+  ListenerVector<Real>::ReportingFunction getListener(CrowdEnergyValues<Real>& values);
+  void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
+                  const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecReal>& rng) override;
-
-  void evaluate(ParticleSet& pset, const MCPWalker& walker, const int walker_index);
-
-  /** Reduce across crowds
-   */
-  void collect(const RefVector<OperatorEstBase>& type_erased_operator_estimators) override;
-
-  void normalize(FullPrecReal invToWgt) override;
-
+  void evaluate(ParticleSet& particles, const MCPWalker& walker, int walker_index);
+  void collect(const RefVector<OperatorEstBase>& estimators) override;
+  void normalize(FullPrecReal inverse_weight) override;
   std::size_t getFullDataSize() const override;
-
   void packData(PooledData<FullPrecReal>& buffer) const override;
   void unpackData(PooledData<FullPrecReal>& buffer) override;
-
+  std::size_t getCounterDataSize() const override { return 1; }
+  void packCounters(Counters& values) const override { values[0] = sample_count_; }
+  void unpackCounters(const Counters& values) override { sample_count_ = values[0]; }
+  std::uint64_t getSampleCount() const { return sample_count_; }
   UPtr<OperatorEstBase> spawnCrowdClone() const override;
-
-  /** start block entry point
-   */
-  void startBlock(int steps) override;
-
-  /// @}
-
-  /** return lambda function to register as listener
-   *  the purpose of this function is to factor out the production of the lambda for unit testing
-   *  \param[out] values
-   */
-  ListenerVector<Real>::ReportingFunction getListener(CrowdEnergyValues<Real>& values);
-
-  const ParticleSet& getParticleSet(const PSPool& psetpool, const std::string& psname) const;
-
+  void startBlock(int) override {}
   void registerOperatorEstimator(hdf_archive& file) override;
-
   void write(hdf_archive& file) override;
-
+  using OperatorEstBase::zero;
   void zero() override;
-
-  RefVector<NESpaceGrid<Real>> getSpaceGrids();
-
-  RefVector<std::vector<QMCT::RealType>>& getExtraData();
+  RefVector<NESpaceGrid<FullPrecReal>> getSpaceGrids();
 
 private:
-  auto extractIonPositionsAndCharge(const ParticleSet& pset);
-
+  struct LegacyBackend;
+  struct DirectGrid
+  {
+    std::string name;
+    RectilinearGrid geometry;
+    Matrix<FullPrecReal> values;
+    Vector<FullPrecReal> outside;
+    RectilinearGrid::Bounds bounds;
+    std::vector<std::optional<std::size_t>> ion_bins;
+    std::array<std::size_t, 2> append{};
+    DirectGrid(const SpinDensityInput& input, const Lattice& simulation)
+        : name(input.get_name()), geometry(input, simulation), outside(3) {}
+    DirectGrid(const DirectGrid& other)
+        : name(other.name), geometry(other.geometry), values(other.values.rows(), 3), outside(3) {}
+  };
+  static const ParticleSet& getParticleSet(const PSPool& pool, const std::string& name);
+  void constructBackend();
+  void prepareGrids();
+  void deposit(const RectilinearGrid::Position& position, const std::array<FullPrecReal, 3>& values,
+               std::optional<int> static_ion = std::nullopt);
+  static void combineActiveReports(CrowdEnergyValues<Real>& reports,
+                                  std::vector<Vector<FullPrecReal>>& result,
+                                  std::size_t active_walkers, std::size_t particles);
   EnergyDensityInput input_;
-
-  CrowdEnergyValues<Real> kinetic_values_;
-  CrowdEnergyValues<Real> local_pot_values_;
-  CrowdEnergyValues<Real> local_ion_pot_values_;
-
-  /** @ingroup Working Space for accumulating values over energy category
-   *  meaning pot, kinetic etc.
-   * @{
-   */
-  std::vector<Vector<Real>> reduced_local_pot_values_;
-  std::vector<Vector<Real>> reduced_local_kinetic_values_;
-  std::vector<Vector<Real>> reduced_local_ion_pot_values_;
-  /// @}
   ParticleSet pset_dynamic_;
   std::optional<ParticleSet> pset_static_;
-  int dtable_index_ = -1;
-
-  int n_particles_{0};
-  int n_ions_{0};
-
-  UPtr<NEReferencePoints> ref_points_;
-
-  /// unboxed SpaceGridInputs for child and clone objects to refrence
-  std::vector<SpaceGridInput> spacegrid_inputs_;
-
-  /** EnergyDenstity quantities
-   *  legacy style enum into vector not ideal.
-   */
-  enum
-  {
-    W = 0,
-    T,
-    V,
-    N_EDVALS
-  };
-
-  /** @ingroup outside particles
-   *  for the EnergyDensity of particles falling outside any spacegrid
-   *  @{ */
-  /** in legacy the starting index into the collectibles buffer.
-   *  Maintained to use more legacy code without modificaiton in the short term.
-   *  In the long term its possible the entire way the grid data is structured in memory should be redesigned.
-   *
-   *  Right now we put the ed_values and ed_ion_values_ into the base class data_.
-   */
-  int outside_buffer_offset{0};
-  std::vector<bool> particles_outside_;
-  std::vector<bool> particles_outside_ions_;
-  /// @}
-
-  /// spacegrids are used to find which cell domain contains the Energy information of particles
-  UPtrVector<NESpaceGrid<Real>> spacegrids_;
-
-  /** @ingroup working variables reused for each walker
-   *  Do not use for persistent state.
-   *  @{ */
-
-  /// particle positions includes ion positions if pset_stat_ and !input_.get_ion_points()
-  ParticlePos r_work_;
-  /// ion positions if pset_static_ && input.get_ion_points_ are true
-  ParticlePos r_ion_work_;
-
-  /** preallocated value matrices
-   *  It seems like these should be local variables in evaluate,
-   *  but this is how it was done in legacy so just ported for now.
-   *  depending on these as state doesn't seem to be done now and shouldn't be.
-   */
-  Matrix<Real> ed_values_;
-  /// if input_.get_ion_points and pset_static_ then ion values end up here
-  Matrix<Real> ed_ion_values_;
-  /// @}
-
-  //number of samples accumulated
-  int nsamples_{0};
-
-  DataLocality data_locality_{DataLocality::crowd};
-
-  // //needed (temporarily) for chempot
-  // //ParticleSet should carry Zptcl so it doesn't have
-  // // to be computed everywhere from species
-  // std::vector<Real> Zptcl;
-  // ParticlePos Rptcl;
+  std::size_t dynamic_count_;
+  std::size_t ion_count_ = 0;
+  std::unique_ptr<LegacyBackend> legacy_;
+  std::vector<DirectGrid> direct_grids_;
+  Vector<FullPrecReal> outside_union_;
+  Matrix<FullPrecReal> ion_values_;
+  std::array<std::size_t, 3> append_positions_{};
+  std::uint64_t sample_count_ = 0;
+  bool ion_bins_valid_ = false;
+  Tensor<FullPrecReal, 3> cached_simulation_cell_;
+  CrowdEnergyValues<Real> kinetic_values_, local_pot_values_, local_ion_pot_values_;
+  std::vector<Vector<FullPrecReal>> reduced_kinetic_, reduced_potential_, reduced_ion_potential_;
+  friend class testing::EnergyDensityAccess;
 };
-
 } // namespace qmcplusplus
-
 #endif

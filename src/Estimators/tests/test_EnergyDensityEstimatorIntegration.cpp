@@ -19,6 +19,7 @@
 #include "PerParticleHamiltonianLogger.h"
 #include "EnergyDensityTest.h"
 #include "EnergyDensityEstimator.h"
+#include "NESpaceGrid.h"
 #include "EstimatorManagerInputTest.h"
 #include "EstimatorManagerInput.h"
 #include "EstimatorInputDelegates.h"

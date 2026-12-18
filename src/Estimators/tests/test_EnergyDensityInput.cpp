@@ -58,6 +58,7 @@ TEST_CASE("EnergyDensityInput::parseXML::axes", "[estimators]")
   auto sgis = edi.get_space_grid_inputs();
   auto rpts = edi.get_ref_points_input();
   CHECK(sgis.size() == 2);
+  CHECK(rpts.get_coord_form() == ReferencePointsInput::Coord::CARTESIAN);
 }
 
 TEST_CASE("EnergyDensityInput::default_reference_points", "[estimators]")
@@ -84,5 +85,26 @@ TEST_CASE("EnergyDensityInput::copy_construction", "[estimators]")
   EnergyDensityInput edi2(edi);
 }
 
+
+TEST_CASE("EnergyDensity direct input is distinct from legacy geometry", "[estimators][energy_direct]")
+{
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity'><parameter name='grid'>2 3 4</parameter></estimator>"));
+  EnergyDensityInput top(doc.getRoot());
+  CHECK(top.usesDirectGrids());
+  CHECK(top.get_measurement_grids().size() == 1);
+  CHECK(top.get_space_grid_inputs().empty());
+  for (const auto children : {
+      "<measurement_grid><parameter name='grid'>2 2 2</parameter></measurement_grid>",
+      "<measurement_grid name='.'><parameter name='grid'>2 2 2</parameter></measurement_grid>",
+      "<measurement_grid name='..'><parameter name='grid'>2 2 2</parameter></measurement_grid>",
+      "<measurement_grid name='a'><parameter name='grid'>2 2 2</parameter></measurement_grid><measurement_grid name='a'><parameter name='grid'>2 2 2</parameter></measurement_grid>",
+      "<parameter name='grid'>2 2 2</parameter><measurement_grid name='a'><parameter name='grid'>2 2 2</parameter></measurement_grid>",
+      "<parameter name='dr'>0 1 1</parameter>"})
+  {
+    REQUIRE(doc.parseFromString(std::string("<estimator type='EnergyDensity'>") + children + "</estimator>"));
+    CHECK_THROWS_AS(EnergyDensityInput(doc.getRoot()), UniformCommunicateError);
+  }
+}
 
 } // namespace qmcplusplus

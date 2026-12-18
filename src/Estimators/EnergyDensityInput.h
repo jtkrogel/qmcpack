@@ -15,10 +15,12 @@
 #include "InputSection.h"
 #include "ReferencePointsInput.h"
 #include "SpaceGridInput.h"
+#include "SpinDensityInput.h"
 
 namespace qmcplusplus
 {
 class NEEnergyDensityEstimator;
+std::any makeMeasurementGridInput(xmlNodePtr node, std::string& value_label);
 template<typename REAL>
 class NESpaceGrid;
 
@@ -45,20 +47,23 @@ public:
     {
       section_name = type_tag;
       attributes   = {"name", "dynamic", "static", "ion_points"};
-      parameters   = {"reference_points", "spacegrid"};
+      parameters   = {"reference_points", "spacegrid", "measurement_grid", "grid", "dr", "cell", "corner", "center", "folding"};
       strings      = {"name", "dynamic", "static"};
-      bools        = {"ion_points"};
-      delegates    = {"reference_points", "spacegrid"};
-      multiple     = {"spacegrid"};
-      required     = {"spacegrid"};
+      bools        = {"ion_points", "folding"};
+      positions    = {"grid", "dr", "corner", "center"};
+      multi_reals  = {"cell"};
+      delegates    = {"reference_points", "spacegrid", "measurement_grid"};
+      multiple     = {"spacegrid", "measurement_grid"};
       registerDelegate("reference_points", makeReferencePointsInput);
       registerDelegate("spacegrid", makeSpaceGridInput);
+      registerDelegate("measurement_grid", makeMeasurementGridInput);
     }
+    void checkParticularValidity() override;
     /** Here the delegate input object is registered */
     EnergyDensityInputSection(const EnergyDensityInputSection&) = default;
   };
 
-  using Real = QMCTraits::RealType;
+  using Real = QMCTraits::FullPrecRealType;
 
   EnergyDensityInput(const EnergyDensityInput&) = default;
   EnergyDensityInput(xmlNodePtr cur);
@@ -69,6 +74,8 @@ public:
   ReferencePointsInput get_ref_points_input() const { return ref_points_input_; }
   std::vector<SpaceGridInput> get_space_grid_inputs() const;
   const bool& get_ion_points() const { return ion_points_; }
+  const std::vector<SpinDensityInput>& get_measurement_grids() const { return measurement_grids_; }
+  bool usesDirectGrids() const { return !measurement_grids_.empty(); }
 
 private:
   std::string name_{type_tag};
@@ -79,6 +86,7 @@ private:
   bool ion_points_{false};
   EnergyDensityInputSection input_section_;
   ReferencePointsInput ref_points_input_;
+  std::vector<SpinDensityInput> measurement_grids_;
 };
 
 } // namespace qmcplusplus

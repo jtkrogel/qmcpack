@@ -508,7 +508,6 @@ void NESpaceGrid<REAL>::write(hdf_archive& file) const
       // std::cout << "data size: " << data_->size() << " : " << total << '\n';
       observable_helper_->write(expanded_data.data(), file);
     }
-    file.pop();
   }
   return;
 }

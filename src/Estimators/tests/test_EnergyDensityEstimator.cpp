@@ -15,6 +15,7 @@
 #include "Utilities/for_testing/Catch2Approx.h"
 
 #include "EnergyDensityEstimator.h"
+#include "NESpaceGrid.h"
 #include <iostream>
 #include "EstimatorTesting.h"
 #include "EnergyDensityTest.h"
@@ -56,7 +57,7 @@ TEST_CASE("NEEnergyDensityEstimator::Constructor", "[estimators]")
     PooledData<QMCTraits::FullPrecRealType> buffer;
     e_den_est.packData(buffer);
     REQUIRE(buffer.size() == e_den_est.getFullDataSize());
-    CHECK(buffer[buffer.size() - 1] == Approx(0.0));
+    CHECK(e_den_est.getSampleCount() == 0);
   }
 }
 
@@ -92,7 +93,7 @@ TEST_CASE("NEEnergyDensityEstimator::spawnCrowdClone", "[estimators]")
     PooledData<QMCTraits::FullPrecRealType> buffer;
     clone_e_den_est->packData(buffer);
     REQUIRE(buffer.size() == clone_e_den_est->getFullDataSize());
-    CHECK(buffer[buffer.size() - 1] == Approx(0.0));
+    CHECK(clone_e_den_est->getSampleCount() == 0);
   }
 }
 
@@ -161,12 +162,12 @@ TEST_CASE("NEEnergyDensityEstimator::AccumulateIntegration", "[estimators]")
   PooledData<QMCTraits::FullPrecRealType> buffer;
   e_den_est.packData(buffer);
   REQUIRE(buffer.size() == e_den_est.getFullDataSize());
-  CHECK(buffer[buffer.size() - 1] == Approx(4.0));
+  CHECK(e_den_est.getSampleCount() == 4);
 
   e_den_est.zero();
   buffer.clear();
   e_den_est.packData(buffer);
-  CHECK(buffer[buffer.size() - 1] == Approx(0.0));
+  CHECK(e_den_est.getSampleCount() == 0);
   app_log() << "wrote success\n";
 }
 

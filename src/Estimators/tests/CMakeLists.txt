@@ -75,6 +75,7 @@ set(SRCS
     test_SpaceGridInput.cpp
     test_NESpaceGrid.cpp
     test_EnergyDensityInput.cpp
+    test_EnergyDensityRectilinear.cpp
     test_EnergyDensityEstimator.cpp
     test_StructureFactorInput.cpp
     test_StructureFactorEstimator.cpp

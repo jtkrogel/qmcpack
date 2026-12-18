@@ -57,6 +57,6 @@ TEST_CASE("ReferencePointsInput::makeReferencePointsInput", "[estimators]")
   REQUIRE(doc.parseFromString(Input::xml[0]));
   xmlNodePtr node = doc.getRoot();
   makeReferencePointsInput(node, value_label);
-  CHECK(value_label == "referencepoints");
+  CHECK(value_label == "reference_points");
 }
 } // namespace qmcplusplus

@@ -1482,6 +1482,63 @@ Additional information:
   <estimator type="latticedeviation" name="latdev" hdf5="yes" per_xyz="yes"
     source="wf_center" sgroup="origin" target="e" tgroup="u"/>
 
+CPU batched rectilinear energy density
+--------------------------------------
+
+The CPU batched ``EnergyDensity`` estimator accepts direct uniform measurement
+cells using the same geometry as ``SpinDensity``::
+
+  <estimator type="EnergyDensity" name="energy_grid" dynamic="e" static="ion0">
+    <parameter name="grid">40 40 40</parameter>
+    <parameter name="cell">10 0 0 0 10 0 0 0 10</parameter>
+    <parameter name="corner">0 0 0</parameter>
+  </estimator>
+
+``dr`` can replace ``grid``, and ``center`` can replace ``corner``. An implicit
+cell follows the simulation lattice, with finite bounds on open axes. Fully
+open simulations require an explicit cell. A nonfolded explicit cell is fixed
+in Cartesian space. Explicit commensurate folding requires fully periodic
+boundary conditions and retains extensive supercell count and energy.
+
+For several independent grids, place the same parameters inside named
+``measurement_grid`` children. Top-level geometry, named children, and legacy
+``spacegrid`` definitions cannot be mixed. The direct runtime uses plain affine
+geometry and contiguous field arrays. Existing ``spacegrid`` input retains its
+separate compatibility backend, including spherical/cylindrical geometry.
+
+Every direct voxel contains weighted block means of ``W`` (particle count),
+``T`` (kinetic energy in Hartree), and ``V`` (potential energy in Hartree).
+The denominator includes every measured walker, including walkers outside a
+partial cell. With ``ion_points="no"``, static ions contribute count and their
+Hamiltonian energy partition to spatial grids. With ``ion_points="yes"``,
+ions accumulate only in a separate point field. Missing energy categories
+contribute zero. Electron/ion potential partitions are supplied by Hamiltonian
+listeners and are summed without duplication.
+
+Direct HDF datasets under the configured estimator name are:
+
+* ``grids/name/value``: ``(blocks, voxels, 3)`` W/T/V arrays, with C-order voxel
+  indexing from the recorded grid shape.
+* ``grids/name/outside``: each grid's independent outside W/T/V totals.
+* ``outside/value``: totals outside the union of all spatial grids.
+* ``ions/value``: ``(blocks, ions, 3)`` when point-ion output is requested.
+* ``variables/nsamples``: exact unsigned 64-bit measurement counts per block.
+
+Each grid records its shape, cell, corner, coordinate frame and reference voxel
+volume. Cell/corner metadata describe the geometry when the file is registered;
+reduced-coordinate grids co-move with later simulation-cell changes. Values
+are integrated voxel quantities. For fixed geometry, physical densities are
+obtained by dividing by voxel volume. Overlapping grids are independent
+measurements; conservation checks use one grid plus its outside and optional
+ion-point field, or a disjoint spatial partition plus union-outside totals.
+
+The Nexus analyzer exposes each direct grid's W/T/V/E statistics and computes
+spatial integrals for each block before estimating errors, preserving covariance
+between voxels. It reads direct geometry without invoking the legacy SpaceGrid
+analyzer. The compatibility backend retains its established ``spacegridN/value``
+paths and writes actual outside/point-ion block accumulators.
+
+
 Energy density estimator
 ~~~~~~~~~~~~~~~~~~~~~~~~
 

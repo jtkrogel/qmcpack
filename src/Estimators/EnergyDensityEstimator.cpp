@@ -1,463 +1,467 @@
-/////////////////////////////////////////////////////////////////////////////////////
+//////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-//
-// Copyright (c) 2025 QMCPACK developers.
-//
-// File developed by: Ye Luo, yeluo@anl.gov, Argonne National Laboratory
-//                    Jaron T. Krogel, krogeljt@ornl.gov, Oak Ridge National Laboratory
-//                    Mark A. Berrill, berrillma@ornl.gov, Oak Ridge National Laboratory
-//                    Peter W. Doak, doakpw@ornl.gov, Oak Ridge National Laboratory
-//
-// Some code refactored from: QMCHamiltonian/EnergyDensityEstimator.cpp
+// Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
-
-#include <OhmmsPETE/TinyVector.h>
 #include "EnergyDensityEstimator.h"
+#include "NEReferencePoints.h"
+#include "NESpaceGrid.h"
+#include <limits>
 
 namespace qmcplusplus
 {
-
-using Real = NEEnergyDensityEstimator::Real;
-
-struct PosCharge
+struct NEEnergyDensityEstimator::LegacyBackend
 {
-  NEEnergyDensityEstimator::ParticlePos r_ptcls;
-  std::vector<NEEnergyDensityEstimator::Real> z_ptcls;
+  std::vector<SpaceGridInput> inputs;
+  std::unique_ptr<NEReferencePoints> references;
+  UPtrVector<NESpaceGrid<FullPrecReal>> grids;
+  ParticlePos positions;
+  Matrix<FullPrecReal> particle_values;
+  std::vector<bool> outside, grid_outside;
+  LegacyBackend(const EnergyDensityInput& input, ParticleSet& dynamic, std::optional<ParticleSet>& ions)
+      : inputs(input.get_space_grid_inputs())
+  {
+    RefVector<ParticleSet> sources;
+    if (ions)
+      sources.emplace_back(*ions);
+    references = std::make_unique<NEReferencePoints>(input.get_ref_points_input(), dynamic, sources);
+    const std::size_t count = dynamic.getTotalNum() + (ions && !input.get_ion_points() ? ions->getTotalNum() : 0);
+    positions.resize(count);
+    particle_values.resize(count, 3);
+    outside.resize(count);
+    grid_outside.resize(count);
+    for (auto& geometry : inputs)
+      grids.push_back(std::make_unique<NESpaceGrid<FullPrecReal>>(geometry, references->get_points(), 3,
+                                 dynamic.getLattice().SuperCellEnum != SUPERCELL_OPEN));
+  }
 };
 
-auto NEEnergyDensityEstimator::extractIonPositionsAndCharge(const ParticleSet& pset)
+const ParticleSet& NEEnergyDensityEstimator::getParticleSet(const PSPool& pool, const std::string& name)
 {
-  const SpeciesSet& species(pset.getSpeciesSet());
-  int charge_index = species.findAttribute("charge");
-  int nspecies     = species.TotalNum;
-  int nps          = pset.getTotalNum();
-  std::vector<Real> z_spec;
-  z_spec.resize(nspecies);
-  std::vector<Real> z_ptcls;
-  z_ptcls.resize(nps);
-  for (int spec = 0; spec < nspecies; spec++)
-    z_spec[spec] = species(charge_index, spec);
-  for (int i = 0; i < nps; i++)
-    z_ptcls[i] = z_spec[pset.GroupID[i]];
-  ParticlePos r_ptcls;
-  r_ptcls.resize(pset.R.size());
-  for (int i = 0; i < pset.R.size(); i++)
-    r_ptcls[i] = pset.R[i];
-  if (pset.getLattice().SuperCellEnum != SUPERCELL_OPEN)
-    pset.applyMinimumImage(r_ptcls);
-  return PosCharge{r_ptcls, z_ptcls};
+  const auto found = pool.find(name);
+  if (found == pool.end())
+    throw UniformCommunicateError("EnergyDensity: particle set not found: " + name);
+  return *found->second;
 }
-
-NEEnergyDensityEstimator::NEEnergyDensityEstimator(const EnergyDensityInput& input,
-                                                   const PSPool& pset_pool,
-                                                   DataLocality data_locality)
-    : OperatorEstBase(data_locality, input.get_name(), std::string{EnergyDensityInput::type_tag}),
-      input_(input),
-      pset_dynamic_(getParticleSet(pset_pool, input.get_dynamic()))
+NEEnergyDensityEstimator::NEEnergyDensityEstimator(const EnergyDensityInput& input, const PSPool& pool,
+                                                   DataLocality locality)
+    : OperatorEstBase(locality, input.get_name(), std::string(EnergyDensityInput::type_tag)), input_(input),
+      pset_dynamic_(getParticleSet(pool, input.get_dynamic())), dynamic_count_(pset_dynamic_.getTotalNum()),
+      outside_union_(3)
 {
-  requires_listener_ = true;
-  my_name_           = input.get_name();
-  n_particles_       = pset_dynamic_.getTotalNum();
-  if (!(input_.get_static().empty()))
+  if (locality != DataLocality::crowd)
+    throw UniformCommunicateError("EnergyDensity: only crowd accumulation is supported");
+  if (!input.get_static().empty())
   {
-    pset_static_.emplace(getParticleSet(pset_pool, input.get_static()));
-    if (!input.get_ion_points())
-    {
-      n_ions_ = pset_static_->getTotalNum();
-      n_particles_ += n_ions_;
-    }
-    else
-    {
-      ed_ion_values_.resize(n_ions_, N_EDVALS);
-      r_ion_work_.resize(n_ions_, OHMMS_DIM);
-    }
+    pset_static_.emplace(getParticleSet(pool, input.get_static()));
+    ion_count_ = pset_static_->getTotalNum();
   }
-
-  constructToReferencePoints(pset_dynamic_, pset_static_);
-
-  bool periodic = pset_dynamic_.getLattice().SuperCellEnum != SUPERCELL_OPEN;
-
-  spacegrid_inputs_ = input.get_space_grid_inputs();
-  spacegrids_.reserve(spacegrid_inputs_.size());
-  for (int ig = 0; ig < spacegrid_inputs_.size(); ++ig)
-  {
-    spacegrids_.emplace_back(
-        std::make_unique<NESpaceGrid<Real>>(spacegrid_inputs_[ig], ref_points_->get_points(), N_EDVALS, periodic));
-  }
-}
-
-NEEnergyDensityEstimator::NEEnergyDensityEstimator(const NEEnergyDensityEstimator& ede, const DataLocality dl)
-    : OperatorEstBase(dl, ede.input_.get_name(), std::string{EnergyDensityInput::type_tag}),
-      input_(ede.input_),
-      pset_dynamic_(ede.pset_dynamic_),
-      pset_static_(ede.pset_static_),
-      n_particles_(ede.n_particles_),
-      n_ions_(ede.n_ions_),
-      spacegrid_inputs_(ede.spacegrid_inputs_)
-{
   requires_listener_ = true;
-  data_locality_     = dl;
+  constructBackend();
+}
+NEEnergyDensityEstimator::NEEnergyDensityEstimator(const NEEnergyDensityEstimator& other, DataLocality locality)
+    : OperatorEstBase(other), input_(other.input_), pset_dynamic_(other.pset_dynamic_), pset_static_(other.pset_static_),
+      dynamic_count_(other.dynamic_count_), ion_count_(other.ion_count_), outside_union_(3)
+{
+  data_locality_ = locality;
+  requires_listener_ = true;
+  if (other.legacy_)
+    legacy_ = std::make_unique<LegacyBackend>(input_, pset_dynamic_, pset_static_);
+  else
+    direct_grids_ = std::vector<DirectGrid>(other.direct_grids_);
+  if (input_.get_ion_points())
+    ion_values_.resize(ion_count_, 3);
+}
+NEEnergyDensityEstimator::~NEEnergyDensityEstimator() = default;
 
-  constructToReferencePoints(pset_dynamic_, pset_static_);
-
-  for (const auto& space_grid : ede.spacegrids_)
-    spacegrids_.emplace_back(std::make_unique<NESpaceGrid<Real>>(*space_grid));
+void NEEnergyDensityEstimator::constructBackend()
+{
+  if (input_.usesDirectGrids())
+  {
+    std::size_t projected = outside_union_.size() + (input_.get_ion_points() ? 3 * ion_count_ : 0);
+    const auto limit = static_cast<std::size_t>(std::numeric_limits<int>::max()) - 1;
+    if (projected >= limit)
+      throw UniformCommunicateError("EnergyDensity: ion data exceeds supported reduction size");
+    direct_grids_.reserve(input_.get_measurement_grids().size());
+    for (const auto& geometry : input_.get_measurement_grids())
+    {
+      direct_grids_.emplace_back(geometry, pset_dynamic_.getLattice());
+      const auto voxels = direct_grids_.back().geometry.parameters().npoints;
+      if (projected > limit - 3 || voxels > (limit - projected - 3) / 3)
+        throw UniformCommunicateError("EnergyDensity: grid arrays exceed supported reduction size");
+      projected += 3 * voxels + 3;
+    }
+    for (auto& grid : direct_grids_)
+      grid.values.resize(grid.geometry.parameters().npoints, 3);
+  }
+  else
+    legacy_ = std::make_unique<LegacyBackend>(input_, pset_dynamic_, pset_static_);
+  if (input_.get_ion_points())
+    ion_values_.resize(ion_count_, 3);
+  if (getFullDataSize() >= static_cast<std::size_t>(std::numeric_limits<int>::max()))
+    throw UniformCommunicateError("EnergyDensity: accumulated grid data exceeds supported reduction size");
 }
 
-void NEEnergyDensityEstimator::constructToReferencePoints(ParticleSet& pset_dynamic,
-                                                          const std::optional<ParticleSet>& pset_static)
+void NEEnergyDensityEstimator::registerListeners(QMCHamiltonian& leader)
 {
-  // Bringing a bunch of adhoc setup from legacy.
-  // removed redundant turnOnPerParticleSK this is handled via the EstimatorManagerNew if listeners are detected through
-  // CoulombPBCAA{AB} which are the actual operators that need it.
-  // Although it is possible that our copies of the particle sets will need per particle structure factors I don't think
-  // they do.
-
-  RefVector<ParticleSet> pset_refs;
-
+  ListenerVector<Real> kinetic("kinetic", getListener(kinetic_values_));
+  QMCHamiltonian::mw_registerKineticListener(leader, kinetic);
+  ListenerVector<Real> potential("potential", getListener(local_pot_values_));
+  QMCHamiltonian::mw_registerLocalPotentialListener(leader, potential);
   if (pset_static_)
   {
-    dtable_index_ = pset_dynamic_.addTable(pset_static_.value());
-    pset_refs.emplace_back(pset_static_.value());
-  }
-
-  r_work_.resize(n_particles_);
-  ed_values_.resize(n_particles_, N_EDVALS);
-
-  // right now this is only the case when pset_static_ && input.get_ion_points_ are true
-  if (n_ions_ > 0)
-  {
-    ed_ion_values_.resize(n_ions_, N_EDVALS);
-    r_ion_work_.resize(n_ions_, OHMMS_DIM);
-    for (int i = 0; i < n_ions_; ++i)
-      for (int d = 0; d < OHMMS_DIM; ++d)
-        r_ion_work_[i][d] = pset_static_->R[i][d];
-  }
-  data_.resize(N_EDVALS);
-  particles_outside_.resize(n_particles_, true);
-  particles_outside_ions_.resize(n_ions_, true);
-  ref_points_ = std::make_unique<NEReferencePoints>(input_.get_ref_points_input(), pset_dynamic_, pset_refs);
-}
-
-NEEnergyDensityEstimator::~NEEnergyDensityEstimator() {};
-
-void NEEnergyDensityEstimator::registerListeners(QMCHamiltonian& ham_leader)
-{
-  ListenerVector<Real> kinetic_listener("kinetic", getListener(kinetic_values_));
-  QMCHamiltonian::mw_registerKineticListener(ham_leader, kinetic_listener);
-  ListenerVector<Real> potential_listener("potential", getListener(local_pot_values_));
-  QMCHamiltonian::mw_registerLocalPotentialListener(ham_leader, potential_listener);
-  if (pset_static_)
-  {
-    ListenerVector<Real> ion_potential_listener("potential", getListener(local_ion_pot_values_));
-    QMCHamiltonian::mw_registerLocalIonPotentialListener(ham_leader, ion_potential_listener);
+    ListenerVector<Real> ions("potential", getListener(local_ion_pot_values_));
+    QMCHamiltonian::mw_registerLocalIonPotentialListener(leader, ions);
   }
 }
-
-/** This function collects the per particle energies.
- *  right now these are indentified by a string for each type.  This could be optimized but
- *  could also be an insiginificant cost versus the frequently large number of values handled.
- *  The values themselves are a vector of size particle_num.
- */
-ListenerVector<QMCTraits::RealType>::ReportingFunction NEEnergyDensityEstimator::getListener(
-    CrowdEnergyValues<Real>& local_values)
+ListenerVector<NEEnergyDensityEstimator::Real>::ReportingFunction NEEnergyDensityEstimator::getListener(
+    CrowdEnergyValues<Real>& values)
 {
-  return [&local_values](const int walker_index, const std::string& name, const Vector<Real>& inputV) {
-    if (local_values.find(name) == local_values.end())
-      local_values[name] = {};
-    if (walker_index >= local_values[name].size())
-      local_values[name].resize(walker_index + 1);
-    local_values[name][walker_index] = inputV;
+  return [&values](int walker, const std::string& component, const Vector<Real>& report) {
+    if (walker < 0)
+      throw UniformCommunicateError("EnergyDensity: negative listener walker index");
+    auto& rows = values[component];
+    if (rows.size() <= static_cast<std::size_t>(walker))
+      rows.resize(walker + 1);
+    rows[walker] = report;
   };
 }
-
-const ParticleSet& NEEnergyDensityEstimator::getParticleSet(const PSPool& psetpool, const std::string& psname) const
+void NEEnergyDensityEstimator::combineActiveReports(CrowdEnergyValues<Real>& reports,
+    std::vector<Vector<FullPrecReal>>& result, std::size_t active, std::size_t particles)
 {
-  auto pset_iter(psetpool.find(psname));
-  if (pset_iter == psetpool.end())
-    throw UniformCommunicateError("Particle set pool does not contain \"" + psname +
-                                  "\" so NEEnergyDensityEstimator::get_particleset fails!");
-  return *(pset_iter->second.get());
+  if (result.size() < active)
+    result.resize(active);
+  for (std::size_t walker = 0; walker < active; ++walker)
+  {
+    result[walker].resize(particles);
+    std::fill(result[walker].begin(), result[walker].end(), 0);
+  }
+  for (auto& [name, rows] : reports)
+  {
+    const bool present = std::any_of(rows.begin(), rows.begin() + std::min(active, rows.size()),
+                                  [](const auto& row) { return row.size() != 0; });
+    if (present)
+    {
+      if (rows.size() < active)
+        throw UniformCommunicateError("EnergyDensity: incomplete active-walker reports from " + name);
+      for (std::size_t walker = 0; walker < active; ++walker)
+      {
+        if (rows[walker].size() != particles)
+          throw UniformCommunicateError("EnergyDensity: wrong particle count in active report from " + name);
+        for (std::size_t particle = 0; particle < particles; ++particle)
+          result[walker][particle] += rows[walker][particle];
+      }
+    }
+    // Preserve capacity while invalidating consumed and inactive rows.
+    for (auto& row : rows)
+      row.resize(0);
+  }
+}
+void NEEnergyDensityEstimator::prepareGrids()
+{
+  bool changed = !ion_bins_valid_;
+  const auto& simulation = pset_dynamic_.getLattice();
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j)
+      changed = changed || cached_simulation_cell_(i, j) != simulation.R(i, j);
+  for (auto& grid : direct_grids_)
+  {
+    grid.bounds = grid.geometry.makeBounds();
+    if (changed && pset_static_ && !input_.get_ion_points())
+    {
+      grid.ion_bins.resize(ion_count_);
+      for (std::size_t ion = 0; ion < ion_count_; ++ion)
+        grid.ion_bins[ion] = grid.geometry.index(RectilinearGrid::Position(pset_static_->R[ion]), grid.bounds);
+    }
+  }
+  cached_simulation_cell_ = simulation.R;
+  ion_bins_valid_ = true;
+}
+void NEEnergyDensityEstimator::accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
+    const RefVector<TrialWaveFunction>&, const RefVector<QMCHamiltonian>&, RandomBase<FullPrecReal>&)
+{
+  if (walkers.size() != psets.size())
+    throw UniformCommunicateError("EnergyDensity: walker and particle-set counts differ");
+  combineActiveReports(kinetic_values_, reduced_kinetic_, walkers.size(), dynamic_count_);
+  combineActiveReports(local_pot_values_, reduced_potential_, walkers.size(), dynamic_count_);
+  combineActiveReports(local_ion_pot_values_, reduced_ion_potential_, walkers.size(), ion_count_);
+  if (!legacy_)
+    prepareGrids();
+  for (std::size_t walker = 0; walker < walkers.size(); ++walker)
+  {
+    if (psets[walker].get().getTotalNum() != dynamic_count_)
+      throw UniformCommunicateError("EnergyDensity: dynamic particle population changed");
+    for (int i = 0; i < 3; ++i)
+      for (int j = 0; j < 3; ++j)
+        if (psets[walker].get().getLattice().R(i, j) != pset_dynamic_.getLattice().R(i, j))
+          throw UniformCommunicateError("EnergyDensity: walker simulation cell differs from configured dynamic set");
+    evaluate(psets[walker], walkers[walker], walker);
+    walkers_weight_ += walkers[walker].get().Weight;
+    ++sample_count_;
+  }
+}
+void NEEnergyDensityEstimator::deposit(const RectilinearGrid::Position& position,
+    const std::array<FullPrecReal, 3>& values, std::optional<int> static_ion)
+{
+  bool inside_any = false;
+  for (auto& grid : direct_grids_)
+  {
+    const auto point = static_ion ? grid.ion_bins[*static_ion] : grid.geometry.index(position, grid.bounds);
+    if (point)
+    {
+      inside_any = true;
+      for (int field = 0; field < 3; ++field)
+        grid.values(*point, field) += values[field];
+    }
+    else
+      for (int field = 0; field < 3; ++field)
+        grid.outside[field] += values[field];
+  }
+  if (!inside_any)
+    for (int field = 0; field < 3; ++field)
+      outside_union_[field] += values[field];
+}
+void NEEnergyDensityEstimator::evaluate(ParticleSet& particles, const MCPWalker& walker, int walker_index)
+{
+  const FullPrecReal weight = walker.Weight;
+  auto dynamic_values = [&](std::size_t particle) {
+    return std::array<FullPrecReal, 3>{{weight, weight * reduced_kinetic_[walker_index][particle],
+                                             weight * reduced_potential_[walker_index][particle]}};
+  };
+  auto static_values = [&](std::size_t ion) {
+    return std::array<FullPrecReal, 3>{{weight, 0, weight * reduced_ion_potential_[walker_index][ion]}};
+  };
+  if (!legacy_)
+  {
+    for (std::size_t particle = 0; particle < dynamic_count_; ++particle)
+      deposit(RectilinearGrid::Position(particles.R[particle]), dynamic_values(particle));
+    if (!input_.get_ion_points() && pset_static_)
+      for (std::size_t ion = 0; ion < ion_count_; ++ion)
+        deposit(RectilinearGrid::Position(pset_static_->R[ion]), static_values(ion), ion);
+  }
+  else
+  {
+    for (std::size_t particle = 0; particle < dynamic_count_; ++particle)
+    {
+      legacy_->positions[particle] = particles.R[particle];
+      const auto values = dynamic_values(particle);
+      std::copy(values.begin(), values.end(), legacy_->particle_values[particle]);
+    }
+    if (!input_.get_ion_points() && pset_static_)
+      for (std::size_t ion = 0; ion < ion_count_; ++ion)
+      {
+        const auto row = dynamic_count_ + ion;
+        legacy_->positions[row] = pset_static_->R[ion];
+        const auto values = static_values(ion);
+        std::copy(values.begin(), values.end(), legacy_->particle_values[row]);
+      }
+    if (particles.getLattice().SuperCellEnum != SUPERCELL_OPEN)
+      particles.applyMinimumImage(legacy_->positions);
+    std::fill(legacy_->outside.begin(), legacy_->outside.end(), true);
+    for (auto& grid : legacy_->grids)
+    {
+      grid->accumulate(legacy_->positions, legacy_->particle_values, legacy_->grid_outside);
+      for (std::size_t particle = 0; particle < legacy_->outside.size(); ++particle)
+        legacy_->outside[particle] = legacy_->outside[particle] && legacy_->grid_outside[particle];
+    }
+    for (std::size_t particle = 0; particle < legacy_->outside.size(); ++particle)
+      if (legacy_->outside[particle])
+        for (int field = 0; field < 3; ++field)
+          outside_union_[field] += legacy_->particle_values(particle, field);
+  }
+  if (input_.get_ion_points())
+    for (std::size_t ion = 0; ion < ion_count_; ++ion)
+    {
+      const auto values = static_values(ion);
+      for (int field = 0; field < 3; ++field)
+        ion_values_(ion, field) += values[field];
+    }
 }
 
 std::size_t NEEnergyDensityEstimator::getFullDataSize() const
 {
-  std::size_t size = OperatorEstBase::get_data().size();
-  for (const UPtr<NESpaceGrid<Real>>& grid : spacegrids_)
-    size += grid->getDataVector().size();
-  size += 1; // for nsamples;
+  std::size_t size = outside_union_.size() + ion_values_.size();
+  for (const auto& grid : direct_grids_)
+    size += grid.values.size() + grid.outside.size();
+  if (legacy_)
+    for (const auto& grid : legacy_->grids)
+      size += grid->getDataVector().size();
   return size;
 }
-
 void NEEnergyDensityEstimator::packData(PooledData<FullPrecReal>& buffer) const
 {
-  OperatorEstBase::packData(buffer);
-  for (auto& grid : spacegrids_)
-    buffer.add(grid->getDataVector().begin(), grid->getDataVector().end());
-  buffer.add(nsamples_);
+  buffer.add(outside_union_.begin(), outside_union_.end());
+  buffer.add(ion_values_.begin(), ion_values_.end());
+  for (const auto& grid : direct_grids_)
+  {
+    buffer.add(grid.values.begin(), grid.values.end());
+    buffer.add(grid.outside.begin(), grid.outside.end());
+  }
+  if (legacy_)
+    for (const auto& grid : legacy_->grids)
+      buffer.add(grid->getDataVector().begin(), grid->getDataVector().end());
 }
-
 void NEEnergyDensityEstimator::unpackData(PooledData<FullPrecReal>& buffer)
 {
-  OperatorEstBase::unpackData(buffer);
-  for (auto& grid : spacegrids_)
-    buffer.get(grid->getDataVector().begin(), grid->getDataVector().end());
-  buffer.get(nsamples_);
+  buffer.get(outside_union_.begin(), outside_union_.end());
+  buffer.get(ion_values_.begin(), ion_values_.end());
+  for (auto& grid : direct_grids_)
+  {
+    buffer.get(grid.values.begin(), grid.values.end());
+    buffer.get(grid.outside.begin(), grid.outside.end());
+  }
+  if (legacy_)
+    for (auto& grid : legacy_->grids)
+      buffer.get(grid->getDataVector().begin(), grid->getDataVector().end());
 }
-
-// void NEEnergyDensityEstimator::unpackData(std::vector<Real>& operator_receive_buffer)
-// {
-
-// }
-
-void NEEnergyDensityEstimator::accumulate(const RefVector<MCPWalker>& walkers,
-                                          const RefVector<ParticleSet>& psets,
-                                          const RefVector<TrialWaveFunction>& wfns,
-                                          const RefVector<QMCHamiltonian>& hams,
-                                          RandomBase<FullPrecReal>& rng)
+void NEEnergyDensityEstimator::collect(const RefVector<OperatorEstBase>& estimators)
 {
-  // Variable population is possible during DMC.
-  reduced_local_kinetic_values_.resize(walkers.size());
-  reduced_local_pot_values_.resize(walkers.size());
-  reduced_local_ion_pot_values_.resize(walkers.size());
-
-  // Depending on Hamiltonian setup one or more of these values could be absent.
-  if (!local_pot_values_.empty())
-    combinePerParticleEnergies(local_pot_values_, reduced_local_pot_values_);
-  if (!kinetic_values_.empty())
-    combinePerParticleEnergies(kinetic_values_, reduced_local_kinetic_values_);
-  if (pset_static_)
+  for (OperatorEstBase& erased : estimators)
   {
-    if (!local_ion_pot_values_.empty())
-      combinePerParticleEnergies(local_ion_pot_values_, reduced_local_ion_pot_values_);
+    const auto& crowd = dynamic_cast<NEEnergyDensityEstimator&>(erased);
+    outside_union_ += crowd.outside_union_;
+    ion_values_ += crowd.ion_values_;
+    for (std::size_t i = 0; i < direct_grids_.size(); ++i)
+    {
+      direct_grids_[i].values += crowd.direct_grids_[i].values;
+      direct_grids_[i].outside += crowd.direct_grids_[i].outside;
+    }
+    if (legacy_)
+      for (std::size_t i = 0; i < legacy_->grids.size(); ++i)
+      {
+        auto& destination = legacy_->grids[i]->getDataVector();
+        const auto& source = crowd.legacy_->grids[i]->getDataVector();
+        for (std::size_t element = 0; element < destination.size(); ++element)
+          destination[element] += source[element];
+      }
+    walkers_weight_ += crowd.walkers_weight_;
+    sample_count_ += crowd.sample_count_;
   }
-  for (int iw = 0; iw < walkers.size(); ++iw)
-  {
-    walkers_weight_ += walkers[iw].get().Weight;
-    evaluate(psets[iw], walkers[iw], iw);
-  }
-  auto zero_reduced_values = [](auto& reduced_values) {
-    for (auto& walker_values : reduced_values)
-      std::fill(walker_values.begin(), walker_values.end(), 0.0);
-  };
-  zero_reduced_values(reduced_local_kinetic_values_);
-  zero_reduced_values(reduced_local_pot_values_);
-  zero_reduced_values(reduced_local_ion_pot_values_);
 }
-
-void NEEnergyDensityEstimator::evaluate(ParticleSet& pset, const MCPWalker& walker, const int walker_index)
+void NEEnergyDensityEstimator::normalize(FullPrecReal inverse_weight)
 {
-  //Collect positions from ParticleSets
-  int p_count = 0;
+  outside_union_ *= inverse_weight;
+  ion_values_ *= inverse_weight;
+  for (auto& grid : direct_grids_)
   {
-    const ParticlePos& r_target = pset.R;
-    for (int i = 0; i < r_target.size(); i++)
-    {
-      r_work_[p_count] = r_target[i];
-      ++p_count;
-    }
+    grid.values *= inverse_weight;
+    grid.outside *= inverse_weight;
   }
-  if (pset_static_ && !input_.get_ion_points())
-  {
-    const ParticlePos& r_static = pset_static_->R;
-    for (int i = 0; i < r_static.size(); i++)
-    {
-      r_work_[p_count] = r_static[i];
-      ++p_count;
-    }
-  }
-
-  if (pset.getLattice().SuperCellEnum != SUPERCELL_OPEN)
-    pset.applyMinimumImage(r_work_);
-  //Convert information accumulated in ParticleSets into EnergyDensity quantities
-  Real weight = walker.Weight;
-  p_count     = 0;
-  {
-    const auto& Ts = reduced_local_kinetic_values_[walker_index];
-    const auto& Vd = reduced_local_pot_values_[walker_index];
-    for (int i = 0; i < pset.getTotalNum(); i++)
-    {
-      ed_values_(p_count, W) = weight;
-      ed_values_(p_count, T) = weight * Ts[i];
-      ed_values_(p_count, V) = weight * Vd[i];
-      ++p_count;
-    }
-  }
-  if (pset_static_)
-  {
-    const ParticleSet& Ps = *pset_static_;
-    auto& Vs              = reduced_local_ion_pot_values_[walker_index];
-    if (!input_.get_ion_points())
-    {
-      // If there are no potentials involving ions only Vs will be
-      // empty.
-      for (auto ion_value : Vs)
-      {
-        ed_values_(p_count, W) = weight;
-        ed_values_(p_count, T) = 0.0;
-        ed_values_(p_count, V) = weight * ion_value;
-        ++p_count;
-      }
-    }
-    else
-    {
-      int ion_index{0};
-      for (auto ion_value : Vs)
-      {
-        ed_ion_values_(ion_index, W) = weight;
-        ed_ion_values_(ion_index, T) = 0.0;
-        ed_ion_values_(ion_index, V) = weight * ion_value;
-        ++ion_index;
-      }
-    }
-  }
-  //Accumulate energy density in spacegrids
-  //const auto& dtab(pset.getDistTableAB(dtable_index_));
-  fill(particles_outside_.begin(), particles_outside_.end(), true);
-  for (int i = 0; i < spacegrids_.size(); i++)
-  {
-    NESpaceGrid<Real>& sg = *(spacegrids_[i]);
-    sg.accumulate(r_work_, ed_values_, particles_outside_); //, dtab);
-  }
-
-  if (pset_static_ && input_.get_ion_points())
-  {
-    //
-    fill(particles_outside_ions_.begin(), particles_outside_ions_.end(), true);
-    for (int i = 0; i < spacegrids_.size(); i++)
-    {
-      NESpaceGrid<Real>& sg = *(spacegrids_[i]);
-      sg.accumulate(r_ion_work_, ed_ion_values_, particles_outside_ions_);
-    }
-  }
-
-  //Accumulate energy density of particles outside any spacegrid
-  int bi, v;
-  const int bimax = outside_buffer_offset + N_EDVALS;
-  for (int p = 0; p < particles_outside_.size(); p++)
-  {
-    if (particles_outside_[p])
-    {
-      for (bi = outside_buffer_offset, v = 0; bi < bimax; bi++, v++)
-      {
-        data_[bi] += ed_values_(p, v);
-      }
-    }
-  }
-  if (input_.get_ion_points())
-  {
-    // Accumulate energy density for ions at a point field
-    bi = outside_buffer_offset + N_EDVALS;
-    for (int i = 0; i < n_ions_; i++)
-      for (v = 0; v < N_EDVALS; v++, bi++)
-      {
-        data_[bi] += ed_ion_values_(i, v);
-      }
-  }
-  ++nsamples_;
+  if (legacy_)
+    for (auto& grid : legacy_->grids)
+      grid->normalize(inverse_weight);
 }
-
-void NEEnergyDensityEstimator::collect(const RefVector<OperatorEstBase>& type_erased_operator_estimators)
+void NEEnergyDensityEstimator::zero()
 {
-  int num_crowds = type_erased_operator_estimators.size();
-  for (int ig = 0; ig < spacegrids_.size(); ++ig)
+  OperatorEstBase::zero();
+  outside_union_ = 0;
+  ion_values_ = 0;
+  sample_count_ = 0;
+  for (auto& grid : direct_grids_)
   {
-    RefVector<NESpaceGrid<Real>> crowd_grids;
-    crowd_grids.reserve(num_crowds);
-    for (OperatorEstBase& crowd_oeb : type_erased_operator_estimators)
-    {
-      NEEnergyDensityEstimator& crowd_ede = dynamic_cast<NEEnergyDensityEstimator&>(crowd_oeb);
-      NESpaceGrid<Real>& grid_ref         = *(crowd_ede.spacegrids_[ig]);
-      crowd_grids.push_back(grid_ref);
-      //nsamples += grid_ref.samples;
-    }
-    NESpaceGrid<Real>::collect(*(spacegrids_[ig]), crowd_grids);
+    grid.values = 0;
+    grid.outside = 0;
   }
-  OperatorEstBase::collect(type_erased_operator_estimators);
+  if (legacy_)
+    for (auto& grid : legacy_->grids)
+      grid->zero();
+}
+UPtr<OperatorEstBase> NEEnergyDensityEstimator::spawnCrowdClone() const
+{
+  return std::make_unique<NEEnergyDensityEstimator>(*this, data_locality_);
+}
+RefVector<NESpaceGrid<NEEnergyDensityEstimator::FullPrecReal>> NEEnergyDensityEstimator::getSpaceGrids()
+{
+  return legacy_ ? convertUPtrToRefVector(legacy_->grids) : RefVector<NESpaceGrid<FullPrecReal>>{};
 }
 
 void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
 {
-  hdf_path hdf_name{my_name_};
-
-  hdf_path path_variables = hdf_name / std::string_view("variables");
-  file.push(path_variables, true);
-  file.write(n_particles_, "nparticles");
-  auto nspacegrids = input_.get_space_grid_inputs().size();
-  file.write(nspacegrids, "nspacegrids");
-  file.write(nsamples_, "nsamples");
-
-  if (input_.get_ion_points())
+  append_positions_.fill(0);
+  file.push(my_name_, true);
+  std::string backend = legacy_ ? "spacegrid_compatibility" : "rectilinear";
+  std::vector<std::string> fields{"W", "T", "V"};
+  std::string normalization = "weighted mean per voxel: W=count, T=kinetic Hartree, V=potential Hartree; folded fields remain extensive";
+  file.write(backend, "backend");
+  file.write(fields, "fields");
+  file.write(normalization, "normalization");
+  file.push("variables", true);
+  auto particles = dynamic_count_ + (input_.get_ion_points() ? 0 : ion_count_);
+  auto grids = legacy_ ? legacy_->grids.size() : direct_grids_.size();
+  file.write(particles, "nparticles");
+  file.write(ion_count_, "nions");
+  file.write(grids, "nspacegrids");
+  if (pset_static_)
   {
-    file.write(n_ions_, "nions");
+    Matrix<FullPrecReal> positions(ion_count_, 3);
+    for (std::size_t ion = 0; ion < ion_count_; ++ion)
+      for (int d = 0; d < 3; ++d)
+        positions(ion, d) = pset_static_->R[ion][d];
+    file.write(positions, "ion_positions");
   }
   file.pop();
-
-  file.push(hdf_name);
-
-  ref_points_->write(file);
-
-  h5desc_.emplace_back(hdf_name / "outside");
-  auto& ohOutside = h5desc_.back();
-  std::vector<int> ng(1);
-  ng[0] = N_EDVALS;
-  ohOutside.set_dimensions(ng, outside_buffer_offset);
-  for (int i = 0; i < spacegrids_.size(); i++)
-    spacegrids_[i]->registerGrid(file, i);
-
+  if (legacy_)
+  {
+    legacy_->references->write(file);
+    for (std::size_t i = 0; i < legacy_->grids.size(); ++i)
+      legacy_->grids[i]->registerGrid(file, i);
+  }
+  else
+  {
+    file.push("grids", true);
+    for (auto& grid : direct_grids_)
+    {
+      grid.append.fill(0);
+      file.push(grid.name, true);
+      auto cell = grid.geometry.lattice();
+      auto corner = grid.geometry.corner();
+      auto shape = grid.geometry.parameters().grid;
+      std::string frame = grid.geometry.hasCustomCell() && !grid.geometry.isFolded() ? "fixed Cartesian" : "simulation reduced coordinates";
+      std::string role = "cell and corner are the reference geometry at registration; reduced-coordinate bins co-move with simulation-cell changes";
+      const FullPrecReal voxel_volume = std::abs(cell.Volume) / grid.geometry.parameters().npoints;
+      file.write(cell.R, "cell");
+      file.write(corner, "corner");
+      file.write(shape, "grid");
+      file.write(frame, "coordinate_frame");
+      file.write(role, "geometry_role");
+      file.write(voxel_volume, "reference_voxel_volume");
+      file.pop();
+    }
+    file.pop();
+  }
   file.pop();
 }
-
 void NEEnergyDensityEstimator::write(hdf_archive& file)
 {
-  hdf_path hdf_name{my_name_};
-  file.push(hdf_name);
-  file.write(particles_outside_, "outside");
-  for (int i = 0; i < spacegrids_.size(); i++)
-    spacegrids_[i]->write(file);
-  if (input_.get_ion_points())
-    file.write(ed_ion_values_, "ions");
+  file.push(my_name_);
+  file.push("outside", true);
+  append_positions_[0] = file.append(outside_union_, "value", append_positions_[0]);
+  file.pop();
+  if (ion_values_.size())
+  {
+    file.push("ions", true);
+    append_positions_[1] = file.append(ion_values_, "value", append_positions_[1]);
+    file.pop();
+  }
+  file.push("variables");
+  std::vector<std::uint64_t> count{sample_count_};
+  append_positions_[2] = file.append(count, "nsamples", append_positions_[2]);
+  file.pop();
+  if (legacy_)
+    for (auto& grid : legacy_->grids)
+      grid->write(file);
+  else
+  {
+    file.push("grids");
+    for (auto& grid : direct_grids_)
+    {
+      file.push(grid.name);
+      grid.append[0] = file.append(grid.values, "value", grid.append[0]);
+      grid.append[1] = file.append(grid.outside, "outside", grid.append[1]);
+      file.pop();
+    }
+    file.pop();
+  }
   file.pop();
 }
-
-void NEEnergyDensityEstimator::zero()
-{
-  OperatorEstBase::zero();
-  for (auto& spacegrid : spacegrids_)
-    spacegrid->zero();
-  nsamples_       = 0;
-}
-
-std::unique_ptr<OperatorEstBase> NEEnergyDensityEstimator::spawnCrowdClone() const
-{
-  auto spawn_data_locality = data_locality_;
-  auto data_size           = this->data_.size();
-  UPtr<NEEnergyDensityEstimator> spawn(std::make_unique<NEEnergyDensityEstimator>(*this, spawn_data_locality));
-  spawn->get_data().resize(data_size);
-  return spawn;
-}
-
-RefVector<NESpaceGrid<NEEnergyDensityEstimator::Real>> NEEnergyDensityEstimator::getSpaceGrids()
-{
-  return convertUPtrToRefVector(spacegrids_);
-}
-
-void NEEnergyDensityEstimator::normalize(FullPrecReal invTotWgt)
-{
-  OperatorEstBase::normalize(invTotWgt);
-  for (auto& spacegrid : spacegrids_)
-    spacegrid->normalize(invTotWgt);
-}
-
-void NEEnergyDensityEstimator::startBlock(int steps) {}
-
-// RefVector<std::vector<QMCT::RealType>>& NEEnergyDensityEstimator::getExtraData() {
-//   RefVector<std::vector<QMCT::RealType>> refs;
-//   for(auto& space_grid : space_grids_) {
-//     refs.push_back(getDataVector());
-//   }
-//   return refs;
-// }
-
 } // namespace qmcplusplus
