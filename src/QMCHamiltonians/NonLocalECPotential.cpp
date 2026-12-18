@@ -186,12 +186,10 @@ void NonLocalECPotential::evaluateImpl(TrialWaveFunction& psi, ParticleSet& P, b
 
   value_ = 0.0;
 #if !defined(REMOVE_TRACEMANAGER)
-  auto& Ve_samp = *Ve_sample;
-  auto& Vi_samp = *Vi_sample;
   if (streaming_particles_)
   {
-    Ve_samp = 0.0;
-    Vi_samp = 0.0;
+    *Ve_sample = 0.0;
+    *Vi_sample = 0.0;
   }
 #endif
 
@@ -224,8 +222,8 @@ void NonLocalECPotential::evaluateImpl(TrialWaveFunction& psi, ParticleSet& P, b
 #if !defined(REMOVE_TRACEMANAGER)
           if (streaming_particles_)
           {
-            Ve_samp(jel) += 0.5 * pairpot;
-            Vi_samp(iat) += 0.5 * pairpot;
+            (*Ve_sample)(jel) += 0.5 * pairpot;
+            (*Vi_sample)(iat) += 0.5 * pairpot;
           }
 #endif
         }
