@@ -106,6 +106,7 @@ public:
     reference = baseline;
     const auto time = [&](const std::string& name, const auto& kernel) {
       kernel();
+      if (std::getenv("QMC_ESTIMATOR_BENCH_VERIFY_ONLY")) return;
       std::vector<double> times;
       for (int repeat = 0; repeat < 7; ++repeat)
       {
@@ -118,9 +119,12 @@ public:
       std::cout << "MOMENTUM_BENCH," << np << ',' << ns << ',' << nk << ',' << name << ','
                 << std::setprecision(9) << times[0] << ',' << times[3] << ',' << times[6] << '\n';
     };
-    time("corrected_original", old_kernel);
-    for (const auto& choice : {std::make_pair(MomentumDistribution::Kernel::direct, "tiled_direct"),
-                               std::make_pair(MomentumDistribution::Kernel::blas, "tiled_blas")})
+    const bool reverse = std::getenv("QMC_ESTIMATOR_BENCH_REVERSE") != nullptr;
+    if (!reverse) time("corrected_original", old_kernel);
+    std::array<std::pair<MomentumDistribution::Kernel, const char*>, 2> choices{{
+        {MomentumDistribution::Kernel::direct, "tiled_direct"}, {MomentumDistribution::Kernel::blas, "tiled_blas"}}};
+    if (reverse) std::reverse(choices.begin(), choices.end());
+    for (const auto& choice : choices)
     {
       md.kernel_ = choice.first;
       const auto kernel = [&] { md.zero(); md.evaluateMomentum(particles, 1); };
@@ -129,6 +133,7 @@ public:
         REQUIRE(md.data_[k] == Approx(reference[k]).margin(1e-10 * std::max(1.0, std::abs(reference[k]))));
       time(choice.second, kernel);
     }
+    if (reverse) time("corrected_original", old_kernel);
   }
 
   void testCopyConstructor(const MomentumDistribution& md)
@@ -608,9 +613,13 @@ TEST_CASE("MomentumDistribution rejects changed physical metadata", "[estimators
 // Reports pure phase+contraction time, with ratios and positions fixed across kernels.
 TEST_CASE("MomentumDistribution kernel performance", "[.][momentum_benchmark]")
 {
+  const char* selected = std::getenv("QMC_ESTIMATOR_BENCH_CASE");
+  const int selected_case = selected ? std::stoi(selected) : -1;
+  int index = 0;
   for (const auto& shape : {std::array<int, 3>{8, 40, 2}, {64, 40, 4}, {64, 128, 6},
                            {256, 128, 6}, {256, 256, 8}})
   {
+    if (selected_case >= 0 && index++ != selected_case) continue;
     Lattice lattice;
     lattice.BoxBConds = true;
     lattice.R.diagonal(2 * M_PI);
