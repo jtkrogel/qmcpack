@@ -20,11 +20,77 @@
 namespace qmcplusplus
 {
 
+PairCorrelationEstimator::ParticleLayout PairCorrelationEstimator::layout(const ParticleSet& particles)
+{
+  ParticleLayout result;
+  result.name = particles.getName();
+  result.particles = particles.getTotalNum();
+  result.species = particles.getSpeciesSet().speciesName;
+  result.group_ids.assign(particles.GroupID.begin(), particles.GroupID.end());
+  if (particles.groups() != result.species.size() || result.group_ids.size() != result.particles)
+    throw UniformCommunicateError("PairCorrelation: inconsistent particle/species layout for " + result.name);
+  std::vector<int> observed(particles.groups(), 0);
+  for (const int group : result.group_ids)
+  {
+    if (group < 0 || group >= observed.size())
+      throw UniformCommunicateError("PairCorrelation: invalid group ID for " + result.name);
+    ++observed[group];
+  }
+  for (int group = 0; group < particles.groups(); ++group)
+  {
+    result.populations.push_back(particles.groupsize(group));
+    if (result.populations.back() != observed[group])
+      throw UniformCommunicateError("PairCorrelation: inconsistent group population for " + result.name);
+  }
+  return result;
+}
+
+void PairCorrelationEstimator::validateLayout(const ParticleSet& particles, const ParticleLayout& expected)
+{
+  if (particles.getName() != expected.name || particles.getTotalNum() != expected.particles ||
+      particles.groups() != expected.populations.size() || particles.GroupID.size() != expected.group_ids.size() ||
+      particles.getSpeciesSet().speciesName != expected.species ||
+      !std::equal(particles.GroupID.begin(), particles.GroupID.end(), expected.group_ids.begin()))
+    throw std::runtime_error("PairCorrelation: particle/species layout changed for " + expected.name);
+  for (int group = 0; group < particles.groups(); ++group)
+    if (particles.groupsize(group) != expected.populations[group])
+      throw std::runtime_error("PairCorrelation: group population changed for " + expected.name);
+}
+
+void PairCorrelationEstimator::validateParticles(const ParticleSet& particles) const
+{
+  validateLayout(particles, target_layout_);
+  for (int d = 0; d < OHMMS_DIM; ++d)
+  {
+    if (particles.getLattice().BoxBConds[d] != lattice_.BoxBConds[d])
+      throw std::runtime_error("PairCorrelation: target boundary conditions changed; reconstruct the estimator");
+    for (int j = 0; j < OHMMS_DIM; ++j)
+      if (particles.getLattice().R(d, j) != lattice_.R(d, j))
+        throw std::runtime_error("PairCorrelation: target cell changed; reconstruct the estimator");
+  }
+  if (particles.getLattice().Volume != lattice_.Volume ||
+      particles.getLattice().SuperCellEnum != lattice_.SuperCellEnum || d_aa_id_ >= particles.getNumDistTables())
+    throw std::runtime_error("PairCorrelation: target cell or AA table layout changed");
+  const auto& aa = particles.getDistTable(d_aa_id_);
+  if (&aa.get_origin() != &particles || aa.targets() != n_e_ || aa.sources() != n_e_)
+    throw std::runtime_error("PairCorrelation: invalid AA distance table");
+  for (size_t k = 0; k < other_ids_.size(); ++k)
+  {
+    if (other_ids_[k] >= particles.getNumDistTables())
+      throw std::runtime_error("PairCorrelation: missing source distance table");
+    const auto& ab = particles.getDistTable(other_ids_[k]);
+    validateLayout(ab.get_origin(), source_layouts_[k]);
+    if (&ab.get_origin() == &particles || ab.targets() != n_e_ || ab.sources() != source_layouts_[k].particles)
+      throw std::runtime_error("PairCorrelation: invalid source distance table");
+  }
+}
+
 PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& pci,
                                                    const PSPool& pset_pool,
                                                    ParticleSet& elecs,
                                                    DataLocality data_locality)
-    : OperatorEstBase(data_locality, pci.get_name(), std::string{PairCorrelationInput::type_tag}), input_(pci)
+    : OperatorEstBase(data_locality, pci.get_name(), std::string{PairCorrelationInput::type_tag}), input_(pci),
+      target_layout_(layout(elecs)), lattice_(elecs.getLattice())
 {
   num_species_ = elecs.groups();
   n_vec_.resize(num_species_, 0);
@@ -35,6 +101,8 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
   if (n_e_ <= 0)
     throw UniformCommunicateError("PairCorrelation requires a nonempty target particle set");
   d_aa_id_ = elecs.addTable(elecs, DTModes::ALL_OFF);
+  aa_distances_.resize(n_e_);
+  aa_displacements_.resize(n_e_);
 
   // legacy behavior is that the input rmax wins these are overwritten by input tags for rmax
   if (elecs.getLattice().SuperCellEnum)
@@ -48,6 +116,8 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
     volume_ = 1.0;
   }
 
+  if (!qmcplusplus::isfinite(volume_) || volume_ <= 0)
+    throw UniformCommunicateError("PairCorrelation requires a finite positive normalization volume");
   if (!qmcplusplus::isfinite(rmax_) || rmax_ <= 0)
     throw UniformCommunicateError("PairCorrelation requires a finite positive cutoff");
   num_bins_ = input_.get_nbins();
@@ -80,7 +150,9 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
   if (!qmcplusplus::isfinite(rmax_) || !qmcplusplus::isfinite(delta_inv_) || delta_ <= 0)
     throw UniformCommunicateError("PairCorrelation: derived histogram extent or spacing is not representable");
 
-  pair_ids_.resize(num_species_ * num_species_);
+  if (static_cast<size_t>(num_species_) > static_cast<size_t>(std::numeric_limits<int>::max()) / num_species_)
+    throw UniformCommunicateError("PairCorrelation: species-pair index range is too large");
+  pair_ids_.resize(static_cast<size_t>(num_species_) * num_species_);
   for (int i = 0; i < num_species_; ++i)
     for (int j = 0; j < num_species_; ++j)
       pair_ids_[i * num_species_ + j] = gen_pair_id(i, j, num_species_);
@@ -89,6 +161,9 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
     {
       gof_r_prefix_.push_back("gofr_" + elecs.getName() + "_" + std::to_string(i) + "_" + std::to_string(j));
       pair_counts_.push_back(i == j ? n_vec_[i] * (n_vec_[i] - 1) / 2 : n_vec_[i] * n_vec_[j]);
+      channels_.push_back({target_layout_.name, target_layout_.name,
+          target_layout_.species[i], target_layout_.species[j],
+          target_layout_.populations[i], target_layout_.populations[j]});
     }
 
   // Preserve actual distance-table IDs, including when the AA table is not table zero.
@@ -115,15 +190,18 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
     const auto& table = elecs.getDistTable(other_ids_[k]);
     const auto& source = table.get_origin();
     const auto& species = source.getSpeciesSet();
+    source_layouts_.push_back(layout(source));
     other_offsets_[k] = gof_r_prefix_.size();
     for (int group = 0; group < source.groups(); ++group)
     {
       gof_r_prefix_.push_back("gofr_" + table.getName() + "_" + species.speciesName[group]);
       pair_counts_.push_back(Real(n_e_) * (source.last(group) - source.first(group)));
+      channels_.push_back({target_layout_.name, source.getName(), "all", species.speciesName[group],
+                           n_e_, source.groupsize(group)});
     }
   }
   const std::size_t channels = gof_r_prefix_.size();
-  if (channels > std::numeric_limits<std::size_t>::max() / num_bins_)
+  if (channels > static_cast<size_t>(std::numeric_limits<int>::max()) / num_bins_)
     throw UniformCommunicateError("PairCorrelation: requested histogram is too large");
   data_.resize(num_bins_ * channels);
   output_buffer_.resize(num_bins_);
@@ -155,20 +233,30 @@ void PairCorrelationEstimator::accumulate(const RefVector<MCPWalker>& walkers,
                                           const RefVector<QMCHamiltonian>& hams,
                                           RandomBase<FullPrecReal>& rng)
 {
-  DistanceTable::DistRow dist(n_e_);
-  DistanceTable::DisplRow displ(n_e_);
+  if (walkers.size() != psets.size())
+    throw std::runtime_error("PairCorrelation: inconsistent walker/ParticleSet counts");
+  // Validate the whole batch before mutating the block sums.
+  for (size_t iw = 0; iw < walkers.size(); ++iw)
+  {
+    const Real weight = walkers[iw].get().Weight;
+    if (!qmcplusplus::isfinite(weight) || weight < 0)
+      throw std::runtime_error("PairCorrelation: walker weight must be finite and nonnegative");
+    validateParticles(psets[iw]);
+  }
   for (int iw = 0; iw < walkers.size(); ++iw)
   {
-    Real weight       = walkers[iw].get().Weight;
+    const Real weight = walkers[iw].get().Weight;
+    if (weight == 0)
+      continue;
     ParticleSet& pset = psets[iw];
     const auto& dii(pset.getDistTableAA(d_aa_id_));
     for (int iat = 1; iat < dii.centers(); ++iat)
     {
-      dii.evalRow(pset, iat, dist, displ, 0, iat);
+      dii.evalRow(pset, iat, aa_distances_, aa_displacements_, 0, iat);
       const int ig = pset.GroupID[iat];
       for (int j = 0; j < iat; ++j)
       {
-        const Real r = dist[j];
+        const Real r = aa_distances_[j];
         if (r < rmax_)
         {
           const int loc     = std::min(num_bins_ - 1, static_cast<int>(delta_inv_ * r));
@@ -220,12 +308,29 @@ void PairCorrelationEstimator::registerOperatorEstimator(hdf_archive& file)
   std::vector<Real> edges(num_bins_ + 1);
   for (int i = 0; i <= num_bins_; ++i)
     edges[i] = i == num_bins_ ? rmax_ : i * delta_;
-  for (const auto& prefix : gof_r_prefix_)
+  std::vector<Real> shell_volumes(num_bins_);
+  for (int bin = 0; bin < num_bins_; ++bin)
+    shell_volumes[bin] = (4 * M_PI / 3) * (edges[bin + 1] - edges[bin]) *
+        (edges[bin + 1] * edges[bin + 1] + edges[bin] * edges[bin + 1] + edges[bin] * edges[bin]);
+  const std::string convention = "weighted distinct-pair counts times normalization_volume / (pair_population * shell_volume), divided by total walker weight";
+  const int periodic = lattice_.SuperCellEnum != 0;
+  for (size_t channel = 0; channel < gof_r_prefix_.size(); ++channel)
   {
-    file.push(prefix);
+    file.push(gof_r_prefix_[channel]);
     file.write(delta_, "delta");
     file.write(rmax_, "cutoff");
     file.write(edges, "bin_edges");
+    file.write(shell_volumes, "shell_volumes");
+    file.write(volume_, "normalization_volume");
+    file.write(periodic, "periodic_normalization");
+    file.write(pair_counts_[channel], "pair_population");
+    file.write(convention, "normalization");
+    file.write(channels_[channel].first_set, "first_set");
+    file.write(channels_[channel].second_set, "second_set");
+    file.write(channels_[channel].first_species, "first_species");
+    file.write(channels_[channel].second_species, "second_species");
+    file.write(channels_[channel].first_population, "first_population");
+    file.write(channels_[channel].second_population, "second_population");
     file.pop();
   }
   file.pop();
@@ -256,7 +361,12 @@ void PairCorrelationEstimator::set_norm_factor()
     if (!qmcplusplus::isfinite(shell_volume) || shell_volume <= 0)
       throw UniformCommunicateError("PairCorrelation: shell volume is not representable");
     for (std::size_t channel = 0; channel < pair_counts_.size(); ++channel)
+    {
       norm_factor_(channel, bin) = pair_counts_[channel] > 0 ? volume_ / (pair_counts_[channel] * shell_volume) : 0;
+      if (pair_counts_[channel] > 0 &&
+          (!qmcplusplus::isfinite(norm_factor_(channel, bin)) || norm_factor_(channel, bin) <= 0))
+        throw UniformCommunicateError("PairCorrelation: histogram normalization is not representable");
+    }
   }
 }
 

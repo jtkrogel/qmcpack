@@ -46,7 +46,8 @@ private:
   PairCorrelationInputSection input_section_;
 
   std::string name_{type_tag};
-  std::vector<std::string> sources_{"e"};
+  // AA pairs always use the configured target; sources lists only additional sets.
+  std::vector<std::string> sources_;
   Real rmax_{10};
   bool explicit_set_rmax_{false};
   Real delta_{0.5};

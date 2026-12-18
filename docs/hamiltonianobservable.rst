@@ -1100,28 +1100,28 @@ Additional information:
 Batched Driver: Pair correlation function, :math:`g(r)`
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The functional form of the species-resolved radial pair correlation function operator is
+For a radial bin with edges :math:`r_b,r_{b+1}`, the batched estimator reports
 
 .. math::
-  :label: eqPCorr1
 
-  g_{ss'}(r) = \frac{V}{4\pi r^2N_sN_{s'}}\sum_{i_s=1}^{N_s}\sum_{j_{s'}=1}^{N_{s'}}\delta(r-|r_{i_s}-r_{j_{s'}}|)\:,
+  g_{ab,b} = \frac{V_{\rm norm}}{P_{ab}\,\Delta V_b}
+  \frac{\sum_w w\,C_{ab,b}(w)}{\sum_w w},
+  \qquad \Delta V_b=\frac{4\pi}{3}(r_{b+1}^3-r_b^3).
 
-where :math:`N_s` is the number of particles of species :math:`s` and
-:math:`V` is the supercell volume. If :math:`s=s'`, then the sum is
-restricted so that :math:`i_s\ne j_s`.
+:math:`C_{ab,b}` counts distinct pairs in the bin, with the upper edge
+excluded. Like-species AA channels count each pair once and use
+:math:`P_{aa}=N_a(N_a-1)/2`; unlike species use
+:math:`P_{ab}=N_aN_b`. This retains the deliberate finite-population convention:
+an ideal uniform gas gives one where the full spherical shell is accessible.
+Channels with no contributing pairs are zero. Source-target AB channels
+aggregate all target species and use :math:`P=N_{\rm target}N_{\rm source,b}`.
 
-In QMCPACK, an estimate of :math:`g_{ss'}(r)` is obtained as a radial
-histogram with a set of :math:`N_b` uniform bins of width
-:math:`\delta r`. This can be expressed analytically as
-
-.. math::
-  :label: eqPCorr2
-
-  \tilde{g}_{ss'}(r) = \frac{V}{4\pi r^2N_sN_{s'}}\sum_{i=1}^{N_s}\sum_{j=1}^{N_{s'}}\frac{1}{\delta r}\int_{r-\delta r/2}^{r+\delta r/2}dr'\delta(r'-|r_{si}-r_{s'j}|)\:,
-
-where the radial coordinate :math:`r` is restricted to reside at the bin
-centers, :math:`\delta r/2, 3 \delta r/2, 5 \delta r/2, \ldots`.
+:math:`V_{\rm norm}` is the simulation-cell volume when any axis is periodic;
+for open systems it is the fixed convention of 1 Bohr\ :math:`^3`. Open-system
+values are radial pair densities under that convention. Standard spherical-shell
+normalization does not correct for finite boundaries or inaccessible shell
+regions beyond the periodic cell's Wigner-Seitz radius. Every measured walker
+contributes its full weight, including walkers with no pairs inside the cutoff.
 
 ``estimator type=PairCorrelation`` element:
 
@@ -1133,23 +1133,21 @@ centers, :math:`\delta r/2, 3 \delta r/2, 5 \delta r/2, \ldots`.
 
 attributes:
 
-  +-------------------------------+--------------+----------------------+------------------------+------------------------------------+
-  | **Name**                      | **Datatype** | **Values**           | **Default**            | **Description**                    |
-  +===============================+==============+======================+========================+====================================+
-  | ``type``:math:`^r`            | text         | ``PairCorrelation``  |                        | historically ``gofr``              |
-  +-------------------------------+--------------+----------------------+------------------------+------------------------------------+
-  | ``name``:math:`^o`            | text         | *anything*           | any                    | provides group name in hdf5 output |
-  +-------------------------------+--------------+----------------------+------------------------+------------------------------------+
-  | ``num_bin``:math:`^r`         | integer      | :math:`>1`           | 20                     | # of histogram bins                |
-  +-------------------------------+--------------+----------------------+------------------------+------------------------------------+
-  | ``rmax``:math:`^o`            | real         | :math:`>0`           | 10                     | Histogram extent (Bohr)            |
-  +-------------------------------+--------------+----------------------+------------------------+------------------------------------+
-  | ``dr``:math:`^o`              | real         | :math:`0`            | 0.5                    | delta between bins                 |
-  +-------------------------------+--------------+----------------------+------------------------+------------------------------------+
-  | ``debug``:math:`^o`           | boolean      | yes/no               | no                     | *No current function*              |
-  +-------------------------------+--------------+----------------------+------------------------+------------------------------------+
-  | ``sources``:math:`^o`         | text array   | ``particleset.name`` |   ``"e"``              | Classical particles                |
-  +-------------------------------+--------------+----------------------+------------------------+------------------------------------+
+  +-----------------------+--------------+----------------------+-----------------+-----------------------------------+
+  | **Name**              | **Datatype** | **Values**           | **Default**     | **Description**                   |
+  +=======================+==============+======================+=================+===================================+
+  | ``type``:math:`^r`    | text         | ``PairCorrelation``  |                 | historically ``gofr``             |
+  +-----------------------+--------------+----------------------+-----------------+-----------------------------------+
+  | ``name``:math:`^o`    | text         | HDF group name       | PairCorrelation | provides group name in HDF output |
+  +-----------------------+--------------+----------------------+-----------------+-----------------------------------+
+  | ``num_bin``:math:`^o` | integer      | :math:`\geq 1`       | 20              | number of histogram bins          |
+  +-----------------------+--------------+----------------------+-----------------+-----------------------------------+
+  | ``rmax``:math:`^o`    | real         | :math:`>0`           | see below       | histogram extent (Bohr)           |
+  +-----------------------+--------------+----------------------+-----------------+-----------------------------------+
+  | ``dr``:math:`^o`      | real         | :math:`>0`           | derived         | radial bin spacing (Bohr)         |
+  +-----------------------+--------------+----------------------+-----------------+-----------------------------------+
+  | ``sources``:math:`^o` | text array   | ``particleset.name`` | none            | additional particle sets          |
+  +-----------------------+--------------+----------------------+-----------------+-----------------------------------+
 
 Additional information:
 
@@ -1165,10 +1163,10 @@ Additional information:
    is 1.0 Bohr\ :math:`^3`.
 
 -  ``sources:`` If unspecified, only pair correlations between
-   each species of quantum particle will be measured. For each classical
-   particleset specified by ``sources``, additional pair
-   correlations between each quantum and classical species will be
-   measured. Typically there is only one classical particleset (e.g.,
+   each species of the configured target are measured, regardless of its name.
+   An explicit target name in ``sources`` is redundant. Each additional source
+   contributes one AB histogram per source species, aggregating all target
+   species. Typically there is only one classical particleset (e.g.,
    ``sources="ion0"``), but there can be several in principle (e.g.,
    ``sources="ion0 ion1 ion2"``).
 
@@ -1180,6 +1178,17 @@ Additional information:
    be three sets of histogram data in each ``stat.h5`` file named
    ``gofr_e_0_0``, ``gofr_e_0_1``, and ``gofr_e_1_1`` for up-up,
    up-down, and down-down correlations, respectively.
+
+Bin edges and exact shell volumes are recorded for every channel, including a
+partial final bin when only ``dr`` and the cutoff determine the resolution.
+Explicit bins, spacing and cutoff must agree. Existing histogram paths and
+``values[blocks,bins]`` remain. Each channel also records its particle-set and
+species names, populations, pair population, normalization volume and formula.
+The block denominator is the sum of measured walker weights. Batched inputs with
+changed target/source populations, particle identities, table layout or target
+cell require reconstruction and are diagnosed before block sums change.
+AA row storage is reused independently by each crowd; full AA-table storage is
+not requested solely for this estimator.
 
 .. code-block:: xml
   :caption: Pair correlation function estimator element.

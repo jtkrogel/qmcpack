@@ -14,9 +14,11 @@
 #include "PairCorrelationInput.h"
 #include <ParticleSetPool.h>
 #include "OperatorEstBase.h"
+#include "Particle/DistanceTable.h"
 
 namespace qmcplusplus
 {
+namespace testing { class PairCorrelationEstimatorAccess; }
 /** gofr estimator
  *
  * Compute pair correlation function for the target particle set and optionally any source particles
@@ -85,6 +87,7 @@ public:
   void write(hdf_archive& file) override;
 
 private:
+  friend class testing::PairCorrelationEstimatorAccess;
   /// generate the unique pair id from the group ids of particle i and j and the number of species
   static int gen_pair_id(const int ig, const int jg, const int ns);
 
@@ -92,10 +95,33 @@ private:
 
   void set_norm_factor();
 
+  struct ParticleLayout
+  {
+    std::string name;
+    std::vector<std::string> species;
+    std::vector<int> group_ids, populations;
+    int particles = 0;
+  };
+  struct Channel
+  {
+    std::string first_set, second_set, first_species, second_species;
+    int first_population, second_population;
+  };
+  static ParticleLayout layout(const ParticleSet& particles);
+  static void validateLayout(const ParticleSet& particles, const ParticleLayout& expected);
+  void validateParticles(const ParticleSet& particles) const;
+
   const ParticleSet& getParticleSet(const PSPool& psetpool, const std::string& psname) const;
 
 private:
   const PairCorrelationInput input_;
+  ParticleLayout target_layout_;
+  std::vector<ParticleLayout> source_layouts_;
+  std::vector<Channel> channels_;
+  Lattice lattice_;
+  // Reused by AA evalRow; every crowd clone owns its rows.
+  DistanceTable::DistRow aa_distances_;
+  DistanceTable::DisplRow aa_displacements_;
 
   // While these seem like they should be the same as in input there
   // is a bunch ways these can get updated.

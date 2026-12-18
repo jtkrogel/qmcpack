@@ -23,6 +23,7 @@
 #include "Utilities/FakeRandom.h"
 #include "EstimatorManagerInputTest.h"
 #include <array>
+#include <limits>
 #include <MinimalParticlePool.h>
 #include <MinimalHamiltonianPool.h>
 #include <MinimalWaveFunctionPool.h>
@@ -31,6 +32,16 @@
 
 namespace qmcplusplus
 {
+namespace testing
+{
+class PairCorrelationEstimatorAccess
+{
+public:
+  static std::pair<const void*, const void*> scratch(const PairCorrelationEstimator& estimator)
+  { return {estimator.aa_distances_.data(), estimator.aa_displacements_.data()}; }
+};
+}
+
 TEST_CASE("EstimatorManagerCrowd::EstimatorManagerCrowd", "[estimators]")
 {
   ProjectData test_project;
@@ -305,6 +316,251 @@ TEST_CASE("PairCorrelation appends radial blocks to HDF", "[estimators][pair_con
   CHECK(values[3] == 0);
   CHECK(values[4] == 0);
   CHECK(values[7] > 0);
+  double pairs = -1, normalization_volume = -1;
+  int population = -1;
+  std::string species;
+  REQUIRE(file.readEntry(pairs, "gofr/gofr_e_0_0/pair_population"));
+  REQUIRE(file.readEntry(population, "gofr/gofr_e_0_0/first_population"));
+  REQUIRE(file.readEntry(species, "gofr/gofr_e_0_0/first_species"));
+  REQUIRE(file.readEntry(normalization_volume, "gofr/gofr_e_0_0/normalization_volume"));
+  CHECK(pairs == 1);
+  CHECK(population == 2);
+  CHECK(species == "u");
+  CHECK(normalization_volume == 1);
+  std::vector<double> shells;
+  REQUIRE(file.readEntry(shells, "gofr/gofr_e_0_0/shell_volumes"));
+  REQUIRE(shells.size() == 4);
+  CHECK(shells[0] == Approx(4 * M_PI / 3 * 0.25 * 0.25 * 0.25));
+}
+
+
+TEST_CASE("PairCorrelation default source follows the configured target", "[estimators][pair_contract]")
+{
+  const SimulationCell cell;
+  ParticleSet particles(cell);
+  particles.setName("electrons");
+  particles.getSpeciesSet().addSpecies("up");
+  particles.create({2});
+  particles.R[0] = {0, 0, 0};
+  particles.R[1] = {0.5, 0, 0};
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='PairCorrelation' num_bin='2' rmax='2'/>"));
+  std::unique_ptr<PairCorrelationEstimator> estimator;
+  REQUIRE_NOTHROW(estimator = std::make_unique<PairCorrelationEstimator>(PairCorrelationInput(doc.getRoot()),
+                                                                       ParticleSetPool::PoolType{}, particles));
+  particles.update();
+  OperatorEstBase::MCPWalker walker(2);
+  walker.Weight = 2;
+  FakeRandom<double> rng;
+  estimator->accumulate({walker}, {particles}, {}, {}, rng);
+  CHECK(estimator->get_walkers_weight() == 2);
+  CHECK(estimator->get_data()[0] * (4 * M_PI / 3) == Approx(2));
+  CHECK(estimator->get_data()[1] == 0);
+}
+
+TEST_CASE("PairCorrelation rejects inconsistent batches before accumulation", "[estimators][pair_contract]")
+{
+  const SimulationCell cell;
+  ParticleSet particles(cell);
+  particles.setName("e");
+  particles.getSpeciesSet().addSpecies("up");
+  particles.create({2});
+  particles.R[0] = {0, 0, 0};
+  particles.R[1] = {0.5, 0, 0};
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='PairCorrelation' num_bin='2' rmax='2'/>"));
+  PairCorrelationEstimator estimator(PairCorrelationInput(doc.getRoot()), {}, particles);
+  particles.update();
+  ParticleSet wrong_name(particles);
+  wrong_name.setName("another_target");
+  wrong_name.update();
+  OperatorEstBase::MCPWalker walker(2);
+  walker.Weight = 2;
+  FakeRandom<double> rng;
+  CHECK_THROWS_AS(estimator.accumulate({walker}, {particles, particles}, {}, {}, rng), std::runtime_error);
+  CHECK(estimator.get_walkers_weight() == 0);
+  for (auto value : estimator.get_data())
+    CHECK(value == 0);
+  estimator.zero();
+  CHECK_THROWS_AS(estimator.accumulate({walker, walker}, {particles, wrong_name}, {}, {}, rng), std::runtime_error);
+  CHECK(estimator.get_walkers_weight() == 0);
+  for (auto value : estimator.get_data())
+    CHECK(value == 0);
+  for (const double weight : {-1., std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
+  {
+    estimator.zero();
+    walker.Weight = weight;
+    CHECK_THROWS_AS(estimator.accumulate({walker}, {particles}, {}, {}, rng), std::runtime_error);
+    CHECK(estimator.get_walkers_weight() == 0);
+    for (auto value : estimator.get_data())
+      CHECK(value == 0);
+  }
+}
+
+
+TEST_CASE("PairCorrelation validates target tables groups and source layout", "[estimators][pair_contract]")
+{
+  const SimulationCell cell;
+  ParticleSet particles(cell), ions(cell);
+  particles.setName("e");
+  particles.getSpeciesSet().addSpecies("up");
+  particles.create({2});
+  particles.R[0] = {0, 0, 0};
+  particles.R[1] = {0.5, 0, 0};
+  ions.setName("ion");
+  ions.getSpeciesSet().addSpecies("A");
+  ions.create({1});
+  ions.R[0] = {0.25, 0, 0};
+  ions.update();
+  particles.addTable(ions);
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='PairCorrelation' num_bin='2' rmax='2' sources='ion'/>"));
+  PairCorrelationEstimator estimator(PairCorrelationInput(doc.getRoot()), {}, particles);
+  particles.update();
+  OperatorEstBase::MCPWalker walker(2);
+  FakeRandom<double> rng;
+  auto reject = [&](ParticleSet& wrong) {
+    estimator.zero();
+    CHECK_THROWS_AS(estimator.accumulate({walker, walker}, {particles, wrong}, {}, {}, rng), std::runtime_error);
+    CHECK(estimator.get_walkers_weight() == 0);
+    for (const auto value : estimator.get_data())
+      CHECK(value == 0);
+  };
+  ParticleSet bad_groups(particles);
+  bad_groups.update();
+  bad_groups.GroupID[1] = 7;
+  reject(bad_groups);
+  ParticleSet no_tables(cell);
+  no_tables.setName("e");
+  no_tables.getSpeciesSet().addSpecies("up");
+  no_tables.create({2});
+  no_tables.R = particles.R;
+  no_tables.update();
+  reject(no_tables);
+  ParticleSet wrong_population(cell);
+  wrong_population.setName("e");
+  wrong_population.getSpeciesSet().addSpecies("up");
+  wrong_population.create({3});
+  wrong_population.R = 0;
+  wrong_population.update();
+  reject(wrong_population);
+  Lattice changed_lattice(cell.getLattice());
+  changed_lattice.R.diagonal(2);
+  changed_lattice.reset();
+  SimulationCell changed_cell(changed_lattice);
+  ParticleSet changed(changed_cell);
+  changed.setName("e");
+  changed.getSpeciesSet().addSpecies("up");
+  changed.create({2});
+  changed.R = particles.R;
+  changed.update();
+  reject(changed);
+  // A source change invalidates the normalization even when the target is unchanged.
+  ions.create({2});
+  reject(particles);
+}
+
+TEST_CASE("PairCorrelation crowd clones retain independent reusable AA rows", "[estimators][pair_contract]")
+{
+  const SimulationCell cell;
+  ParticleSet particles(cell);
+  particles.setName("e");
+  particles.getSpeciesSet().addSpecies("up");
+  particles.create({8});
+  for (int p = 0; p < 8; ++p)
+    particles.R[p] = {0.125 * p, 0, 0};
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='PairCorrelation' num_bin='4' rmax='2'/>"));
+  PairCorrelationEstimator estimator(PairCorrelationInput(doc.getRoot()), {}, particles);
+  particles.update();
+  auto clone_base = estimator.spawnCrowdClone();
+  auto& clone = dynamic_cast<PairCorrelationEstimator&>(*clone_base);
+  const auto original_rows = testing::PairCorrelationEstimatorAccess::scratch(estimator);
+  const auto cloned_rows = testing::PairCorrelationEstimatorAccess::scratch(clone);
+  CHECK(original_rows.first != cloned_rows.first);
+  CHECK(original_rows.second != cloned_rows.second);
+  OperatorEstBase::MCPWalker walker(8);
+  FakeRandom<double> rng;
+  for (int block = 0; block < 3; ++block)
+  {
+    estimator.zero();
+    clone.zero();
+    estimator.accumulate({walker}, {particles}, {}, {}, rng);
+    clone.accumulate({walker}, {particles}, {}, {}, rng);
+    CHECK(estimator.get_data() == clone.get_data());
+    CHECK(testing::PairCorrelationEstimatorAccess::scratch(estimator) == original_rows);
+    CHECK(testing::PairCorrelationEstimatorAccess::scratch(clone) == cloned_rows);
+  }
+}
+
+
+TEST_CASE("PairCorrelation diagnoses unrepresentable histogram requests", "[estimators][pair_contract]")
+{
+  const SimulationCell cell;
+  ParticleSet particles(cell);
+  particles.setName("e");
+  particles.getSpeciesSet().addSpecies("up");
+  particles.getSpeciesSet().addSpecies("down");
+  particles.create({1, 1});
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='PairCorrelation' num_bin='1000000000' rmax='2'/>"));
+  CHECK_THROWS_AS(PairCorrelationEstimator(PairCorrelationInput(doc.getRoot()), {}, particles), UniformCommunicateError);
+  REQUIRE(doc.parseFromString("<estimator type='PairCorrelation' num_bin='1' rmax='1e-105'/>"));
+  CHECK_THROWS_AS(PairCorrelationEstimator(PairCorrelationInput(doc.getRoot()), {}, particles), UniformCommunicateError);
+}
+
+TEST_CASE("PairCorrelation records finite-pair and aggregated source channel definitions", "[estimators][pair_contract]")
+{
+  const SimulationCell cell;
+  ParticleSet particles(cell), ions(cell);
+  particles.setName("e");
+  particles.getSpeciesSet().addSpecies("up");
+  particles.getSpeciesSet().addSpecies("down");
+  particles.create({2, 1});
+  particles.R = 0;
+  ions.setName("ion");
+  ions.getSpeciesSet().addSpecies("A");
+  ions.getSpeciesSet().addSpecies("B");
+  ions.create({2, 1});
+  ions.R = 0;
+  ions.update();
+  particles.addTable(ions);
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='PairCorrelation' name='physical_channels' num_bin='2' rmax='2' sources='ion'/>"));
+  PairCorrelationEstimator estimator(PairCorrelationInput(doc.getRoot()), {}, particles);
+  particles.update();
+  OperatorEstBase::MCPWalker walker(3);
+  walker.Weight = 1.25;
+  FakeRandom<double> rng;
+  estimator.accumulate({walker}, {particles}, {}, {}, rng);
+  const std::array<double, 5> populations{1, 2, 0, 6, 3};
+  const std::array<int, 5> first_counts{2, 2, 1, 3, 3}, second_counts{2, 1, 1, 2, 1};
+  const std::array<std::string, 5> first_species{"up", "up", "down", "all", "all"};
+  const std::array<std::string, 5> second_species{"up", "down", "down", "A", "B"};
+  const std::array<std::string, 5> paths{"gofr_e_0_0", "gofr_e_0_1", "gofr_e_1_1", "gofr_ion_e_A", "gofr_ion_e_B"};
+  hdf_archive file;
+  REQUIRE(file.create("pair_physical_channels.h5"));
+  estimator.registerOperatorEstimator(file);
+  for (int channel = 0; channel < 5; ++channel)
+  {
+    CAPTURE(channel);
+    CHECK(estimator.get_data()[2 * channel] == Approx(populations[channel] > 0 ? walker.Weight / (4 * M_PI / 3) : 0));
+    CHECK(estimator.get_data()[2 * channel + 1] == 0);
+    const auto path = "physical_channels/" + paths[channel] + "/";
+    double pairs = -1;
+    int first = -1, second = -1;
+    std::string first_name, second_name;
+    REQUIRE(file.readEntry(pairs, path + "pair_population"));
+    REQUIRE(file.readEntry(first, path + "first_population"));
+    REQUIRE(file.readEntry(second, path + "second_population"));
+    REQUIRE(file.readEntry(first_name, path + "first_species"));
+    REQUIRE(file.readEntry(second_name, path + "second_species"));
+    CHECK(pairs == populations[channel]);
+    CHECK(first == first_counts[channel]);
+    CHECK(second == second_counts[channel]);
+    CHECK(first_name == first_species[channel]);
+    CHECK(second_name == second_species[channel]);
+  }
 }
 
 } // namespace qmcplusplus
