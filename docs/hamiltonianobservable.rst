@@ -2429,3 +2429,22 @@ The following is an example use case.
   <hamiltonian>
     <estimator name="S" type="Force" mode="stress" source="ion0"/>
   </hamiltonian>
+
+
+CPU batched self-healing overlaps
+--------------------------------
+
+``type="SelfHealingOverlap"`` supports a CI determinant expansion with exactly
+one multideterminant wavefunction component. Single-determinant orbital rotation,
+parameter-derivative and CSF modes are rejected at setup. The estimator uses the
+existing determinant-ratio API, with no change to determinant evaluation.
+
+For ``Psi = J * Phi`` and ``Phi = sum_i c_i D_i``, the weighted block observable
+is ``conj(D_i / Phi) / abs(J)^2``. Current correlation-component amplitudes are
+read for each measured walker. A fully polarized one-species expansion is
+supported. Complex values retain the flat interleaved real/imaginary layout.
+
+Output is ``name/value``, with ``name="sh_coeff"`` when no name is specified.
+Independent named instances have independent datasets. Type, coefficient indices,
+normalization and packing convention are written as metadata. Analysis commands
+using a configured name can select it with ``check_stats.py -q sh_coeff,name``.

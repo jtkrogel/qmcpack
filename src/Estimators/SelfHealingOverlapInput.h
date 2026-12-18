@@ -43,6 +43,7 @@ public:
   };
 
   std::string get_name() const { return name_; }
+  bool get_param_deriv() const { return input_section_.get<bool>("param_deriv"); }
 
   SelfHealingOverlapInput(xmlNodePtr cur);
   /** default copy constructor
@@ -54,7 +55,7 @@ public:
   SelfHealingOverlapInputSection input_section_;
 
 private:
-  std::string name_{type_tag};
+  std::string name_{"sh_coeff"};
 };
 
 } // namespace qmcplusplus

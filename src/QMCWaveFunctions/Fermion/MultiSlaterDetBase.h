@@ -52,6 +52,7 @@ public:
   bool isOptimizable() const override { return true; }
 
   int getNumSlaterDets() const { return static_cast<int>(C->size()); }
+  bool hasCSF() const { return bool(csf_data_); }
   const std::vector<ValueType>& get_C() const { return *C; }
   const std::vector<std::vector<size_t>>& get_C2node() const { return *C2node; }
   const std::vector<ValueType>& getLinearExpansionCoefs() const;

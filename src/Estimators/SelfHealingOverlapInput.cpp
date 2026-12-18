@@ -17,6 +17,8 @@ SelfHealingOverlapInput::SelfHealingOverlapInput(xmlNodePtr cur)
   input_section_.readXML(cur);
   auto setIfInInput = LAMBDA_setIfInInput;
   setIfInInput(name_, "name");
+  if (name_.empty())
+    throw UniformCommunicateError("SelfHealingOverlap input: name cannot be empty");
 }
 
 } // namespace qmcplusplus

@@ -237,7 +237,7 @@ if(NOT QMC_COMPLEX)
         PROCS 4
         THREADS 4
         CHECK_SCRIPT check_stats.py
-        CHECK_ARGS -s 0 -q sh_coeff -a 2e-6 -e 0 -c 5 -p det_vmc_sh_batched -r qmc-ref/det_vmc_sh.s000.stat_ref_sh_coeff.dat)
+        CHECK_ARGS -s 0 -q sh_coeff,sh_overlap -a 2e-6 -e 0 -c 5 -p det_vmc_sh_batched -r qmc-ref/det_vmc_sh.s000.stat_ref_sh_coeff.dat)
     else()
       qmc_run_and_check(
         BASE_NAME deterministic-LiH_ae-msd_lcao_jas-vmc-sh_coeff
@@ -255,7 +255,7 @@ if(NOT QMC_COMPLEX)
         PROCS 4
         THREADS 4
         CHECK_SCRIPT check_stats.py
-        CHECK_ARGS -s 0 -q sh_coeff -a 1e-8 -e 0 -c 5 -p det_vmc_sh_batched -r qmc-ref/det_vmc_sh.s000.stat_ref_sh_coeff.dat)
+        CHECK_ARGS -s 0 -q sh_coeff,sh_overlap -a 1e-8 -e 0 -c 5 -p det_vmc_sh_batched -r qmc-ref/det_vmc_sh.s000.stat_ref_sh_coeff.dat)
     endif()
   endif()
 
