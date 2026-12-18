@@ -50,9 +50,16 @@ public:
         for (int j = 0; j < 3; ++j)
         {
           const Real nearest = std::round(axis[j]);
-          const Real tolerance = coordinate_tolerance + 64 * std::numeric_limits<Real>::epsilon() *
-                                                       std::max(std::abs(axis[j]), std::abs(nearest));
-          if (!qmcplusplus::isfinite(axis[j]) || std::abs(axis[j] - nearest) > tolerance)
+          // Cell matrices and their transforms use full precision even when
+          // particle coordinates are float. Bound the dot-product roundoff,
+          // including cancellation, rather than admitting a native-epsilon gap.
+          Real operation_scale = 0;
+          for (int d = 0; d < 3; ++d)
+            operation_scale += std::abs(simulation.Rv[i][d] * custom_->G(d, j));
+          const Real tolerance = 64 * std::numeric_limits<Real>::epsilon() *
+              std::max(Real(1), operation_scale + std::abs(nearest));
+          if (!qmcplusplus::isfinite(axis[j]) || !qmcplusplus::isfinite(operation_scale) ||
+              std::abs(axis[j] - nearest) > tolerance)
             throw UniformCommunicateError("Rectilinear grid: folding requires commensurate cells");
           rounded(i, j) = nearest;
         }
@@ -147,15 +154,27 @@ public:
     if (folding_)
     {
       auto u = folded_u_->toUnit(simulation_.toUnit(position) - corner_u_);
+      std::size_t point = 0;
+      std::optional<Lattice> precise_frame;
       for (int d = 0; d < 3; ++d)
       {
         if (!qmcplusplus::isfinite(u[d]))
           return std::nullopt;
-        u[d] = wrapped(u[d]);
-        if (u[d] >= 1 - coordinate_tolerance)
-          u[d] = 0;
+        int bin;
+        const Real nearest = std::nearbyint(u[d]);
+        const Real uncertainty = 64 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), std::abs(u[d]));
+        if (std::abs(u[d] - nearest) <= uncertainty)
+        {
+          // Resolve transform-rounding ambiguity using the stored Cartesian
+          // coordinates and cell. This is a precision fallback, not a wrap band.
+          if (!precise_frame) precise_frame.emplace(lattice());
+          bin = foldedBoundaryBin(*precise_frame, position, corner(), d, parameters_.grid[d]);
+        }
+        else
+          bin = std::min(static_cast<int>(parameters_.grid[d] * wrapped(u[d])), parameters_.grid[d] - 1);
+        point += static_cast<std::size_t>(parameters_.gdims[d]) * bin;
       }
-      return flatten(u);
+      return point;
     }
     if (simulation_.SuperCellEnum == SUPERCELL_OPEN)
       return customIndex(position);
@@ -183,7 +202,9 @@ public:
   }
 
 private:
-  static constexpr Real coordinate_tolerance = 64 * std::numeric_limits<QMCTraits::RealType>::epsilon();
+  // Out of line so exact arithmetic stays off the ordinary particle path.
+  static int foldedBoundaryBin(const Lattice& cell, const Position& position, const Position& origin,
+                               int axis, int bins);
   static Parameters validatedParameters(const SpinDensityInput& input, const Lattice& lattice)
   {
     validateCell(lattice);
@@ -201,7 +222,10 @@ private:
   static Real wrapped(Real u)
   {
     const Real value = u - std::floor(u);
-    return value >= 1 ? 0 : value;
+    // A noninteger negative coordinate can round up to one during subtraction.
+    // It approaches the face from below and belongs to the final voxel. Exact
+    // integer coordinates already have zero remainder and belong to voxel zero.
+    return value >= 1 ? std::nextafter(Real(1), Real(0)) : value;
   }
   std::size_t flatten(const Position& u) const
   {

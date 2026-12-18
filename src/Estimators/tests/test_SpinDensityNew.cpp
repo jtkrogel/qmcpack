@@ -497,7 +497,7 @@ TEST_CASE("SpinDensityNew folds custom-cell boundaries", "[estimators]")
 
   Lattice simulation_lattice;
   simulation_lattice.BoxBConds = true;
-  simulation_lattice.R         = ParticleSet::Tensor_t(1.4, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+  simulation_lattice.R         = Lattice::Tensor_t(1.4, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
   simulation_lattice.reset();
   SpinDensityNew sdn(std::move(sdi), simulation_lattice, species_set);
 
@@ -518,8 +518,11 @@ TEST_CASE("SpinDensityNew folds custom-cell boundaries", "[estimators]")
 
   sdn.accumulate(ref_walkers, ref_psets, ref_wfns, ref_hams, rng);
   const auto& data = sdn.get_data();
-  CHECK(data[0] == 1.0);
-  CHECK(data[4] == 1.0);
+  // In mixed precision float(0.7) lies below the full-double face at 0.7.
+  // Classification follows the stored coordinate, without a fuzzy wrap band.
+  const double on_or_above = double(psets.back().R[0][0]) >= 0.7 ? 1 : 0;
+  CHECK(data[0] == on_or_above);
+  CHECK(data[4] == 2 - on_or_above);
   CHECK(std::accumulate(data.begin(), data.end(), 0.0) == 2.0);
 }
 
@@ -803,7 +806,7 @@ TEST_CASE("Rectilinear implicit cells wrap only periodic axes and avoid upper-bi
   lattice.reset();
   RectilinearGrid grid(SpinDensityInput(doc.getRoot()), lattice);
   const auto bounds = grid.makeBounds();
-  CHECK(grid.index({-1e-30, 0.25, 0.25}, bounds) == std::optional<std::size_t>(0));
+  CHECK(grid.index({-1e-30, 0.25, 0.25}, bounds) == std::optional<std::size_t>(4));
   CHECK(grid.index({2.75, 0.25, 0.25}, bounds) == std::optional<std::size_t>(4));
   CHECK_FALSE(grid.index({0.25, 0.25, 1.25}, bounds));
   CHECK_FALSE(grid.index({0.25, 0.25, -1e-10}, bounds));
@@ -934,6 +937,167 @@ TEST_CASE("SpinDensity dense and bounded queues first growth and steady state", 
       if (!bench::verifyOnly()) std::cout << "SPIN_SHAPE," << shape << ',' << np << ',' << nw << ',' << grid
           << ',' << steps << ',' << threads << ',' << path << ',' << converted << ',' << reference.size() * sizeof(double) << '\n';
     }
+  }
+}
+
+
+TEST_CASE("Folded rectilinear cells preserve adjacent native coordinates at half-open faces", "[estimators][rectilinear][rectilinear_faces]")
+{
+  using Native = QMCTraits::RealType;
+  for (const bool skew : {false, true})
+  for (const bool shifted : {false, true})
+  {
+    CAPTURE(skew, shifted);
+    Lattice primitive;
+    primitive.BoxBConds = true;
+    primitive.R = Lattice::Tensor_t(1, skew ? 0.25 : 0, 0, 0, 1, skew ? 0.25 : 0, 0, 0, 1);
+    primitive.reset();
+    Lattice simulation;
+    simulation.BoxBConds = true; simulation.R = 2 * primitive.R; simulation.reset();
+    const RectilinearGrid::Position corner = shifted ? RectilinearGrid::Position(0.25, 0.125, 0.25) : RectilinearGrid::Position(0);
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString(std::string("<estimator type='SpinDensity'><parameter name='grid'>4 4 4</parameter>") +
+        "<parameter name='cell'>" + (skew ? "1 .25 0 0 1 .25 0 0 1" : "1 0 0 0 1 0 0 0 1") +
+        "</parameter><parameter name='corner'>" + (shifted ? ".25 .125 .25" : "0 0 0") +
+        "</parameter><parameter name='folding'>yes</parameter></estimator>"));
+    RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
+    const auto bounds = grid.makeBounds();
+    for (const int image : {-1, 0, 1, 2})
+    {
+      auto point = corner + RectilinearGrid::Position(primitive.toCart(RectilinearGrid::Position(double(image), 0.375, 0.375)));
+      const Native face = point[0];
+      CHECK(grid.index(point, bounds) == std::optional<std::size_t>(5));
+      // At zero use the explicit 1e-30 displacements below; the smallest
+      // subnormal can underflow in an intermediate lattice transformation.
+      if (face == 0) continue;
+      point[0] = std::nextafter(face, -qmcplusplus::numeric_limits<Native>::infinity());
+      CHECK(grid.index(point, bounds) == std::optional<std::size_t>(53));
+      point[0] = std::nextafter(face, qmcplusplus::numeric_limits<Native>::infinity());
+      CHECK(grid.index(point, bounds) == std::optional<std::size_t>(5));
+    }
+    // A representable negative displacement is below the face even when
+    // adding one to its fractional remainder would round to exactly one.
+    if (!shifted)
+    {
+      auto point = RectilinearGrid::Position(primitive.toCart(RectilinearGrid::Position(0, 0.375, 0.375)));
+      point[0] = Native(-1e-30);
+      CHECK(grid.index(point, bounds) == std::optional<std::size_t>(53));
+      point[0] = Native(1e-30);
+      CHECK(grid.index(point, bounds) == std::optional<std::size_t>(5));
+    }
+  }
+}
+
+TEST_CASE("Folding commensurability uses full-precision cell arithmetic", "[estimators][rectilinear][rectilinear_faces]")
+{
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>2 2 2</parameter>"
+      "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>0 0 0</parameter>"
+      "<parameter name='folding'>yes</parameter></estimator>"));
+  for (const double mismatch : {1e-6, 1e-10})
+  {
+    Lattice simulation;
+    simulation.BoxBConds = true; simulation.R.diagonal(2); simulation.R(0, 0) += mismatch; simulation.reset();
+    CHECK_THROWS_AS(RectilinearGrid(SpinDensityInput(doc.getRoot()), simulation), UniformCommunicateError);
+  }
+  Lattice primitive;
+  primitive.BoxBConds = true;
+  primitive.R = Lattice::Tensor_t(0.7, 0.13, 0.04, 0.1, 0.9, -0.05, 0.02, 0.11, 1.2);
+  primitive.reset();
+  Lattice simulation;
+  simulation.BoxBConds = true;
+  simulation.R = dot(Lattice::Tensor_t(2, 1, 0, 0, 3, 1, 0, 0, 2), primitive.R); simulation.reset();
+  REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>2 2 2</parameter>"
+      "<parameter name='cell'>.7 .13 .04 .1 .9 -.05 .02 .11 1.2</parameter><parameter name='corner'>0 0 0</parameter>"
+      "<parameter name='folding'>yes</parameter></estimator>"));
+  CHECK_NOTHROW(RectilinearGrid(SpinDensityInput(doc.getRoot()), simulation));
+}
+
+
+TEST_CASE("Folded face precision scratch is independent across actual threads", "[estimators][rectilinear_faces][operator_contract]")
+{
+  Lattice lattice; lattice.BoxBConds = true; lattice.R.diagonal(2); lattice.reset();
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>4 4 4</parameter>"
+      "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>.25 .125 .25</parameter>"
+      "<parameter name='folding'>yes</parameter></estimator>"));
+  RectilinearGrid grid(SpinDensityInput(doc.getRoot()), lattice);
+  const auto bounds = grid.makeBounds();
+  const int threads = omp_get_max_threads(), count = std::max(64, 2 * threads);
+  std::vector<int> observed(threads, -1);
+  std::vector<std::optional<std::size_t>> bins(count);
+#pragma omp parallel for num_threads(threads)
+  for (int i = 0; i < count; ++i)
+  {
+    observed[omp_get_thread_num()] = omp_get_thread_num();
+    const QMCTraits::RealType face = 1.25;
+    const auto x = i % 3 == 0 ? std::nextafter(face, QMCTraits::RealType(0)) :
+                   i % 3 == 1 ? face : std::nextafter(face, QMCTraits::RealType(2));
+    bins[i] = grid.index({double(x), 0.5, 0.625}, bounds);
+  }
+  for (int i = 0; i < count; ++i)
+    CHECK(bins[i] == std::optional<std::size_t>(i % 3 == 0 ? 53 : 5));
+  for (int t = 0; t < threads; ++t) CHECK(observed[t] == t);
+}
+
+TEST_CASE("Folded geometry ordinary mapping and precise face costs", "[.][rectilinear_benchmark]")
+{
+  namespace bench = testing::benchmark;
+  const std::array<int, 3> sizes{{128, 4096, 65536}};
+  for (int shape = 0; shape < sizes.size(); ++shape)
+  {
+    if (bench::selectedCase() >= 0 && shape != bench::selectedCase()) continue;
+    Lattice simulation; simulation.BoxBConds = true; simulation.R.diagonal(2); simulation.reset();
+    Lattice reduced_cell; reduced_cell.R.diagonal(0.5); reduced_cell.reset();
+    const RectilinearGrid::Position corner{0.25, 0.125, 0.25}, corner_u = simulation.toUnit(corner);
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>16 16 16</parameter>"
+        "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>.25 .125 .25</parameter>"
+        "<parameter name='folding'>yes</parameter></estimator>"));
+    RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
+    const auto bounds = grid.makeBounds();
+    std::vector<RectilinearGrid::Position> positions(sizes[shape]);
+    std::vector<std::size_t> reference(positions.size()), actual(positions.size());
+    for (int p = 0; p < positions.size(); ++p)
+    {
+      const int x = p % 16, y = (p / 16) % 16, z = (p / 256) % 16;
+      positions[p] = corner + RectilinearGrid::Position((x + 0.5) / 16, (y + 0.5) / 16, (z + 0.5) / 16);
+      reference[p] = 256 * x + 16 * y + z;
+    }
+    auto control = [&]() {
+      for (int p = 0; p < positions.size(); ++p)
+      {
+        auto u = reduced_cell.toUnit(simulation.toUnit(positions[p]) - corner_u);
+        std::size_t point = 0;
+        for (int d = 0; d < 3; ++d)
+        {
+          if (!qmcplusplus::isfinite(u[d])) throw std::runtime_error("bad benchmark coordinate");
+          u[d] -= std::floor(u[d]);
+          point += (d == 0 ? 256 : d == 1 ? 16 : 1) * std::min(int(16 * u[d]), 15);
+        }
+        actual[p] = point;
+      }
+    };
+    auto adaptive = [&]() { for (int p = 0; p < positions.size(); ++p) actual[p] = grid.index(positions[p], bounds).value(); };
+    for (const bool first : {true, false})
+    {
+      const bool original = first != bench::reverse();
+      const auto times = original ? bench::measure([]() {}, control) : bench::measure([]() {}, adaptive);
+      CHECK(actual == reference);
+      bench::print("RECTILINEAR_BENCH", shape, original ? "corrected_two_transform_interior" : "adaptive_interior", times);
+    }
+    positions.resize(128); actual.resize(128); reference.resize(128);
+    for (int p = 0; p < positions.size(); ++p)
+    {
+      const QMCTraits::RealType face = 1.25;
+      const auto x = p % 3 == 0 ? std::nextafter(face, QMCTraits::RealType(0)) :
+                     p % 3 == 1 ? face : std::nextafter(face, QMCTraits::RealType(2));
+      positions[p] = {double(x), 0.5, 0.625}; reference[p] = (p % 3 == 0 ? 15 * 256 : 0) + 6 * 16 + 6;
+    }
+    const auto boundary = bench::measure([]() {}, adaptive);
+    CHECK(actual == reference);
+    bench::print("RECTILINEAR_BENCH", shape, "adaptive_128_boundary_points", boundary);
+    if (!bench::verifyOnly()) std::cout << "RECTILINEAR_SHAPE," << shape << ',' << sizes[shape] << ",128,16x16x16\n";
   }
 }
 

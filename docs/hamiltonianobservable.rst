@@ -748,7 +748,13 @@ space. Implicit cells, and explicit commensurate folded cells, follow simulation
 cell changes in reduced coordinates. Implicit grids wrap only periodic axes;
 open axes have finite half-open reduced bounds. Fully open simulations require
 an explicit cell. Folding sums extensive supercell populations into the folded
-domain, without dividing by cell multiplicity.
+domain, without dividing by cell multiplicity. Voxel intervals are half open;
+classify the actual stored particle coordinates against the double-precision
+cell, without an epsilon-width band that wraps interior points onto a face.
+For example, in a mixed-precision run ``float(0.7)`` lies just below a cell face
+specified as double-precision ``0.7``. It remains on that side of the face.
+Commensurability tolerances account for double-precision cell arithmetic rather
+than the precision used to store particle coordinates.
 
 HDF output retains ``name/species/value`` block datasets and records grid shape,
 normalization, populations, ``coordinate_frame`` and ``geometry_role``. ``cell``
