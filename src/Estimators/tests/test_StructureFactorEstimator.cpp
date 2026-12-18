@@ -347,6 +347,17 @@ TEST_CASE("StructureFactorEstimator::Accumulate", "[estimators]")
     auto check = checkVector(rhok_e_expected_scaled, rhok_e, true, tolerance);
     CHECKED_ELSE(check.result) { FAIL_CHECK(check.result_message); }
   }
+  // A reset must clear weights on crowds and non-root ranks, which are never normalized.
+  for (int block = 0; block < 3; ++block)
+  {
+    sfe.zero();
+    REQUIRE(sfe.get_walkers_weight() == 0);
+    sfe.accumulate(ref_walkers, ref_psets, ref_wfns, ref_hams, rng);
+    sfe.normalize(1.0 / sfe.get_walkers_weight());
+    for (int k = 0; k < sfe.getNumKPoints(); ++k)
+      CHECK(sfe.getSKElecElec()[k] == Approx(sfk_e_e_expected[k] / nwalkers).epsilon(tolerance).margin(tolerance));
+  }
+
 }
 
 

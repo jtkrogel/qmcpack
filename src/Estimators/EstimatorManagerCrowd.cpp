@@ -50,7 +50,7 @@ void EstimatorManagerCrowd::startBlock(int steps)
 {
   for (auto& uope : operator_ests_)
     uope->startBlock(steps);
-  block_num_samples_ = 0.0;
+  block_num_samples_ = 0;
   block_weight_      = 0.0;
 }
 

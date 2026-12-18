@@ -158,7 +158,6 @@ void StructureFactorEstimator::normalize(Real invTotWgt)
 {
   sfk_e_e_ *= invTotWgt;
   rhok_e_ *= invTotWgt;
-  walkers_weight_ = 0;
 }
 
 UPtr<OperatorEstBase> StructureFactorEstimator::spawnCrowdClone() const
@@ -169,6 +168,7 @@ UPtr<OperatorEstBase> StructureFactorEstimator::spawnCrowdClone() const
 
 void StructureFactorEstimator::zero()
 {
+  OperatorEstBase::zero();
   sfk_e_e_ = 0;
   rhok_e_  = 0;
 }

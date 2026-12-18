@@ -255,7 +255,7 @@ private:
 
   Vector<FullPrecRealType> AverageCache;
   ///cached block averages of properties, e.g. BlockCPU
-  Vector<RealType> PropertyCache;
+  Vector<FullPrecRealType> PropertyCache;
   ///manager of scalar data
   RecordNamedProperty<FullPrecRealType> BlockAverages;
   ///manager of property data

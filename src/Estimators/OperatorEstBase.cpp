@@ -67,7 +67,6 @@ void OperatorEstBase::write(hdf_archive& file)
   for (auto& h5d : h5desc_)
     h5d.write(data_.data(), file);
 #endif
-  file.pop();
 }
 
 void OperatorEstBase::packData(PooledData<Real>& buffer) const { buffer.add(data_.begin(), data_.end()); }

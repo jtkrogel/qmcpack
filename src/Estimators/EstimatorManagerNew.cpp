@@ -219,6 +219,7 @@ void EstimatorManagerNew::startDriverRun(const std::string& root_name)
   BlockAverages.setValues(0.0);
   AverageCache.resize(BlockAverages.size());
   PropertyCache.resize(BlockProperties.size());
+  PropertyCache = 0.0;
   // Now Estimatormanager New is actually valid i.e. in the state you would expect after the constructor.
   // Until the put is dropped this isn't feasible to fix.
 #if defined(DEBUG_ESTIMATOR_ARCHIVE)

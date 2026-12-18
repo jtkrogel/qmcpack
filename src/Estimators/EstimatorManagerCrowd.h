@@ -13,6 +13,7 @@
 #define QMCPLUSPLUS_ESTIMATORMANAGERCROWD_H
 
 #include <bitset>
+#include <cstdint>
 
 #include "Configuration.h"
 #include "Utilities/Timer.h"
@@ -86,8 +87,8 @@ public:
   RefVector<ScalarEstimatorBase> get_scalar_estimators() { return convertUPtrToRefVector(scalar_estimators_); }
   RefVector<qmcplusplus::OperatorEstBase> get_operator_estimators() { return convertUPtrToRefVector(operator_ests_); }
 
-  RealType get_block_num_samples() const { return block_num_samples_; }
-  RealType get_block_weight() const { return block_weight_; }
+  std::uint64_t get_block_num_samples() const { return block_num_samples_; }
+  FullPrecRealType get_block_weight() const { return block_weight_; }
 
   /** This registers the crowd lever estimators that require listeners into the QMCHamiltonianMultiWalkerResources
    *  We really only need a QMCHamiltonian leader but resource acquisition and release works better this way.
@@ -96,9 +97,9 @@ public:
 
 private:
   ///number of samples accumulated in a block
-  RealType block_num_samples_;
+  std::uint64_t block_num_samples_ = 0;
   ///total weight accumulated in a block
-  RealType block_weight_;
+  FullPrecRealType block_weight_ = 0;
 
   UPtr<ScalarEstimatorBase> main_estimator_;
   ///estimators of simple scalars

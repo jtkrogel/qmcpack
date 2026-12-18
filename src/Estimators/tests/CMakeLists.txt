@@ -41,6 +41,7 @@ set(UTEST_INPUT_FILES ${ALIASED_FILES}
 
 set(SRCS
     test_accumulator.cpp
+    test_OperatorEstBase.cpp
     test_local_energy_est.cpp
     FakeOperatorEstimator.cpp
     EstimatorManagerBaseTest.cpp
@@ -97,6 +98,11 @@ if(USE_OBJECT_TARGET)
 endif()
 
 add_unit_test(BASENAME ${UTEST_NAME} TEST_BINARY $<TARGET_FILE:${UTEST_EXE}> INPUT_FILES ${UTEST_INPUT_FILES})
+
+if(QMC_OMP)
+  add_unit_test(BASENAME ${UTEST_NAME}_threaded THREADS 2 TEST_BINARY $<TARGET_FILE:${UTEST_EXE}>
+                ARGS "[operator_contract]" INPUT_FILES ${UTEST_INPUT_FILES})
+endif()
 
 if(HAVE_MPI)
   set(UTEST_EXE test_${SRC_DIR}_mpi)
