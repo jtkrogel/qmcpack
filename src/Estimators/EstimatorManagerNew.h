@@ -261,6 +261,8 @@ private:
   PooledData<FullPrecRealType> operator_send_buffer_;
   PooledData<FullPrecRealType> operator_recv_buffer_;
   std::vector<FullPrecRealType> reduced_operator_weights_;
+  OperatorEstBase::Counters counter_send_buffer_;
+  OperatorEstBase::Counters counter_recv_buffer_;
   ///manager of scalar data
   RecordNamedProperty<FullPrecRealType> BlockAverages;
   ///manager of property data

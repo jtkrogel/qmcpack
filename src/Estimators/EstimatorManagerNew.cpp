@@ -417,6 +417,20 @@ void EstimatorManagerNew::reduceOperatorEstimators()
   for (std::size_t iop = 0; iop < operator_ests_.size(); ++iop)
   {
     auto& estimator = *operator_ests_[iop];
+    const std::size_t counter_count = estimator.getCounterDataSize();
+    if (counter_count > 0)
+    {
+      if (counter_count > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        throw UniformCommunicateError("EstimatorManagerNew: counter payload exceeds MPI count capacity");
+      counter_send_buffer_.resize(counter_count);
+      counter_recv_buffer_.resize(counter_count);
+      estimator.packCounters(counter_send_buffer_);
+      if (counter_send_buffer_.size() != counter_count)
+        throw UniformCommunicateError("EstimatorManagerNew: counter serialized size mismatch");
+      my_comm_.reduce(counter_send_buffer_.data(), counter_recv_buffer_.data(), counter_count, 0);
+      if (my_comm_.rank() == 0)
+        estimator.unpackCounters(counter_recv_buffer_);
+    }
     const std::size_t payload_size = estimator.getFullDataSize();
     // Diagnostics without statistical payloads do not participate in weighted reduction.
     if (payload_size == 0)

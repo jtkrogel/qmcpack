@@ -38,6 +38,15 @@ public:
     }
   }
 };
+class CountingObservable : public ReductionObservable
+{
+public:
+  std::uint64_t count = 0;
+  std::size_t getCounterDataSize() const override { return 1; }
+  void packCounters(Counters& values) const override { values[0] = count; }
+  void unpackCounters(const Counters& values) override { count = values[0]; }
+};
+
 }
 
 TEST_CASE("Batched reductions allow empty local ranks and preserve successive blocks", "[batched_reduction]")
@@ -129,4 +138,27 @@ TEST_CASE("Batched reductions reject zero global weight on every rank", "[batche
   OHMMS::Controller->allreduce(participants);
   CHECK(participants == OHMMS::Controller->size());
 }
+TEST_CASE("Batched additive counters remain exact above double integer precision", "[batched_reduction]")
+{
+  Communicate& comm = *OHMMS::Controller;
+  QMCHamiltonian ham;
+  EstimatorManagerNew manager(ham, comm);
+  testing::EstimatorManagerNewTestAccess access(manager);
+  auto observable = std::make_unique<CountingObservable>();
+  auto& counter = *observable;
+  constexpr std::uint64_t large = (std::uint64_t(1) << 53) + 1;
+  counter.count = large + comm.rank();
+  OperatorEstBase::MCPWalker walker(1);
+  walker.Weight = comm.rank() + 1;
+  FakeRandom<QMCTraits::FullPrecRealType> rng;
+  counter.accumulate({walker}, {}, {}, {}, rng);
+  access.addOperator(std::move(observable));
+  access.reduceOperatorEstimators();
+  if (comm.rank() == 0)
+  {
+    const std::uint64_t ranks = comm.size();
+    CHECK(counter.count == ranks * large + ranks * (ranks - 1) / 2);
+  }
+}
+
 } // namespace qmcplusplus

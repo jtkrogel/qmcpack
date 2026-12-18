@@ -22,6 +22,7 @@
 #include "QMCHamiltonians/QMCHamiltonian.h"
 #include "QMCWaveFunctions/OrbitalSetTraits.h"
 #include "type_traits/DataLocality.h"
+#include <cstdint>
 #include "hdf/hdf_archive.h"
 #include <bitset>
 
@@ -127,6 +128,12 @@ public:
   Data& get_data() { return data_; }
 
   virtual std::size_t getFullDataSize() const { return data_.size(); }
+
+  // Additive integral metadata is reduced separately and is never weight-normalized.
+  using Counters = std::vector<std::uint64_t>;
+  virtual std::size_t getCounterDataSize() const { return 0; }
+  virtual void packCounters(Counters& buffer) const {}
+  virtual void unpackCounters(const Counters& buffer) {}
 
   /** @ingroup Functions to add or remove estimator data from PooledData<Real>
    *  @brief   used for MPI reduction.
