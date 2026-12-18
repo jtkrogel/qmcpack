@@ -22,6 +22,7 @@
 #include "Estimators/PairCorrelationEstimator.h"
 #include "Utilities/FakeRandom.h"
 #include "EstimatorManagerInputTest.h"
+#include <array>
 #include <MinimalParticlePool.h>
 #include <MinimalHamiltonianPool.h>
 #include <MinimalWaveFunctionPool.h>
@@ -195,5 +196,115 @@ TEST_CASE("EstimatorManagerCrowd PerParticleHamiltonianLogger integration", "[es
   emc.accumulate(walker_refs, p_refs, twf_refs, ham_refs, rng);
 }
 
+
+
+TEST_CASE("PairCorrelation source tables and species populations", "[estimators][pair_contract]")
+{
+  const SimulationCell cell;
+  ParticleSet electrons(cell), ions(cell);
+  electrons.setName("e");
+  electrons.getSpeciesSet().addSpecies("u");
+  electrons.create({1});
+  electrons.R[0] = {0, 0, 0};
+  ions.setName("ion");
+  ions.getSpeciesSet().addSpecies("A");
+  ions.getSpeciesSet().addSpecies("B");
+  ions.create({1, 1});
+  ions.R[0] = {0.5, 0, 0};
+  ions.R[1] = {1.5, 0, 0};
+  ions.update();
+  // Put the AB table before the AA table to test actual table-ID handling.
+  electrons.addTable(ions);
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString(R"(<estimator type="PairCorrelation" name="gofr" sources="ion" num_bin="2" rmax="2"/>)"));
+  PairCorrelationEstimator estimator(PairCorrelationInput(doc.getRoot()), {}, electrons);
+  electrons.update();
+  OperatorEstBase::MCPWalker walker(1);
+  FakeRandom<QMCTraits::FullPrecRealType> rng;
+  estimator.accumulate({walker}, {electrons}, {}, {}, rng);
+  estimator.normalize(1.0 / estimator.get_walkers_weight());
+  const auto& bins = estimator.get_data();
+  REQUIRE(bins.size() == 6);
+  const double volume = 4 * M_PI / 3;
+  CHECK(bins[0] == 0);
+  CHECK(bins[1] == 0);
+  CHECK(bins[2] * volume == Approx(1));
+  CHECK(bins[3] == 0);
+  CHECK(bins[4] == 0);
+  CHECK(bins[5] * volume * 7 == Approx(1));
+
+  // A default EE estimator must ignore existing AB tables safely.
+  REQUIRE(doc.parseFromString(R"(<estimator type="PairCorrelation" num_bin="2" rmax="2"/>)"));
+  CHECK_NOTHROW(PairCorrelationEstimator(PairCorrelationInput(doc.getRoot()), {}, electrons));
+  REQUIRE(doc.parseFromString(R"(<estimator type="PairCorrelation" sources="absent"/>)"));
+  CHECK_THROWS_AS(PairCorrelationEstimator(PairCorrelationInput(doc.getRoot()), {}, electrons), UniformCommunicateError);
+}
+
+TEST_CASE("PairCorrelation includes a partial final radial bin", "[estimators][pair_contract]")
+{
+  const SimulationCell cell;
+  ParticleSet electrons(cell);
+  electrons.setName("e");
+  electrons.getSpeciesSet().addSpecies("u");
+  electrons.create({2});
+  electrons.R[0] = {0, 0, 0};
+  electrons.R[1] = {0.95, 0, 0};
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString(R"(<estimator type="PairCorrelation" rmax="1" dr="0.3"/>)"));
+  PairCorrelationEstimator estimator(PairCorrelationInput(doc.getRoot()), {}, electrons);
+  electrons.update();
+  OperatorEstBase::MCPWalker walker(2);
+  FakeRandom<QMCTraits::FullPrecRealType> rng;
+  estimator.accumulate({walker}, {electrons}, {}, {}, rng);
+  REQUIRE(estimator.get_data().size() == 4);
+  const double shell_volume = 4 * M_PI / 3 * (1 - 0.9 * 0.9 * 0.9);
+  CHECK(estimator.get_data()[3] * shell_volume == Approx(1).epsilon(1e-6));
+  estimator.zero();
+  electrons.R[1] = {1, 0, 0};
+  electrons.update();
+  estimator.accumulate({walker}, {electrons}, {}, {}, rng);
+  for (const auto value : estimator.get_data())
+    CHECK(value == 0);
+  REQUIRE(doc.parseFromString(R"(<estimator type="PairCorrelation" rmax="1" dr="0.3" num_bin="3"/>)"));
+  CHECK_THROWS_AS(PairCorrelationEstimator(PairCorrelationInput(doc.getRoot()), {}, electrons), UniformCommunicateError);
+}
+
+TEST_CASE("PairCorrelation appends radial blocks to HDF", "[estimators][pair_contract]")
+{
+  const SimulationCell cell;
+  ParticleSet electrons(cell);
+  electrons.setName("e");
+  electrons.getSpeciesSet().addSpecies("u");
+  electrons.create({2});
+  electrons.R[0] = {0, 0, 0};
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString(R"(<estimator type="PairCorrelation" name="gofr" num_bin="4" rmax="1"/>)"));
+  PairCorrelationEstimator estimator(PairCorrelationInput(doc.getRoot()), {}, electrons);
+  hdf_archive file;
+  REQUIRE(file.create("pair_blocks.h5"));
+  estimator.registerOperatorEstimator(file);
+  OperatorEstBase::MCPWalker walker(2);
+  FakeRandom<QMCTraits::FullPrecRealType> rng;
+  for (const double separation : {0.1, 0.8})
+  {
+    electrons.R[1] = {separation, 0, 0};
+    electrons.update();
+    estimator.accumulate({walker}, {electrons}, {}, {}, rng);
+    estimator.normalize(1.0 / estimator.get_walkers_weight());
+    estimator.write(file);
+    CHECK(file.group_path_as_string().empty());
+    estimator.zero();
+  }
+  file.close();
+  REQUIRE(file.open("pair_blocks.h5"));
+  std::vector<double> values;
+  std::array<std::size_t, 2> shape{{2, 4}};
+  REQUIRE_NOTHROW(file.readSlabReshaped(values, shape, "gofr/gofr_e_0_0/values"));
+  REQUIRE(values.size() == 8);
+  CHECK(values[0] > 0);
+  CHECK(values[3] == 0);
+  CHECK(values[4] == 0);
+  CHECK(values[7] > 0);
+}
 
 } // namespace qmcplusplus

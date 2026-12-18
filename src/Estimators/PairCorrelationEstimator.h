@@ -25,7 +25,7 @@ class PairCorrelationEstimator : public OperatorEstBase
 {
 public:
   using QMCT         = QMCTraits;
-  using Real         = QMCT::RealType;
+  using Real         = QMCT::FullPrecRealType;
   using FullPrecReal = QMCT::FullPrecRealType;
   using PSPool       = typename ParticleSetPool::PoolType;
 
@@ -92,10 +92,10 @@ private:
 
   void set_norm_factor();
 
-  ParticleSet& getParticleSet(PSPool& psetpool, const std::string& psname) const;
+  const ParticleSet& getParticleSet(const PSPool& psetpool, const std::string& psname) const;
 
 private:
-  const PairCorrelationInput& input_;
+  const PairCorrelationInput input_;
 
   // While these seem like they should be the same as in input there
   // is a bunch ways these can get updated.
@@ -119,16 +119,18 @@ private:
   int num_species_;
   int n_e_;
   std::vector<Real> n_vec_;
+  /// Number of contributing distinct pairs for each histogram channel.
+  std::vector<Real> pair_counts_;
+  /// Reused full-precision output storage and one append cursor per channel.
+  std::vector<Real> output_buffer_;
+  std::vector<std::size_t> append_positions_;
   // AA table ID
   int d_aa_id_;
   /////data
   //Matrix<RealType> gof_r;
   ///prefix of each gof_r
   std::vector<std::string> gof_r_prefix_;
-  /** resize the internal data
-   * @param nbins number of bins for the historgram
-   */
-  void resize(int nbins);
+
 };
 
 } // namespace qmcplusplus
