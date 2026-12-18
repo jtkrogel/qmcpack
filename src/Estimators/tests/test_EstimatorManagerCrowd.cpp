@@ -23,6 +23,7 @@
 #include "Utilities/FakeRandom.h"
 #include "EstimatorManagerInputTest.h"
 #include <array>
+#include "EstimatorBenchmark.h"
 #include <limits>
 #include <MinimalParticlePool.h>
 #include <MinimalHamiltonianPool.h>
@@ -39,6 +40,39 @@ class PairCorrelationEstimatorAccess
 public:
   static std::pair<const void*, const void*> scratch(const PairCorrelationEstimator& estimator)
   { return {estimator.aa_distances_.data(), estimator.aa_displacements_.data()}; }
+  // Corrected original AA organization: temporary rows and computed pair IDs.
+  // Keep current guards, physical normalization, bounds and weights identical.
+  static void allocatedRows(PairCorrelationEstimator& estimator,
+                            const RefVector<OperatorEstBase::MCPWalker>& walkers,
+                            const RefVector<ParticleSet>& particles)
+  {
+    estimator.validateWeights(walkers);
+    if (walkers.size() != particles.size() || !estimator.other_ids_.empty())
+      throw std::runtime_error("AA-only PairCorrelation benchmark received incompatible inputs");
+    for (const ParticleSet& particle : particles) estimator.validateParticles(particle);
+    DistanceTable::DistRow distances(estimator.n_e_);
+    DistanceTable::DisplRow displacements(estimator.n_e_);
+    for (std::size_t walker = 0; walker < walkers.size(); ++walker)
+    {
+      const double weight = walkers[walker].get().Weight;
+      if (weight == 0) continue;
+      const auto& particle = particles[walker].get();
+      const auto& table = particle.getDistTableAA(estimator.d_aa_id_);
+      for (int i = 1; i < table.centers(); ++i)
+      {
+        table.evalRow(particle, i, distances, displacements, 0, i);
+        for (int j = 0; j < i; ++j)
+          if (distances[j] < estimator.rmax_)
+          {
+            const int bin = std::min(estimator.num_bins_ - 1, int(estimator.delta_inv_ * distances[j]));
+            const int pair = estimator.gen_pair_id(particle.GroupID[i], particle.GroupID[j], estimator.num_species_);
+            estimator.data_[pair * estimator.num_bins_ + bin] += weight * estimator.norm_factor_(pair, bin);
+          }
+      }
+      estimator.walkers_weight_ += weight;
+    }
+  }
+
 };
 }
 
@@ -560,6 +594,55 @@ TEST_CASE("PairCorrelation records finite-pair and aggregated source channel def
     CHECK(second == second_counts[channel]);
     CHECK(first_name == first_species[channel]);
     CHECK(second_name == second_species[channel]);
+  }
+}
+
+
+TEST_CASE("PairCorrelation corrected row allocation and pair-map benchmark", "[.][pair_benchmark]")
+{
+  using namespace testing::benchmark;
+  int index = 0;
+  for (const int count : {8, 64, 256, 1024})
+  {
+    if (selectedCase() >= 0 && selectedCase() != index) { ++index; continue; }
+    Lattice lattice; lattice.BoxBConds = true; lattice.R.diagonal(10); lattice.reset();
+    const SimulationCell cell(lattice);
+    ParticleSet particles(cell); particles.setName("e");
+    particles.getSpeciesSet().addSpecies("u"); particles.getSpeciesSet().addSpecies("d");
+    particles.create({count/2, count/2});
+    for (int particle = 0; particle < count; ++particle)
+      particles.R[particle] = {10.0 * ((particle * 17 + 3) % 1031) / 1031,
+          10.0 * ((particle * 31 + 7) % 1033) / 1033, 10.0 * ((particle * 47 + 11) % 1039) / 1039};
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<estimator type='PairCorrelation' num_bin='64' rmax='4'/>"));
+    PairCorrelationEstimator allocated(PairCorrelationInput(doc.getRoot()), {}, particles);
+    PairCorrelationEstimator retained(PairCorrelationInput(doc.getRoot()), {}, particles);
+    particles.update();
+    OperatorEstBase::MCPWalker walker(count); walker.Weight = 1.75;
+    const RefVector<OperatorEstBase::MCPWalker> walkers{walker};
+    const RefVector<ParticleSet> psets{particles};
+    FakeRandom<double> rng;
+    const auto run_allocated = [&] { testing::PairCorrelationEstimatorAccess::allocatedRows(allocated, walkers, psets); };
+    const auto run_retained = [&] { retained.accumulate(walkers, psets, {}, {}, rng); };
+    run_allocated(); run_retained();
+    REQUIRE(allocated.get_data() == retained.get_data());
+    REQUIRE(allocated.get_walkers_weight() == retained.get_walkers_weight());
+    const auto original_scratch = testing::PairCorrelationEstimatorAccess::scratch(retained);
+    const auto benchmark_path = [&](bool reference) {
+      const auto times = reference ? measure([&] { allocated.zero(); }, run_allocated) :
+                                     measure([&] { retained.zero(); }, run_retained);
+      print("PAIR_BENCH", index, reference ? "allocated_rows_dynamic_pair_id" : "retained_rows_pair_id_map", times,
+            count * 4 * sizeof(QMCTraits::RealType));
+    };
+    if (mode() == "both")
+    {
+      benchmark_path(!reverse()); benchmark_path(reverse());
+    }
+    else if (mode() == "allocated") benchmark_path(true);
+    else if (mode() == "retained") benchmark_path(false);
+    else FAIL("Unknown PairCorrelation benchmark mode");
+    CHECK(testing::PairCorrelationEstimatorAccess::scratch(retained) == original_scratch);
+    ++index;
   }
 }
 
