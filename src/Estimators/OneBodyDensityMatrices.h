@@ -67,6 +67,7 @@ private:
                       RandomBase<FullPrecReal>& rng);
   void validateParticles(const ParticleSet& particles) const;
   void allocate();
+  bool preferBasisFirst(int particles) const;
   void normalizeBasis(ParticleSet& particles, Communicate* comm = nullptr);
   void normalizeBasisImpl(ParticleSet& particles);
   void initializeProposalContext(const ParticleSet& particles, Communicate* comm = nullptr);
@@ -125,8 +126,8 @@ private:
   std::vector<std::string> species_names_;
   std::vector<size_t> data_offsets_;
   std::vector<Real> proposal_weights_;
-  // Choose the association with the smaller species/sample dimension in the
-  // quadratic-basis product. Each crowd owns its bounded intermediate arrays.
+  // Favor the smaller quadratic-basis product with a conservative tiled-call
+  // crossover. Each crowd owns its bounded intermediate arrays.
   std::vector<bool> basis_first_;
   std::vector<Matrix<FullPrecValue>> particle_basis_, ratios_, integrated_basis_, projected_ratios_, number_matrix_;
   std::vector<Value> psi_ratios_;

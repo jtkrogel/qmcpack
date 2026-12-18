@@ -417,6 +417,15 @@ void OneBodyDensityMatrices::writeProposalReference(hdf_archive& file) const
   file.pop();
 }
 
+bool OneBodyDensityMatrices::preferBasisFirst(int particles) const
+{
+  const size_t count = static_cast<size_t>(particles);
+  // Multiple tiles add BLAS calls to the basis-first association. Near the
+  // crossover, retain particle-first unless at least one tile of quadratic
+  // basis work is saved; a single tile has equal call counts for both orders.
+  return count > samples_ && (samples_ <= tile_ || count - samples_ >= tile_);
+}
+
 void OneBodyDensityMatrices::allocate()
 {
   data_offsets_.assign(1, 0);
@@ -424,7 +433,7 @@ void OneBodyDensityMatrices::allocate()
   {
     basis_first_.resize(species_sizes_.size());
     for (size_t s = 0; s < species_sizes_.size(); ++s)
-      basis_first_[s] = static_cast<size_t>(species_sizes_[s]) > samples_;
+      basis_first_[s] = preferBasisFirst(species_sizes_[s]);
   }
   for (size_t s = 0; s < species_sizes_.size(); ++s)
   {

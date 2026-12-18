@@ -73,7 +73,7 @@ public:
     estimator.basis_first_.resize(estimator.species_sizes_.size());
     for (size_t s = 0; s < estimator.species_sizes_.size(); ++s)
       estimator.basis_first_[s] = estimator.species_sizes_[s] > 0 &&
-          (mode < 0 ? static_cast<size_t>(estimator.species_sizes_[s]) > estimator.samples_ : mode != 0);
+          (mode < 0 ? estimator.preferBasisFirst(estimator.species_sizes_[s]) : mode != 0);
     tile(estimator, estimator.tile_);
   }
   static const auto& associations(const OneBodyDensityMatrices& estimator) { return estimator.basis_first_; }
@@ -1272,6 +1272,7 @@ TEST_CASE("1RDM bounded matrix tiles versus corrected full-sample storage", "[.]
       auto result = std::make_unique<OneBodyDensityMatrices>(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
                                                              particles.getSpeciesSet(), bases, particles);
       Access::tile(*result, tile);
+      Access::association(*result, -1);
       return result;
     };
     std::unique_ptr<OneBodyDensityMatrices> full, tiled;
@@ -1406,6 +1407,7 @@ TEST_CASE("1RDM contraction orders preserve weighted species entries and partial
   for (const bool density : {false, true})
   for (const bool swapped : {false, true})
   for (const bool empty : {false, true})
+  for (const int samples : {5, 8})
   for (const int order : {-1, 0, 1})
   {
     const double length = density ? 1 : 2 * M_PI;
@@ -1432,13 +1434,14 @@ TEST_CASE("1RDM contraction orders preserve weighted species entries and partial
         xml += "<basis species='" + names[s] + "' sposets='" + names[s] + "'/>";
       }
     xml += "<parameter name='integrator'>" + std::string(density ? "density" : "uniform") +
-        "</parameter><parameter name='samples'>5</parameter><parameter name='warmup'>4</parameter>"
+        "</parameter><parameter name='samples'>" + std::to_string(samples) +
+        "</parameter><parameter name='warmup'>4</parameter>"
         "<parameter name='timestep'>.02</parameter><parameter name='use_drift'>no</parameter></estimator>";
     Libxml2Document doc; REQUIRE(doc.parseFromString(xml));
     OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
                                      particles.getSpeciesSet(), bases, particles);
     Access::tile(estimator, 3); Access::association(estimator, order);
-    CHECK(Access::associations(estimator)[0] == (order != 0));
+    CHECK(Access::associations(estimator)[0] == (order > 0 || (order < 0 && samples == 5)));
     if (!empty) CHECK(Access::associations(estimator)[1] == (order > 0));
     RuntimeOptions options; TrialWaveFunction psi(options);
     OperatorEstBase::MCPWalker walker(particles.getTotalNum());
