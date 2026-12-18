@@ -525,7 +525,7 @@ TEST_CASE("Magnetization actual spinor Slater ratios across simultaneous crowds"
           expected[t][2] += weight * std::real((a - b) / denominator);
         }
         pset.update(); wavefunctions[t].push_back(psi.makeClone(pset)); wavefunctions[t].back()->evaluateLog(pset);
-        virtuals[t].push_back(std::make_unique<VirtualParticleSet>(pset, samples));
+        virtuals[t].push_back(std::make_unique<VirtualParticleSet>(pset));
         particle_refs[t].emplace_back(pset); wavefunction_refs[t].emplace_back(*wavefunctions[t].back());
         walkers[t].emplace_back(np); walkers[t].back().Weight = weight;
       }
