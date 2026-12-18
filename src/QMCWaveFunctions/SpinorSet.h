@@ -30,6 +30,8 @@ public:
 
   std::string getClassName() const override { return "SpinorSet"; }
   bool isOptimizable() const override { return spo_up->isOptimizable() || spo_dn->isOptimizable(); }
+  bool isParticleContextIndependent() const override
+  { return spo_up->isParticleContextIndependent() && spo_dn->isParticleContextIndependent(); }
   bool isOMPoffload() const override { return spo_up->isOMPoffload() || spo_dn->isOMPoffload(); }
   bool hasIonDerivs() const override { return spo_up->hasIonDerivs() || spo_dn->hasIonDerivs(); }
   bool isRotationSupported() const override { return spo_up->isRotationSupported() && spo_dn->isRotationSupported(); }

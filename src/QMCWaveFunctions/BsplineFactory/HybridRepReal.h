@@ -88,6 +88,8 @@ public:
     HYBRIDBASE::applyRotation(rot_mat, use_stored_copy);
   }
 
+  bool isParticleContextIndependent() const override { return false; }
+
   std::string getClassName() const final { return "Hybrid" + SPLINEBASE::getClassName(); }
   std::string getKeyword() const final { return "Hybrid" + SPLINEBASE::getKeyword(); }
   bool isOMPoffload() const final { return false; }

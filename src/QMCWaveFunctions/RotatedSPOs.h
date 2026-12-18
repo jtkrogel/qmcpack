@@ -35,6 +35,7 @@ public:
 
   std::string getClassName() const override { return "RotatedSPOs"; }
   bool isOptimizable() const override { return true; }
+  bool isParticleContextIndependent() const override { return Phi_->isParticleContextIndependent(); }
   bool isOMPoffload() const override { return Phi_->isOMPoffload(); }
   bool hasIonDerivs() const override { return Phi_->hasIonDerivs(); }
 

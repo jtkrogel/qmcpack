@@ -58,6 +58,7 @@ public:
   {}
 
   std::string getClassName() const override { return "PWRealOrbitalSet"; }
+  bool isParticleContextIndependent() const override { return true; }
 
   /// Delete myBasisSet only when OwnBasisSet is true.
   ~PWRealOrbitalSet() override;

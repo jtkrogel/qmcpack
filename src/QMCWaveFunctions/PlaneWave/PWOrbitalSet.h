@@ -54,6 +54,7 @@ public:
   {}
 
   std::string getClassName() const override { return "PWOrbitalSet"; }
+  bool isParticleContextIndependent() const override { return true; }
 
 
   /// Release an owned basis and, for a non-clone, the coefficient matrix.

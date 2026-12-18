@@ -123,6 +123,7 @@ public:
   SplineC2R(const SplineC2R& in);
 
   virtual std::string getClassName() const override { return "SplineC2R"; }
+  bool isParticleContextIndependent() const override { return true; }
   virtual std::string getKeyword() const override { return "SplineC2R"; }
   virtual bool isOMPoffload() const override { return bool(offload_mapper_); }
 

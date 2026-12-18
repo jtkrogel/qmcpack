@@ -16,6 +16,7 @@
 #define QMCPLUSPLUS_COMPOSITE_SPOSET_H
 
 #include "QMCWaveFunctions/SPOSet.h"
+#include <algorithm>
 #include "QMCWaveFunctions/BasisSetBase.h"
 #include "QMCWaveFunctions/SPOSetBuilder.h"
 #include "QMCWaveFunctions/SPOSetBuilderFactory.h"
@@ -54,6 +55,11 @@ public:
   ~CompositeSPOSet() override;
 
   std::string getClassName() const override { return "CompositeSPOSet"; }
+  bool isParticleContextIndependent() const override
+  {
+    return std::all_of(components.begin(), components.end(),
+                       [](const auto& component) { return component->isParticleContextIndependent(); });
+  }
 
   ///print out component info
   void report();

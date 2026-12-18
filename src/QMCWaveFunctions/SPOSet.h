@@ -126,6 +126,14 @@ public:
   /// Query if this SPOSet uses OpenMP offload
   virtual bool isOMPoffload() const { return false; }
 
+  /** At the same active position and spin in the same environment, values and
+   * derivatives do not depend on the selected particle/group. This permits
+   * estimator basis reuse; it does not imply thread-safe scratch or invariance
+   * under coordinate, ion-position or parameter changes. Unknown SPOs are safe
+   * by default and retain a separate representative for each measured species.
+   */
+  virtual bool isParticleContextIndependent() const { return false; }
+
   /** Query if this SPOSet has an explicit ion dependence. returns true if it does.
   */
   virtual bool hasIonDerivs() const { return false; }
