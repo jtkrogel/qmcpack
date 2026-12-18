@@ -293,4 +293,35 @@ TEST_CASE("Direct EnergyDensity static counts survive absent ion potentials", "[
   CHECK(values(0, 2) + values(1, 2) == 0);
 }
 
+
+TEST_CASE("EnergyDensity local counts reject overflow before changing block data", "[estimators][energy_direct]")
+{
+  auto pool = energyPool();
+  auto& particles = *pool.getParticleSet("e");
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' name='ed' dynamic='e'>" + full_grid + "</estimator>"));
+  NEEnergyDensityEstimator rank(EnergyDensityInput(doc.getRoot()), pool.getPool());
+  auto clone = rank.spawnCrowdClone();
+  auto& crowd = dynamic_cast<NEEnergyDensityEstimator&>(*clone);
+  OperatorEstBase::MCPWalker walker(2);
+  walker.Weight = 1;
+  FakeRandom<double> rng;
+  crowd.accumulate({walker}, {particles}, {}, {}, rng);
+  REQUIRE(crowd.getSampleCount() == 1);
+  constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+  rank.unpackCounters({maximum});
+  CHECK_THROWS_AS(rank.collect({crowd}), std::runtime_error);
+  CHECK(rank.get_walkers_weight() == 0);
+  CHECK(rank.getSampleCount() == maximum);
+  CHECK(Access::grid(rank, 0)(0, 0) == 0);
+  CHECK(crowd.getSampleCount() == 1);
+  CHECK_THROWS_AS(rank.accumulate({walker}, {particles}, {}, {}, rng), std::runtime_error);
+  CHECK(rank.get_walkers_weight() == 0);
+  CHECK(rank.getSampleCount() == maximum);
+  rank.unpackCounters({maximum - 1});
+  CHECK_NOTHROW(rank.collect({crowd}));
+  CHECK(rank.getSampleCount() == maximum);
+  CHECK(rank.get_walkers_weight() == 1);
+}
+
 } // namespace qmcplusplus

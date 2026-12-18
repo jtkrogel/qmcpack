@@ -182,6 +182,8 @@ void NEEnergyDensityEstimator::accumulate(const RefVector<MCPWalker>& walkers, c
 {
   if (walkers.size() != psets.size())
     throw UniformCommunicateError("EnergyDensity: walker and particle-set counts differ");
+  if (walkers.size() > std::numeric_limits<std::uint64_t>::max() - sample_count_)
+    throw std::runtime_error("EnergyDensity: local measurement count exceeds uint64 range");
   combineActiveReports(kinetic_values_, reduced_kinetic_, walkers.size(), dynamic_count_);
   combineActiveReports(local_pot_values_, reduced_potential_, walkers.size(), dynamic_count_);
   combineActiveReports(local_ion_pot_values_, reduced_ion_potential_, walkers.size(), ion_count_);
@@ -316,6 +318,14 @@ void NEEnergyDensityEstimator::unpackData(PooledData<FullPrecReal>& buffer)
 }
 void NEEnergyDensityEstimator::collect(const RefVector<OperatorEstBase>& estimators)
 {
+  auto collected_count = sample_count_;
+  for (const OperatorEstBase& erased : estimators)
+  {
+    const auto& crowd = dynamic_cast<const NEEnergyDensityEstimator&>(erased);
+    if (crowd.sample_count_ > std::numeric_limits<std::uint64_t>::max() - collected_count)
+      throw std::runtime_error("EnergyDensity: crowd measurement count sum exceeds uint64 range");
+    collected_count += crowd.sample_count_;
+  }
   for (OperatorEstBase& erased : estimators)
   {
     const auto& crowd = dynamic_cast<NEEnergyDensityEstimator&>(erased);
@@ -335,8 +345,8 @@ void NEEnergyDensityEstimator::collect(const RefVector<OperatorEstBase>& estimat
           destination[element] += source[element];
       }
     walkers_weight_ += crowd.walkers_weight_;
-    sample_count_ += crowd.sample_count_;
   }
+  sample_count_ = collected_count;
 }
 void NEEnergyDensityEstimator::normalize(FullPrecReal inverse_weight)
 {
