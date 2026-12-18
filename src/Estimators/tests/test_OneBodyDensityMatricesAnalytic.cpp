@@ -13,6 +13,9 @@
 #include "Utilities/StdRandom.h"
 #include "FakeRandom.h"
 #include <tuple>
+#include <chrono>
+#include <cstdlib>
+#include <iomanip>
 #include <fstream>
 #include <sstream>
 #include "MomentumDistribution.h"
@@ -39,6 +42,31 @@ public:
   static const auto& positions(const OneBodyDensityMatrices& estimator) { return estimator.rsamples_; }
   static const auto& weights(const OneBodyDensityMatrices& estimator) { return estimator.samples_weights_; }
   static auto moves(const OneBodyDensityMatrices& estimator) { return estimator.nmoves_; }
+  static void tile(OneBodyDensityMatrices& estimator, size_t length)
+  {
+    estimator.tile_ = std::min(length, estimator.samples_);
+    for (auto& basis : estimator.bases_)
+      basis.samples.resize(estimator.tile_, basis.size());
+    estimator.particle_basis_.clear();
+    estimator.ratios_.clear();
+    estimator.integrated_basis_.clear();
+    estimator.number_matrix_.clear();
+    estimator.allocate();
+  }
+  static size_t matrixAndSampleBytes(const OneBodyDensityMatrices& estimator)
+  {
+    size_t elements = 0;
+    for (const auto& basis : estimator.bases_)
+      elements += basis.samples.size();
+    for (const auto* matrices : {&estimator.particle_basis_, &estimator.ratios_,
+                                 &estimator.integrated_basis_, &estimator.number_matrix_})
+      for (const auto& matrix : *matrices)
+        elements += matrix.size();
+    return elements * sizeof(OneBodyDensityMatrices::FullPrecValue) +
+        estimator.rsamples_.size() * sizeof(OneBodyDensityMatrices::Position) +
+        (estimator.ssamples_.size() + estimator.samples_weights_.size()) * sizeof(double) +
+        estimator.psi_ratios_.size() * sizeof(OneBodyDensityMatrices::Value);
+  }
   static double spinIntegral(const OneBodyDensityMatrices& estimator)
   {
     double sum = 0;
@@ -147,9 +175,12 @@ private:
 #else
       else
       {
-        values[b] = b == 0 ? 1 : (b == 1 ? std::sqrt(2.0) * std::cos(x) : std::sqrt(2.0) * std::sin(x));
-        gradients[b][axis_] = b == 0 ? 0 : (b == 1 ? -std::sqrt(2.0) * std::sin(x) : std::sqrt(2.0) * std::cos(x));
-        laplacians[b] = b == 0 ? 0 : -values[b];
+        const int frequency = (b + 1) / 2;
+        const double phase = frequency * x;
+        values[b] = b == 0 ? 1 : std::sqrt(2.0) * (b % 2 ? std::cos(phase) : std::sin(phase));
+        gradients[b][axis_] = b == 0 ? 0 : std::sqrt(2.0) * frequency *
+            (b % 2 ? -std::sin(phase) : std::cos(phase));
+        laplacians[b] = -frequency * frequency * values[b];
       }
 #endif
     }
@@ -787,6 +818,95 @@ TEST_CASE("Density and momentum ratios prepare real multideterminant spin groups
         psi->rejectMove(particle);
         particles.rejectMove(particle);
       }
+    }
+  }
+}
+
+
+TEST_CASE("1RDM bounded matrix tiles versus corrected full-sample storage", "[.][obdm_benchmark]")
+{
+  // e9f78365 stored a particles-by-all-samples ratio matrix. The untiled
+  // reference below retains that layout with the corrected current physics,
+  // full precision, identical uniform samples and identical orbital calls.
+  const std::array<std::array<int, 3>, 5> shapes{{
+      {{8, 40, 8}}, {{64, 128, 32}}, {{256, 256, 64}}, {{1024, 1024, 128}}, {{4096, 4096, 128}}}};
+  const char* selected_mode = std::getenv("QMC_ESTIMATOR_BENCH_MODE");
+  const std::string mode = selected_mode ? selected_mode : "both";
+  REQUIRE((mode == "both" || mode == "full" || mode == "tiled"));
+  const char* selected_case = std::getenv("QMC_ESTIMATOR_BENCH_CASE");
+  const int shape_index = selected_case ? std::stoi(selected_case) : -1;
+  const bool verify_only = std::getenv("QMC_ESTIMATOR_BENCH_VERIFY_ONLY") != nullptr;
+  for (int index = 0; index < shapes.size(); ++index)
+  {
+    if (shape_index >= 0 && index != shape_index)
+      continue;
+    const auto [np, samples, basis_size] = shapes[index];
+    const auto lattice = densityCell(2 * M_PI);
+    SimulationCell cell(lattice);
+    ParticleSet particles(cell);
+    densityParticles(particles, {np / 2, np - np / 2}, {"u", "d"});
+    SPOSet::SPOMap bases;
+    bases.emplace("fourier", std::make_unique<DensityAnalyticSPO>("fourier", basis_size, 0, -1,
+                                                                 DensityAnalyticSPO::Kind::fourier));
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='rdm_benchmark'>"
+        "<parameter name='basis'>fourier</parameter><parameter name='integrator'>uniform</parameter>"
+        "<parameter name='samples'>" + std::to_string(samples) + "</parameter></estimator>"));
+    auto make_estimator = [&](size_t tile) {
+      auto result = std::make_unique<OneBodyDensityMatrices>(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
+                                                             particles.getSpeciesSet(), bases, particles);
+      Access::tile(*result, tile);
+      return result;
+    };
+    std::unique_ptr<OneBodyDensityMatrices> full, tiled;
+    if (mode != "tiled")
+      full = make_estimator(samples);
+    if (mode != "full")
+      tiled = make_estimator(64);
+    RuntimeOptions options;
+    TrialWaveFunction psi(options); // Unit ratios isolate estimator work from determinant algorithms.
+    OperatorEstBase::MCPWalker walker(np);
+    walker.Weight = 1.25;
+    StdRandom<double> rng;
+    const auto evaluate = [&](OneBodyDensityMatrices& estimator) {
+      estimator.zero();
+      rng.init(4179);
+      estimator.accumulate({walker}, {particles}, {psi}, {}, rng);
+    };
+    if (full)
+      evaluate(*full);
+    if (tiled)
+      evaluate(*tiled);
+    if (full && tiled)
+    {
+      REQUIRE(full->get_data().size() == tiled->get_data().size());
+      for (size_t element = 0; element < full->get_data().size(); ++element)
+        CHECK(tiled->get_data()[element] == Approx(full->get_data()[element]).epsilon(2e-10).margin(2e-9));
+    }
+    for (auto* estimator : {full.get(), tiled.get()})
+      if (estimator)
+        CHECK(estimator->get_data()[0] == Approx(walker.Weight * (np / 2)).epsilon(2e-12));
+    if (verify_only)
+      continue;
+    const bool reverse = std::getenv("QMC_ESTIMATOR_BENCH_REVERSE") != nullptr;
+    for (const bool full_first : {true, false})
+    {
+      const bool untiled = full_first != reverse;
+      auto* estimator = untiled ? full.get() : tiled.get();
+      if (!estimator)
+        continue;
+      std::vector<double> times;
+      for (int repeat = 0; repeat < 7; ++repeat)
+      {
+        const auto start = std::chrono::steady_clock::now();
+        evaluate(*estimator);
+        times.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+      }
+      std::sort(times.begin(), times.end());
+      std::cout << "OBDM_BENCH," << np << ',' << samples << ',' << basis_size << ','
+                << (untiled ? "corrected_full_sample" : "tiled64") << ',' << std::setprecision(9)
+                << times.front() << ',' << times[3] << ',' << times.back() << ','
+                << Access::matrixAndSampleBytes(*estimator) << '\n';
     }
   }
 }

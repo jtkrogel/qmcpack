@@ -23,6 +23,10 @@
 #include "Utilities/for_testing/checkVector.hpp"
 #include "type_traits/complex_help.hpp"
 #include <iostream>
+#include <chrono>
+#include <cstdlib>
+#include <iomanip>
+#include "FakeRandom.h"
 
 namespace qmcplusplus
 {
@@ -522,6 +526,84 @@ TEST_CASE("StructureFactor rejects changed lattice or species metadata", "[estim
   cell.getLattice().R *= 2;
   cell.getLattice().reset();
   CHECK_THROWS_AS(estimator.accumulate({walker}, {particles}, {}, {}, rng), UniformCommunicateError);
+}
+
+
+TEST_CASE("StructureFactor independent-grid recurrence versus direct phases", "[.][structure_benchmark]")
+{
+  const std::array<int, 4> populations{{8, 64, 256, 1024}};
+  const std::array<double, 4> cutoffs{{2, 4, 6.1, 8.1}};
+  const bool verify_only = std::getenv("QMC_ESTIMATOR_BENCH_VERIFY_ONLY") != nullptr;
+  for (size_t shape = 0; shape < populations.size(); ++shape)
+  for (const bool species : {false, true})
+  {
+    const int np = populations[shape];
+    Lattice lattice;
+    lattice.BoxBConds = true;
+    lattice.R.diagonal(2 * M_PI);
+    lattice.reset();
+    ParticleSetPool pool(*OHMMS::Controller);
+    pool.createSimulationCellByLattice(lattice);
+    auto owner = std::make_unique<ParticleSet>(pool.getSimulationCell());
+    auto& particles = *owner;
+    particles.setName("e");
+    particles.create({np / 2, np - np / 2});
+    auto& names = particles.getSpeciesSet();
+    names.addSpecies("u");
+    names.addSpecies("d");
+    const int mass = names.addAttribute("mass");
+    names(mass, 0) = names(mass, 1) = 1;
+    particles.resetGroups();
+    for (int p = 0; p < np; ++p)
+      particles.R[p] = {QMCTraits::RealType(std::fmod(0.137 * (p + 1), 1.0) * 2 * M_PI),
+                         QMCTraits::RealType(std::fmod(0.237 * (p + 1), 1.0) * 2 * M_PI),
+                         QMCTraits::RealType(std::fmod(0.337 * (p + 1), 1.0) * 2 * M_PI)};
+    particles.update();
+    pool.addParticleSet(std::move(owner));
+    Libxml2Document doc;
+    const std::string xml = std::string("<estimator type='StructureFactor' name='structure_benchmark' target='e' ") +
+        "writerho='yes' writeionion='no' spin_resolved='" + (species ? "yes" : "no") + "'>"
+        "<parameter name='kmax'>" + std::to_string(cutoffs[shape]) + "</parameter>"
+        "<parameter name='include_k0'>yes</parameter></estimator>";
+    REQUIRE(doc.parseFromString(xml));
+    const StructureFactorInput input(doc.getRoot());
+    StructureFactorEstimator direct(input, pool.getPool()), recurrence(input, pool.getPool());
+    testing::StructureFactorAccess::directPhases(direct);
+    OperatorEstBase::MCPWalker walker(np);
+    walker.Weight = 1.25;
+    FakeRandom<double> rng;
+    const auto evaluate = [&](StructureFactorEstimator& estimator) {
+      estimator.zero();
+      estimator.accumulate({walker}, {particles}, {}, {}, rng);
+    };
+    evaluate(direct);
+    evaluate(recurrence);
+    PooledData<double> reference, measured;
+    direct.packData(reference);
+    recurrence.packData(measured);
+    REQUIRE(reference.size() == measured.size());
+    for (size_t element = 0; element < reference.size(); ++element)
+      CHECK(measured[element] == Approx(reference[element]).epsilon(2e-11).margin(2e-8));
+    if (verify_only)
+      continue;
+    const bool reverse = std::getenv("QMC_ESTIMATOR_BENCH_REVERSE") != nullptr;
+    for (const bool first : {true, false})
+    {
+      const bool naive = first != reverse;
+      auto& estimator = naive ? direct : recurrence;
+      std::vector<double> times;
+      for (int repeat = 0; repeat < 7; ++repeat)
+      {
+        const auto start = std::chrono::steady_clock::now();
+        evaluate(estimator);
+        times.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+      }
+      std::sort(times.begin(), times.end());
+      std::cout << "STRUCTURE_BENCH," << np << ',' << estimator.getNumKPoints() << ',' << (species ? 2 : 1) << ','
+                << (naive ? "direct_trig" : "bounded_recurrence") << ',' << std::setprecision(9)
+                << times.front() << ',' << times[3] << ',' << times.back() << '\n';
+    }
+  }
 }
 
 } // namespace qmcplusplus

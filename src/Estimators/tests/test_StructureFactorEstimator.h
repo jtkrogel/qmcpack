@@ -30,6 +30,12 @@ public:
     return StructureFactorEstimator(sfi, pset_ions, pset_elec, data_locality);
   }
 
+  static void directPhases(StructureFactorEstimator& estimator)
+  {
+    estimator.use_cache_ = false;
+    estimator.phases_.reset();
+  }
+
   const Vector<Real>& getSKElecElec(const StructureFactorEstimator& sfe) const { return sfe.getSKElecElec(); }
   const Vector<std::complex<Real>>& getRhoKElec(const StructureFactorEstimator& sfe) const { return sfe.getRhoKElec(); }
 };
