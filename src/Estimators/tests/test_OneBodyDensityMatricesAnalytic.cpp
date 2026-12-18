@@ -1250,6 +1250,8 @@ TEST_CASE("1RDM bounded matrix tiles versus corrected full-sample storage", "[.]
   const char* requested_tile = std::getenv("QMC_ESTIMATOR_BENCH_TILE");
   const size_t tile_size = requested_tile ? std::stoul(requested_tile) : 64;
   REQUIRE(tile_size > 0);
+  const char* reference_tile_input = std::getenv("QMC_ESTIMATOR_BENCH_REFERENCE_TILE");
+  const size_t reference_tile = reference_tile_input ? std::stoul(reference_tile_input) : 0;
   for (int index = 0; index < shapes.size(); ++index)
   {
     if (shape_index >= 0 && index != shape_index)
@@ -1274,7 +1276,7 @@ TEST_CASE("1RDM bounded matrix tiles versus corrected full-sample storage", "[.]
     };
     std::unique_ptr<OneBodyDensityMatrices> full, tiled;
     if (mode != "tiled")
-      full = make_estimator(samples);
+      full = make_estimator(reference_tile ? reference_tile : samples);
     if (mode != "full")
       tiled = make_estimator(tile_size);
     if (full) Access::association(*full, 0); // Corrected untuned reference retains original R*D organization.
@@ -1325,7 +1327,8 @@ TEST_CASE("1RDM bounded matrix tiles versus corrected full-sample storage", "[.]
       std::sort(times.begin(), times.end());
       std::sort(product_times.begin(), product_times.end());
       std::cout << "OBDM_BENCH," << np << ',' << samples << ',' << basis_size << ','
-                << (untiled ? "corrected_full_sample" : "tiled" + std::to_string(tile_size)) << ',' << std::setprecision(9)
+                << (untiled ? (reference_tile ? "corrected_particle_tile" + std::to_string(reference_tile) : "corrected_full_sample") :
+                             "tiled" + std::to_string(tile_size)) << ',' << std::setprecision(9)
                 << times.front() << ',' << times[3] << ',' << times.back() << ','
                 << Access::matrixAndSampleBytes(*estimator) << '\n';
       std::cout << "OBDM_PRODUCT_BENCH," << np << ',' << samples << ',' << basis_size << ','
