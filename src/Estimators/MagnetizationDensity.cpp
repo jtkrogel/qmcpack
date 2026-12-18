@@ -58,7 +58,7 @@ void MagnetizationDensity::accumulate(const RefVector<MCPWalker>& walkers,
     ParticleSet& pset      = psets[iw];
     TrialWaveFunction& wfn = wfns[iw];
 
-    QMCT::RealType weight = walker.Weight;
+    FullPrecReal weight = walker.Weight;
     std::vector<Value> sxgrid(nsamples_, 0.0);
     std::vector<Value> sygrid(nsamples_, 0.0);
     std::vector<Value> szgrid(nsamples_, 0.0);
@@ -81,9 +81,9 @@ void MagnetizationDensity::accumulate(const RefVector<MCPWalker>& walkers,
       sy = integrateMagnetizationDensity(sygrid);
       sz = integrateMagnetizationDensity(szgrid);
 
-      data_[sxindex] += std::real(sx * weight);
-      data_[sxindex + 1] += std::real(sy * weight);
-      data_[sxindex + 2] += std::real(sz * weight);
+      data_[sxindex] += weight * std::real(sx);
+      data_[sxindex + 1] += weight * std::real(sy);
+      data_[sxindex + 2] += weight * std::real(sz);
     }
   }
 };

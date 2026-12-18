@@ -30,7 +30,7 @@ namespace qmcplusplus
 constexpr bool generate_test_data = false;
 
 using Value = QMCTraits::ValueType;
-using Real  = RealAlias<Value>;
+using Real  = StructureFactorEstimator::Real;
 
 TEST_CASE("StructureFactorEstimator::StructureFactorEstimator", "[estimators]")
 {

@@ -190,7 +190,7 @@ std::size_t NEEnergyDensityEstimator::getFullDataSize() const
   return size;
 }
 
-void NEEnergyDensityEstimator::packData(PooledData<Real>& buffer) const
+void NEEnergyDensityEstimator::packData(PooledData<FullPrecReal>& buffer) const
 {
   OperatorEstBase::packData(buffer);
   for (auto& grid : spacegrids_)
@@ -198,7 +198,7 @@ void NEEnergyDensityEstimator::packData(PooledData<Real>& buffer) const
   buffer.add(nsamples_);
 }
 
-void NEEnergyDensityEstimator::unpackData(PooledData<Real>& buffer)
+void NEEnergyDensityEstimator::unpackData(PooledData<FullPrecReal>& buffer)
 {
   OperatorEstBase::unpackData(buffer);
   for (auto& grid : spacegrids_)
@@ -423,9 +423,9 @@ void NEEnergyDensityEstimator::write(hdf_archive& file)
 
 void NEEnergyDensityEstimator::zero()
 {
+  OperatorEstBase::zero();
   for (auto& spacegrid : spacegrids_)
     spacegrid->zero();
-  walkers_weight_ = 0;
   nsamples_       = 0;
 }
 
@@ -443,8 +443,9 @@ RefVector<NESpaceGrid<NEEnergyDensityEstimator::Real>> NEEnergyDensityEstimator:
   return convertUPtrToRefVector(spacegrids_);
 }
 
-void NEEnergyDensityEstimator::normalize(QMCT::RealType invTotWgt)
+void NEEnergyDensityEstimator::normalize(FullPrecReal invTotWgt)
 {
+  OperatorEstBase::normalize(invTotWgt);
   for (auto& spacegrid : spacegrids_)
     spacegrid->normalize(invTotWgt);
 }

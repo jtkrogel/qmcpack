@@ -559,7 +559,9 @@ void OneBodyDensityMatrices::evaluateMatrix(ParticleSet& pset_target,
   //perform warmup sampling the first time
   warmupSampling(pset_target, rng);
   // get weight and single particle energy trace data
-  Real weight = walker.Weight * metric_;
+  // Form the per-walker integral in evaluation precision; apply the full-precision
+  // walker weight only when adding it to the persistent block sum.
+  Real weight = metric_;
 
   // compute sample positions (monte carlo or deterministic)
   generateSamples(weight, pset_target, rng);
@@ -594,10 +596,10 @@ void OneBodyDensityMatrices::evaluateMatrix(ParticleSet& pset_target,
       for (int n = 0; n < basis_size_sq; ++n)
       {
         Value val = NDM(n);
-        data_[ij] += std::real(val);
+        data_[ij] += walker.Weight * std::real(val);
         ij++;
 #if defined(QMC_COMPLEX)
-        data_[ij] += std::imag(val);
+        data_[ij] += walker.Weight * std::imag(val);
         ij++;
 #endif
       }

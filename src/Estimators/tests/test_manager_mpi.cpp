@@ -94,7 +94,7 @@ TEST_CASE("EstimatorManagerNew::reduceOperatorestimators()", "[estimators]")
   testing::EstimatorManagerNewTest embt(ham, c, num_ranks);
 
   embt.fakeSomeOperatorEstimatorSamples(c.rank());
-  std::vector<QMCTraits::RealType> good_data = embt.generateGoodOperatorData(num_ranks);
+  auto good_data = embt.generateGoodOperatorData(num_ranks);
 
   // Normalization is done by reduceOperatorEstimators based on the the total weight of the
   // estimators for that block.
@@ -104,10 +104,10 @@ TEST_CASE("EstimatorManagerNew::reduceOperatorestimators()", "[estimators]")
   {
     auto& test_data = embt.get_operator_data();
 
-    QMCTraits::RealType norm = 1.0 / static_cast<QMCTraits::RealType>(num_ranks);
+    const auto norm = 1.0 / num_ranks;
     for (size_t i = 0; i < test_data.size(); ++i)
     {
-      QMCTraits::RealType norm_good_data = good_data[i] * norm;
+      const auto norm_good_data = good_data[i] * norm;
       if (norm_good_data != test_data[i])
       {
         FAIL_CHECK("norm_good_data " << norm_good_data << " != test_data " << test_data[i] << " at index " << i);

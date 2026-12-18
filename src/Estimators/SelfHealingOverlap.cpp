@@ -104,7 +104,7 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers,
     MCPWalker& walker      = walkers[iw];
     ParticleSet& pset      = psets[iw];
     TrialWaveFunction& psi = wfns[iw];
-    RealType weight        = walker.Weight;
+    FullPrecRealType weight = walker.Weight;
     auto& wcs              = psi.getOrbitals();
 
     // find jastrow wavefunction components
@@ -138,19 +138,19 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers,
     WaveFunctionComponent::LogValue Jval = 0.0;
     for (auto& wc : wcs_jastrow)
       Jval += wc->get_log_value();
-    RealType Jprefactor = std::exp(std::real(-2. * Jval));
+    FullPrecRealType Jprefactor = std::exp(std::real(-2. * Jval));
 
     // accumulate weight (required by all estimators, otherwise inf results)
     walkers_weight_ += weight;
 
     // accumulate data
-    assert(det_ratios.size() == data_.size());
+    assert(det_ratios.size() * (IsComplex_t<ValueType>::value ? 2 : 1) == data_.size());
     for (int ic = 0; ic < det_ratios.size(); ++ic)
     {
 #ifndef QMC_COMPLEX
       data_[ic] += weight * Jprefactor * det_ratios[ic];
 #else
-      auto value = weight * Jprefactor * std::conj(det_ratios[ic]);
+      auto value = (weight * Jprefactor) * std::conj(std::complex<FullPrecRealType>{det_ratios[ic]});
       data_[2 * ic] += std::real(value);
       data_[2 * ic + 1] += std::imag(value);
 #endif

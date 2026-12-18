@@ -256,6 +256,11 @@ private:
   Vector<FullPrecRealType> AverageCache;
   ///cached block averages of properties, e.g. BlockCPU
   Vector<FullPrecRealType> PropertyCache;
+  // Scratch capacity is retained across blocks; complex operator payloads use interleaved reals.
+  std::vector<FullPrecRealType> scalar_reduce_buffer_;
+  PooledData<FullPrecRealType> operator_send_buffer_;
+  PooledData<FullPrecRealType> operator_recv_buffer_;
+  std::vector<FullPrecRealType> reduced_operator_weights_;
   ///manager of scalar data
   RecordNamedProperty<FullPrecRealType> BlockAverages;
   ///manager of property data

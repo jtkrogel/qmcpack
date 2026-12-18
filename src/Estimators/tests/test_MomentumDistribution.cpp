@@ -180,7 +180,7 @@ TEST_CASE("MomentumDistribution::accumulate", "[estimators]")
   md.accumulate(ref_walkers, ref_psets, ref_wfns, ref_hams, rng);
 
   //   Check data
-  std::vector<RealType>& data = md.get_data();
+  auto& data = md.get_data();
 
   using Data = MomentumDistribution::Data;
   Data ref_data;

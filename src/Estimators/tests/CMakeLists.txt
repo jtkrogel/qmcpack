@@ -41,6 +41,7 @@ set(UTEST_INPUT_FILES ${ALIASED_FILES}
 
 set(SRCS
     test_accumulator.cpp
+    test_EstimatorKSpaceGrid.cpp
     test_OperatorEstBase.cpp
     test_local_energy_est.cpp
     FakeOperatorEstimator.cpp
@@ -102,6 +103,7 @@ add_unit_test(BASENAME ${UTEST_NAME} TEST_BINARY $<TARGET_FILE:${UTEST_EXE}> INP
 if(QMC_OMP)
   add_unit_test(BASENAME ${UTEST_NAME}_threaded THREADS 2 TEST_BINARY $<TARGET_FILE:${UTEST_EXE}>
                 ARGS "[operator_contract]" INPUT_FILES ${UTEST_INPUT_FILES})
+  set_property(TEST ${ADDED_UNIT_TEST_NAME} APPEND PROPERTY ENVIRONMENT "OMP_DYNAMIC=false")
 endif()
 
 if(HAVE_MPI)
@@ -134,6 +136,23 @@ if(HAVE_MPI)
   # Right now the unified driver mpi tests are hard coded for 3 MPI ranks
   add_unit_test(BASENAME ${UTEST_NAME} PROCS 3 TEST_BINARY $<TARGET_FILE:${UTEST_EXE}> INPUT_FILES ${UTEST_INPUT_FILES})
 endif()
+
+# Small analytic fixture supports arbitrary ranks and genuinely simultaneous crowds.
+add_executable(test_batched_estimator_reduction test_BatchedEstimatorReduction.cpp)
+target_link_libraries(test_batched_estimator_reduction PRIVATE catch_main qmcestimators)
+foreach(procs IN ITEMS 1 2 3)
+  foreach(threads IN ITEMS 1 2)
+    if(threads GREATER 1 AND NOT QMC_OMP)
+      continue()
+    endif()
+    add_unit_test(BASENAME deterministic-batched_estimator_reduction
+                  TEST_BINARY $<TARGET_FILE:test_batched_estimator_reduction>
+                  PROCS ${procs} THREADS ${threads})
+    if(ADDED_UNIT_TEST_NAME)
+      set_property(TEST ${ADDED_UNIT_TEST_NAME} APPEND PROPERTY ENVIRONMENT "OMP_DYNAMIC=false")
+    endif()
+  endforeach()
+endforeach()
 
 get_property(CURRENT_TESTS DIRECTORY PROPERTY TESTS)
 add_labels_for_tests("${CURRENT_TESTS}")

@@ -45,7 +45,7 @@ public:
     return std::make_unique<FakeOperatorEstimator>(*this);
   }
 
-  void set_walker_weights(QMCT::RealType weight) { walkers_weight_ = weight; }
+  void set_walker_weights(QMCT::FullPrecRealType weight) { walkers_weight_ = weight; }
 };
 
 } // namespace qmcplusplus

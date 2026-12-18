@@ -125,7 +125,7 @@ private:
   SpinDensityNew(const SpinDensityNew& sdn) = default;
   static std::vector<int> getSpeciesSize(const SpeciesSet& species);
   size_t getFullDataSize() const override;
-  void accumulateToData(size_t point, QMCT::RealType weight);
+  void accumulateToData(size_t point, FullPrecRealType weight);
 
   /** @ingroup point resolution functions
    *  All of these functions return whether a point is in the measurement cell the grid covers

@@ -42,9 +42,9 @@ void OperatorEstBase::zero(RefVector<OperatorEstBase>& type_erased_operator_esti
     crowd_oeb.zero();
 }
 
-void OperatorEstBase::normalize(QMCT::RealType invTotWgt)
+void OperatorEstBase::normalize(Real invTotWgt)
 {
-  for (QMCT::RealType& elem : data_)
+  for (Real& elem : data_)
     elem *= invTotWgt;
 }
 
@@ -52,21 +52,8 @@ void OperatorEstBase::write(hdf_archive& file)
 {
   if (h5desc_.empty())
     return;
-  // We have to do this to deal with the legacy design that Observables using
-  // collectables in mixed precision were accumulated in float but always written
-  // to hdf5 in double.
-#ifdef MIXED_PRECISION
-  std::vector<QMCT::FullPrecRealType> expanded_data(data_.size(), 0.0);
-  std::copy_n(data_.begin(), data_.size(), expanded_data.begin());
-  assert(!data_.empty());
-  // auto total = std::accumulate(data_->begin(), data_->end(), 0.0);
-  // std::cout << "data size: " << data_->size() << " : " << total << '\n';
-  for (auto& h5d : h5desc_)
-    h5d.write(expanded_data.data(), file);
-#else
-  for (auto& h5d : h5desc_)
-    h5d.write(data_.data(), file);
-#endif
+  for (auto& descriptor : h5desc_)
+    descriptor.write(data_.data(), file);
 }
 
 void OperatorEstBase::packData(PooledData<Real>& buffer) const { buffer.add(data_.begin(), data_.end()); }

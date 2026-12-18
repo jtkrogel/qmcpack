@@ -172,7 +172,7 @@ void SpinDensityNew::accumulate(const RefVector<MCPWalker>& walkers,
   {
     MCPWalker& walker     = walkers[iw];
     ParticleSet& pset     = psets[iw];
-    QMCT::RealType weight = walker.Weight;
+    FullPrecRealType weight = walker.Weight;
     assert(weight >= 0);
     // for testing
     walkers_weight_ += weight;
@@ -295,7 +295,7 @@ bool SpinDensityNew::getCustomMeasurementCellPointForPeriodicSimulation(const QM
   return false;
 }
 
-void SpinDensityNew::accumulateToData(size_t point, QMCT::RealType weight)
+void SpinDensityNew::accumulateToData(size_t point, FullPrecRealType weight)
 {
   if (data_locality_ == DataLocality::crowd)
   {
@@ -331,7 +331,7 @@ void SpinDensityNew::collect(const RefVector<OperatorEstBase>& type_erased_opera
       {
         // This is a smell
         size_t point{static_cast<size_t>(data[id])};
-        const QMCT::RealType weight{data[id + 1]};
+        const FullPrecRealType weight{data[id + 1]};
         data_[point] += weight;
         walkers_weight_ += weight;
       }

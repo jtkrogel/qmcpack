@@ -121,7 +121,7 @@ void EstimatorManagerNewTest::fakeSomeOperatorEstimatorSamples(int rank)
 {
   em.operator_ests_.emplace_back(new FakeOperatorEstimator(comm_.size(), DataLocality::crowd));
   FakeOperatorEstimator& foe        = dynamic_cast<FakeOperatorEstimator&>(*(em.operator_ests_.back()));
-  std::vector<QMCT::RealType>& data = foe.get_data();
+  auto& data = foe.get_data();
   for (int id = 0; id < data.size(); ++id)
   {
     if (id > rank)
@@ -130,9 +130,9 @@ void EstimatorManagerNewTest::fakeSomeOperatorEstimatorSamples(int rank)
   foe.set_walker_weights(1);
 }
 
-std::vector<QMCTraits::RealType> EstimatorManagerNewTest::generateGoodOperatorData(int num_ranks)
+OperatorEstBase::Data EstimatorManagerNewTest::generateGoodOperatorData(int num_ranks)
 {
-  std::vector<QMCT::RealType> data(num_ranks * 10, 0.0);
+  OperatorEstBase::Data data(num_ranks * 10, 0.0);
   for (int ir = 0; ir < num_ranks; ++ir)
   {
     for (int id = 0; id < data.size(); ++id)

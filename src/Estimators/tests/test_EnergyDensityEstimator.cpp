@@ -53,7 +53,7 @@ TEST_CASE("NEEnergyDensityEstimator::Constructor", "[estimators]")
   EnergyDensityInput edein{node};
   {
     NEEnergyDensityEstimator e_den_est(edein, particle_pool.getPool());
-    PooledData<QMCTraits::RealType> buffer;
+    PooledData<QMCTraits::FullPrecRealType> buffer;
     e_den_est.packData(buffer);
     REQUIRE(buffer.size() == e_den_est.getFullDataSize());
     CHECK(buffer[buffer.size() - 1] == Approx(0.0));
@@ -89,7 +89,7 @@ TEST_CASE("NEEnergyDensityEstimator::spawnCrowdClone", "[estimators]")
     auto* clone_e_den_est = dynamic_cast<decltype(&original_e_den_est)>(clone.get());
     REQUIRE(clone_e_den_est != nullptr);
 
-    PooledData<QMCTraits::RealType> buffer;
+    PooledData<QMCTraits::FullPrecRealType> buffer;
     clone_e_den_est->packData(buffer);
     REQUIRE(buffer.size() == clone_e_den_est->getFullDataSize());
     CHECK(buffer[buffer.size() - 1] == Approx(0.0));
@@ -158,7 +158,7 @@ TEST_CASE("NEEnergyDensityEstimator::AccumulateIntegration", "[estimators]")
 
   e_den_est.write(hd);
 
-  PooledData<QMCTraits::RealType> buffer;
+  PooledData<QMCTraits::FullPrecRealType> buffer;
   e_den_est.packData(buffer);
   REQUIRE(buffer.size() == e_den_est.getFullDataSize());
   CHECK(buffer[buffer.size() - 1] == Approx(4.0));

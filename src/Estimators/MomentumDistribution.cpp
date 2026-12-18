@@ -241,7 +241,7 @@ void MomentumDistribution::accumulate(const RefVector<MCPWalker>& walkers,
     MCPWalker& walker      = walkers[iw];
     ParticleSet& pset      = psets[iw];
     TrialWaveFunction& psi = wfns[iw];
-    RealType weight        = walker.Weight;
+    FullPrecRealType weight = walker.Weight;
 
     const int np = pset.getTotalNum();
     const int nk = kPoints.size();

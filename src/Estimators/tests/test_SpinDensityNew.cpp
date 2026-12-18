@@ -214,7 +214,7 @@ TEST_CASE("SpinDensityNew::accumulate", "[estimators]")
 
   sdn.accumulate(ref_walkers, ref_psets, ref_wfns, ref_hams, rng);
 
-  std::vector<QMCT::RealType>& data_ref = sdn.get_data();
+  auto& data_ref = sdn.get_data();
   // There should be a check that the discretization of particle locations expressed in lattice coords
   // is correct.  This just checks it hasn't changed from how it was in SpinDensity which lacked testing.
   CHECK(data_ref[555] == 4);
@@ -636,7 +636,7 @@ TEST_CASE("SpinDensityNew::collect(DataLocality::crowd)", "[estimators]")
     RefVector<OperatorEstBase> crowd_oeb_refs = convertUPtrToRefVector(crowd_sdns);
     sdn.collect(crowd_oeb_refs);
 
-    std::vector<QMCT::RealType>& data_ref = sdn.get_data();
+    auto& data_ref = sdn.get_data();
     // There should be a check that the discretization of particle locations expressed in lattice coords
     // is correct.  This just checks it hasn't changed from how it was in SpinDensity which lacked testing.
     CHECK(data_ref[555] == 4 * ncrowds);
@@ -674,7 +674,7 @@ TEST_CASE("SpinDensityNew::collect(DataLocality::rank)", "[estimators]")
     RefVector<OperatorEstBase> crowd_oeb_refs = convertUPtrToRefVector(crowd_sdns);
     sdn.collect(crowd_oeb_refs);
 
-    std::vector<QMCT::RealType>& data_ref = sdn.get_data();
+    auto& data_ref = sdn.get_data();
     // There should be a check that the discretization of particle locations expressed in lattice coords
     // is correct.  This just checks it hasn't changed from how it was in SpinDensity which lacked testing.
     CHECK(data_ref[555] == 4 * ncrowds);
@@ -714,7 +714,7 @@ TEST_CASE("SpinDensityNew algorithm comparison", "[estimators]")
     randomUpdateAccumulate(rng_for_test_rank, crowd_sdns_rank);
   RefVector<OperatorEstBase> crowd_oeb_refs_rank = convertUPtrToRefVector(crowd_sdns_rank);
   sdn_rank.collect(crowd_oeb_refs_rank);
-  std::vector<QMCT::RealType>& data_ref_rank = sdn_rank.get_data();
+  auto& data_ref_rank = sdn_rank.get_data();
 
   SpinDensityNew sdn_crowd(std::move(sdi), lattice, species_set, DataLocality::crowd);
   UPtrVector<OperatorEstBase> crowd_sdns_crowd;
@@ -724,7 +724,7 @@ TEST_CASE("SpinDensityNew algorithm comparison", "[estimators]")
     randomUpdateAccumulate(rng_for_test_crowd, crowd_sdns_crowd);
   RefVector<OperatorEstBase> crowd_oeb_refs_crowd = convertUPtrToRefVector(crowd_sdns_crowd);
   sdn_crowd.collect(crowd_oeb_refs_crowd);
-  std::vector<QMCT::RealType>& data_ref_crowd = sdn_crowd.get_data();
+  auto& data_ref_crowd = sdn_crowd.get_data();
 
   for (size_t i = 0; i < data_ref_rank.size(); ++i)
   {

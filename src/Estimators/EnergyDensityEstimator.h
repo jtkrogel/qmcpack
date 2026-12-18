@@ -81,12 +81,12 @@ public:
    */
   void collect(const RefVector<OperatorEstBase>& type_erased_operator_estimators) override;
 
-  void normalize(Real invToWgt) override;
+  void normalize(FullPrecReal invToWgt) override;
 
   std::size_t getFullDataSize() const override;
 
-  void packData(PooledData<Real>& buffer) const override;
-  void unpackData(PooledData<Real>& buffer) override;
+  void packData(PooledData<FullPrecReal>& buffer) const override;
+  void unpackData(PooledData<FullPrecReal>& buffer) override;
 
   UPtr<OperatorEstBase> spawnCrowdClone() const override;
 

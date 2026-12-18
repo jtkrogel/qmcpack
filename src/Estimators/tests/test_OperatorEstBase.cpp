@@ -8,6 +8,7 @@
 #include "Utilities/for_testing/Catch2Approx.h"
 #include "OperatorEstBase.h"
 #include "EstimatorManagerCrowd.h"
+#include "EstimatorManagerNewTest.h"
 #include "FakeRandom.h"
 #include "Concurrency/OpenMP.h"
 #include <array>
@@ -141,4 +142,47 @@ TEST_CASE("OperatorEstBase accumulates independent concurrent crowds", "[estimat
   rank.normalize(1.0 / rank.get_walkers_weight());
   CHECK(rank.get_data()[0] == Approx(expected / weight));
 }
+
+TEST_CASE("EstimatorManagerNew full precision operator reduction", "[estimators][operator_contract]")
+{
+  QMCHamiltonian ham;
+  EstimatorManagerNew manager(ham, *OHMMS::Controller);
+  testing::EstimatorManagerNewTestAccess access(manager);
+  auto estimator = std::make_unique<WeightedObservable>();
+  OperatorEstBase::MCPWalker large(1), small(1);
+  large.Weight = 16777216;
+  small.Weight = 1;
+  large.Properties(WalkerProperties::Indexes::LOCALENERGY) = 0;
+  small.Properties(WalkerProperties::Indexes::LOCALENERGY) = 1;
+  FakeRandom<QMCTraits::FullPrecRealType> rng;
+  estimator->accumulate({large, small}, {}, {}, {}, rng);
+  access.addOperator(std::move(estimator));
+  access.reduceOperatorEstimators();
+  const auto operators = access.getOperatorEstimators();
+  CHECK(operators[0].get().get_data()[0] == Approx(1.0 / 16777217.0).epsilon(1e-12));
+}
+
+TEST_CASE("EstimatorManagerNew rejects an empty weighted operator block", "[estimators][operator_contract]")
+{
+  QMCHamiltonian ham;
+  EstimatorManagerNew manager(ham, *OHMMS::Controller);
+  testing::EstimatorManagerNewTestAccess access(manager);
+  access.addOperator(std::make_unique<WeightedObservable>());
+  CHECK_THROWS_AS(access.reduceOperatorEstimators(), UniformCommunicateError);
+  double energy = 0, variance = 0;
+  CHECK_THROWS_AS(manager.getApproximateEnergyVariance(energy, variance), UniformCommunicateError);
+}
+
+
+TEST_CASE("EstimatorManagerNew ignores zero-payload diagnostics", "[estimators][operator_contract]")
+{
+  QMCHamiltonian ham;
+  EstimatorManagerNew manager(ham, *OHMMS::Controller);
+  testing::EstimatorManagerNewTestAccess access(manager);
+  auto diagnostic = std::make_unique<WeightedObservable>();
+  diagnostic->get_data().clear();
+  access.addOperator(std::move(diagnostic));
+  CHECK_NOTHROW(access.reduceOperatorEstimators());
+}
+
 } // namespace qmcplusplus

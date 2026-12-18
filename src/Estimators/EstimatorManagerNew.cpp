@@ -15,6 +15,8 @@
 #include <algorithm>
 #include <variant>
 #include <cstdint>
+#include <limits>
+#include "CPU/math.hpp"
 
 #include "EstimatorManagerNew.h"
 #include "EstimatorInputDelegates.h"
@@ -328,7 +330,8 @@ void EstimatorManagerNew::reduceBlockData()
 
   // This is a hack but it needs to be the correct size
 
-  std::vector<double> reduce_buffer(n2, 0.0);
+  scalar_reduce_buffer_.resize(n2);
+  auto& reduce_buffer = scalar_reduce_buffer_;
   {
     auto cur = reduce_buffer.begin();
     copy(AverageCache.begin(), AverageCache.end(), cur);
@@ -336,6 +339,12 @@ void EstimatorManagerNew::reduceBlockData()
   }
 
   my_comm_.reduce_in_place(reduce_buffer.data(), reduce_buffer.size());
+  bool valid_weight = true;
+  if (my_comm_.rank() == 0)
+    valid_weight = qmcplusplus::isfinite(reduce_buffer[n1 + weightInd]) && reduce_buffer[n1 + weightInd] > 0;
+  my_comm_.bcast(valid_weight);
+  if (!valid_weight)
+    throw UniformCommunicateError("EstimatorManagerNew: block has no finite positive global walker weight");
   if (my_comm_.rank() == 0)
   {
     auto cur = reduce_buffer.begin();
@@ -401,50 +410,48 @@ void EstimatorManagerNew::writeScalarH5()
 
 void EstimatorManagerNew::reduceOperatorEstimators()
 {
-  if (operator_ests_.size() > 0)
+  if (operator_ests_.empty())
+    return;
+  reduced_operator_weights_.resize(operator_ests_.size());
+  bool valid_weights = true;
+  for (std::size_t iop = 0; iop < operator_ests_.size(); ++iop)
   {
-    std::vector<size_t> operator_data_sizes(operator_ests_.size());
-    RefVector<OperatorEstBase> ref_op_ests = convertUPtrToRefVector(operator_ests_);
-    for (int iop = 0; iop < operator_data_sizes.size(); ++iop)
+    auto& estimator = *operator_ests_[iop];
+    const std::size_t payload_size = estimator.getFullDataSize();
+    // Diagnostics without statistical payloads do not participate in weighted reduction.
+    if (payload_size == 0)
     {
-      operator_data_sizes[iop] = operator_ests_[iop]->getFullDataSize();
+      reduced_operator_weights_[iop] = 0;
+      continue;
     }
-
-    // Allocate buffer to hold largest Operator est data size
-    // +1 larger because we put the weight in to avoid dependence of the Scalar estimators being reduced first.
-    size_t nops = *(std::max_element(operator_data_sizes.begin(), operator_data_sizes.end())) + 1;
-    PooledData<RealType> operator_send_buffer;
-    PooledData<RealType> operator_recv_buffer;
-    operator_send_buffer.reserve(nops);
-    operator_recv_buffer.reserve(nops);
-    for (int iop = 0; iop < operator_ests_.size(); ++iop)
+    if (payload_size >= static_cast<std::size_t>(std::numeric_limits<int>::max()))
+      throw UniformCommunicateError("EstimatorManagerNew: operator payload exceeds MPI count capacity");
+    const std::size_t size = payload_size + 1;
+    operator_send_buffer_.clear();
+    operator_send_buffer_.reserve(size);
+    estimator.packData(operator_send_buffer_);
+    auto weight = estimator.get_walkers_weight();
+    operator_send_buffer_.add(weight);
+    if (operator_send_buffer_.size() != size)
+      throw UniformCommunicateError("EstimatorManagerNew: operator serialized size does not match its declared size");
+    operator_recv_buffer_.resize(size);
+    my_comm_.reduce(operator_send_buffer_.data(), operator_recv_buffer_.data(), size, 0);
+    if (my_comm_.rank() == 0)
     {
-      auto& estimator      = *operator_ests_[iop];
-      size_t adjusted_size = estimator.getFullDataSize() + 1;
-      operator_send_buffer.clear(); //(adjusted_size, 0.0);
-      estimator.packData(operator_send_buffer);
-      auto weight = static_cast<RealType>(estimator.get_walkers_weight());
-      operator_send_buffer.add(weight);
-      assert(operator_send_buffer.size() == adjusted_size);
-      operator_recv_buffer.resize(adjusted_size);
-      my_comm_.reduce(operator_send_buffer.data(), operator_recv_buffer.data(), adjusted_size, 0);
-      // This is a crucial step where summed over weighted observable is normalized by the total weight.  For correctness this should be done
-      // only after the full weighted sum is done.
-      // i.e.  (1 / Sum(w_1 + ... + w_n)) * (w_1 * S_1 + ... + w_n * S_n) != (1/w_1) * w_1 * S_1 + ... + (1/w_n) * w_n * S_n
-      // for a general case where w's are not strictly ==
-      // Assumptions lead rank is 0, true for Ensembles?
-      if (my_comm_.rank() == 0)
-      {
-        assert(estimator.getFullDataSize() < operator_recv_buffer.size());
-        assert(operator_recv_buffer.current() == 0);
-        estimator.unpackData(operator_recv_buffer);
-        RealType reduced_walker_weights = 0.0;
-        operator_recv_buffer.get(reduced_walker_weights);
-        RealType invTotWgt = 1.0 / static_cast<RealType>(reduced_walker_weights);
-        estimator.normalize(invTotWgt);
-      }
+      estimator.unpackData(operator_recv_buffer_);
+      operator_recv_buffer_.get(reduced_operator_weights_[iop]);
+      const auto reduced_weight = reduced_operator_weights_[iop];
+      valid_weights = valid_weights && qmcplusplus::isfinite(reduced_weight) && reduced_weight > 0;
     }
   }
+  // Complete every reduction before reporting an error, so all ranks take the same path.
+  my_comm_.bcast(valid_weights);
+  if (!valid_weights)
+    throw UniformCommunicateError("EstimatorManagerNew: operator block has no finite positive global walker weight");
+  if (my_comm_.rank() == 0)
+    for (std::size_t iop = 0; iop < operator_ests_.size(); ++iop)
+      if (reduced_operator_weights_[iop] > 0)
+        operator_ests_[iop]->normalize(1.0 / reduced_operator_weights_[iop]);
 }
 
 void EstimatorManagerNew::writeOperatorEstimators()
@@ -468,11 +475,13 @@ void EstimatorManagerNew::zeroOperatorEstimators()
 
 void EstimatorManagerNew::getApproximateEnergyVariance(FullPrecRealType& e, FullPrecRealType& var)
 {
-  RealType tmp[3];
+  FullPrecRealType tmp[3];
   tmp[0] = energyAccumulator.count();
   tmp[1] = energyAccumulator.result();
   tmp[2] = varAccumulator.result();
   my_comm_.bcast(tmp, 3);
+  if (tmp[0] <= 0)
+    throw UniformCommunicateError("EstimatorManagerNew: no measured blocks for energy summary");
   e   = tmp[1] / tmp[0];
   var = tmp[2] / tmp[0] - e * e;
 }

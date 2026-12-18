@@ -42,7 +42,8 @@ public:
   using QMCT             = QMCTraits;
   using FullPrecRealType = QMCT::FullPrecRealType;
   using MCPWalker        = Walker<QMCTraits, PtclOnLatticeTraits>;
-  using Real             = QMCT::RealType;
+  // Evaluation precision may be mixed, but block sums and MPI payloads are full precision.
+  using Real             = FullPrecRealType;
   using Data             = std::vector<Real>;
 
   ///constructor
@@ -102,7 +103,7 @@ public:
   virtual void collect(const RefVector<OperatorEstBase>& oebs);
   virtual void zero(RefVector<OperatorEstBase>& oebs);
 
-  virtual void normalize(QMCT::RealType invToWgt);
+  virtual void normalize(Real invToWgt);
 
   /** Entry point for an estimator  to do something at the start of each block.
    *
@@ -122,8 +123,8 @@ public:
    */
   virtual void stopBlock() {};
 
-  const std::vector<QMCT::RealType>& get_data() const { return data_; }
-  std::vector<QMCT::RealType>& get_data() { return data_; }
+  const Data& get_data() const { return data_; }
+  Data& get_data() { return data_; }
 
   virtual std::size_t getFullDataSize() const { return data_.size(); }
 

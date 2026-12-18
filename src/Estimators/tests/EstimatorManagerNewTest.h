@@ -49,14 +49,14 @@ public:
    *
    * only used by test_manager_mpi.cpp so implemented there.
    */
-  std::vector<QMCT::RealType> generateGoodOperatorData(int num_ranks);
+  OperatorEstBase::Data generateGoodOperatorData(int num_ranks);
   /// test replacing the main estimator
   bool testReplaceMainEstimator();
 
   bool testMakeBlockAverages();
   void testReduceOperatorEstimators();
 
-  std::vector<QMCT::RealType>& get_operator_data() { return em.operator_ests_[0]->get_data(); }
+  OperatorEstBase::Data& get_operator_data() { return em.operator_ests_[0]->get_data(); }
 
   EstimatorManagerNew em;
 
@@ -74,6 +74,8 @@ public:
   EstimatorManagerNewTestAccess(EstimatorManagerNew& emn) : emn_(emn) {}
 
   void reduceOperatorEstimators() { emn_.reduceOperatorEstimators(); }
+  void addOperator(std::unique_ptr<OperatorEstBase> estimator)
+  { emn_.operator_ests_.push_back(std::move(estimator)); }
 
   void stopBlockUpToWrite(unsigned long accept, unsigned long reject, double weight);
 
