@@ -97,6 +97,10 @@ struct CoulombPBCAA : public OperatorDependsOnlyOnParticleSet, public ForceBase
   Tensor<RealType, OHMMS_DIM> ion_stress_cache_lattice_;
   bool ion_stress_cache_valid_ = false;
 
+  /// Static source partition for batched ion listeners. updateSource invalidates it.
+  Vector<RealType> static_particle_values_;
+  bool static_particle_values_valid_ = false;
+
   /** constructor
    *  Sadly there is significant conditional behavior here
    *  the constructor does the operator calculation for the static

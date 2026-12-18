@@ -806,4 +806,97 @@ TEST_CASE("CoulombAA::mw_evaluatePerParticle_multimove2", "[hamiltonian]")
   // test_CoulombPBCAA_3p_PerParticle(DynamicCoordinateKind::DC_POS_OFFLOAD);
 }
 #endif
+
+TEST_CASE("Static Coulomb ion listeners preserve per-ion energies and source updates", "[hamiltonian][coulomb_static_listener]")
+{
+  for (const int ion_count : {1, 3})
+  {
+    LRCoulombSingleton::CoulombHandler = nullptr;
+    Lattice lattice;
+    lattice.BoxBConds = true;
+    lattice.R.diagonal(8);
+    lattice.reset();
+    const SimulationCell cell(lattice);
+    ParticleSet ions(cell), electrons(cell);
+    ions.setName("ions");
+    ions.create(ion_count == 1 ? std::vector<int>{1} : std::vector<int>{1, 2});
+    auto& species = ions.getSpeciesSet();
+    const int charge = species.addAttribute("charge");
+    const int mass = species.addAttribute("mass");
+    species.addSpecies("A");
+    species(charge, 0) = 1;
+    species(mass, 0) = 1;
+    if (ion_count == 3)
+    {
+      species.addSpecies("B");
+      species(charge, 1) = 2;
+      species(mass, 1) = 1;
+    }
+    ions.R[0] = {0.2, 0.3, 0.1};
+    if (ion_count == 3)
+    {
+      ions.R[1] = {1.3, 0.7, 0.8};
+      ions.R[2] = {2.4, 1.2, 0.5};
+    }
+    ions.resetGroups();
+    ions.createSK();
+    ions.update();
+    electrons.setName("electrons");
+    electrons.create({2});
+    electrons.getSpeciesSet().addSpecies("e");
+    electrons.getSpeciesSet()(electrons.getSpeciesSet().addAttribute("mass"), 0) = 1;
+    electrons.getSpeciesSet()(electrons.getSpeciesSet().addAttribute("charge"), 0) = -1;
+    electrons.resetGroups();
+    electrons.R = {{0.4, 0.7, 0.8}, {1.0, 1.1, 1.2}};
+    electrons.update();
+    ParticleSet electron_clone(electrons);
+    electron_clone.update();
+    CoulombPBCAA active(ions, true, false, false), inactive(ions, false, false, false);
+    active.informOfPerParticleListener();
+    inactive.informOfPerParticleListener();
+    CoulombPBCAA inactive_clone(inactive);
+    RefVectorWithLeader<ParticleSet> ion_list(ions, {ions});
+    RefVectorWithLeader<ParticleSet> electron_list(electrons, {electrons, electron_clone});
+    RefVectorWithLeader<OperatorBase> active_list(active, {active});
+    RefVectorWithLeader<OperatorBase> inactive_list(inactive, {inactive, inactive_clone});
+    ResourceCollection active_resources("active_ion_listener"), static_resources("static_ion_listener");
+    active.createResource(active_resources);
+    inactive.createResource(static_resources);
+    ResourceCollectionTeamLock<OperatorBase> active_lock(active_resources, active_list);
+    ResourceCollectionTeamLock<OperatorBase> static_lock(static_resources, inactive_list);
+    Matrix<Real> active_values(1, ion_count), static_values(2, ion_count);
+    std::vector<ListenerVector<Real>> active_listeners, static_listeners, electron_listeners;
+    active_listeners.emplace_back("active", testing::getParticularListener(active_values));
+    static_listeners.emplace_back("static", testing::getParticularListener(static_values));
+    int electron_reports = 0;
+    electron_listeners.emplace_back("unused", [&electron_reports](int, const std::string&, const Vector<Real>&) {
+      ++electron_reports;
+    });
+    const double tolerance = std::is_same_v<Real, float> ? 2e-5 : 1e-11;
+    for (int phase = 0; phase < 3; ++phase)
+    {
+      if (phase == 2)
+      {
+        ions.R[ion_count - 1][0] += 0.3;
+        ions.update();
+        active.updateSource(ions);
+        inactive.updateSource(ions);
+      }
+      active.mw_evaluatePerParticle(active_list, ion_list, active_listeners, {});
+      inactive.mw_evaluatePerParticle(inactive_list, electron_list, electron_listeners, static_listeners);
+      for (int walker = 0; walker < 2; ++walker)
+      {
+        Real sum = 0;
+        for (int ion = 0; ion < ion_count; ++ion)
+        {
+          CHECK(static_values(walker, ion) == Approx(active_values(0, ion)).epsilon(tolerance).margin(tolerance));
+          sum += static_values(walker, ion);
+        }
+        CHECK(sum == Approx(inactive_list[walker].getValue()).epsilon(tolerance).margin(tolerance));
+      }
+      CHECK(electron_reports == 0);
+    }
+  }
+}
+
 } // namespace qmcplusplus

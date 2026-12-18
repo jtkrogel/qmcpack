@@ -151,6 +151,7 @@ void CoulombPBCAA::addObservables(PropertySetType& plist, BufferType& collectabl
 
 void CoulombPBCAA::updateSource(ParticleSet& s)
 {
+  static_particle_values_valid_ = false;
   s.update();
   mRealType eL(0.0), eS(0.0);
   if (ComputeForces)
@@ -248,7 +249,6 @@ void CoulombPBCAA::mw_evaluatePerParticle(const RefVectorWithLeader<OperatorBase
   auto& o_leader = o_list.getCastedLeader<CoulombPBCAA>();
   auto& p_leader = p_list.getLeader();
   assert(this == &o_list.getLeader());
-  // This may break ion ion for listeners
 
   auto num_centers = (o_leader.is_active ? p_leader.getTotalNum() : Ps.getTotalNum());
 
@@ -314,8 +314,22 @@ void CoulombPBCAA::mw_evaluatePerParticle(const RefVectorWithLeader<OperatorBase
     auto& o_leader = o_list.getCastedLeader<CoulombPBCAA>();
     assert(!o_leader.is_active);
 
-    for (auto& samp : v_sample)
-      samp = 0.5 * o_leader.value_;
+    if (!o_leader.static_particle_values_valid_)
+    {
+      // Partition the actual ion source, independently of the electron walker
+      // count. Reuse the active CPU SR/LR definitions including self/background
+      // constants; each pair contributes half to each endpoint.
+      RefVectorWithLeader<OperatorBase> source_operator(o_leader, {o_leader});
+      RefVectorWithLeader<ParticleSet> source_particles(o_leader.Ps, {o_leader.Ps});
+      const auto short_range = o_leader.mw_evalSRPerParticle(source_operator, source_particles);
+      auto& values = o_leader.static_particle_values_;
+      values.resize(num_centers);
+      for (int ion = 0; ion < num_centers; ++ion)
+        values[ion] = short_range(ion, 0) + pp_consts[ion];
+      o_leader.lr_aa_->evaluatePerParticle(o_leader.Ps, o_leader.Ps, o_leader.Zat, o_leader.Zspec, values.data());
+      o_leader.static_particle_values_valid_ = true;
+    }
+    v_sample = o_leader.static_particle_values_;
     //these static parts of the QMCHamiltonian don't change we just
     //copy them every time and send them to the listeners to preserve
     //a common design between per particle hamiltonian energy values
