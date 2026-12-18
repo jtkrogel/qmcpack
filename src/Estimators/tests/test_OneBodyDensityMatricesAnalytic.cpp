@@ -24,6 +24,8 @@
 #include "Message/CommOperators.h"
 #include "WaveFunctionFactory.h"
 #include "Fermion/MultiSlaterDetBase.h"
+#include "LCAO/LCAOrbitalBuilder.h"
+#include "LCAO/LCAOrbitalSet.h"
 
 namespace qmcplusplus
 {
@@ -41,6 +43,7 @@ public:
     return std::make_tuple(q, drift, spin_drift);
   }
   static auto norms(const OneBodyDensityMatrices& estimator, size_t basis = 0) { return estimator.bases_[basis].norms; }
+  static size_t basisCount(const OneBodyDensityMatrices& estimator) { return estimator.bases_.size(); }
   static const auto& positions(const OneBodyDensityMatrices& estimator) { return estimator.rsamples_; }
   static const auto& weights(const OneBodyDensityMatrices& estimator) { return estimator.samples_weights_; }
   static auto moves(const OneBodyDensityMatrices& estimator) { return estimator.nmoves_; }
@@ -200,6 +203,31 @@ private:
   }
   int axis_, group_;
   Kind kind_;
+};
+
+// The conservative wrapper uses identical real AO/MO kernels while disabling
+// sharing, providing an independent estimator path and exact call-count oracle.
+class CountedLocalizedSPO : public SPOSet
+{
+public:
+  CountedLocalizedSPO(std::unique_ptr<SPOSet> inner, bool sharing, std::shared_ptr<size_t> calls)
+      : SPOSet("counted_lcao", inner->getOrbitalSetSize()), inner_(std::move(inner)),
+        sharing_(sharing), calls_(std::move(calls))
+  {}
+  std::string getClassName() const override { return "CountedLocalizedSPO"; }
+  bool isParticleContextIndependent() const override
+  { return sharing_ && inner_->isParticleContextIndependent(); }
+  std::unique_ptr<SPOSet> makeClone() const override
+  { return std::make_unique<CountedLocalizedSPO>(inner_->makeClone(), sharing_, calls_); }
+  void evaluateValue(const ParticleSet& particles, int p, ValueVector& values) override
+  { ++*calls_; inner_->evaluateValue(particles, p, values); }
+  void evaluateVGL(const ParticleSet& particles, int p, ValueVector& values,
+                   GradVector& gradients, ValueVector& laplacians) override
+  { ++*calls_; inner_->evaluateVGL(particles, p, values, gradients, laplacians); }
+private:
+  std::unique_ptr<SPOSet> inner_;
+  bool sharing_;
+  std::shared_ptr<size_t> calls_;
 };
 
 Lattice densityCell(double length)
@@ -835,6 +863,153 @@ TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap"
       const double error = std::sqrt(variance / (batches * (batches - 1)));
       CHECK(error < 0.2);
       CHECK(std::abs(mean - (region == 2 ? 0.01 : 0.495)) < 6 * error + 1.0 / positions.size());
+    }
+  }
+}
+
+
+TEST_CASE("Ordinary localized orbital bases safely share species sampling", "[estimators][obdm_analytic][obdm_lcao_reuse]")
+{
+  const auto lattice = densityCell(6);
+  SimulationCell cell(lattice);
+  ParticleSet particles(cell), ions(cell);
+  particles.setName("e");
+  densityParticles(particles, {2, 2}, {"u", "d"});
+  particles.R = {{0.5, 0.125, 0.25}, {-0.75, 0.5, 0.625}, {1, -0.25, 0.375}, {-0.25, -0.375, 1.25}};
+  const auto original = particles.R;
+  ions.setName("ion0");
+  ions.create({1});
+  ions.getSpeciesSet().addSpecies("C");
+  ions.R[0] = {0, 0, 0};
+  ions.update();
+  Libxml2Document basis_xml;
+  REQUIRE(basis_xml.parseFromString(R"(<tmp PBCimages='0 0 0' twist='0 0 0'>
+    <basisset keyword='GTO' name='LCAOBSet' transform='no'>
+      <atomicBasisSet angular='cartesian' elementType='C' normalized='no' type='Gaussian'>
+        <basisGroup rid='s0' l='0' n='0' type='Gaussian'><radfunc contraction='1' exponent='0.5'/></basisGroup>
+        <basisGroup rid='s1' l='0' n='1' type='Gaussian'><radfunc contraction='1' exponent='1.5'/></basisGroup>
+      </atomicBasisSet>
+    </basisset></tmp>)"));
+#ifdef QMC_COMPLEX
+  xmlSetProp(basis_xml.getRoot(), BAD_CAST "twist", BAD_CAST "0.125 0.25 0");
+#endif
+  LCAOrbitalBuilder builder(particles, ions, *OHMMS::Controller, basis_xml.getRoot());
+  const auto& ao = builder.getBasissetMap().at("LCAOBSet");
+  REQUIRE(ao->getBasisSetSize() == 2);
+  CHECK(ao->isParticleContextIndependent());
+  particles.update();
+  const double tolerance = std::is_same_v<QMCTraits::RealType, float> ? 6e-5 : 2e-10;
+  for (const bool identity : {true, false})
+  {
+    INFO("identity coefficients=" << identity);
+    auto prototype = std::make_unique<LCAOrbitalSet>("lcao", std::unique_ptr<LCAOrbitalSet::basis_type>(ao->makeClone()),
+                                                     2, identity, false);
+    if (!identity)
+    {
+      (*prototype->C)(0, 0) = 1;
+      (*prototype->C)(0, 1) = -0.25;
+      (*prototype->C)(1, 0) = 0.3;
+      (*prototype->C)(1, 1) = 0.8;
+#ifdef QMC_COMPLEX
+      (*prototype->C)(0, 1) += QMCTraits::ValueType(0, 0.15);
+      (*prototype->C)(1, 0) += QMCTraits::ValueType(0, 0.2);
+#endif
+      prototype->finalizeConstruction();
+    }
+    REQUIRE(prototype->isParticleContextIndependent());
+    // Full value/VGL equivalence for both groups, with stored and active
+    // positions on different periodic images and a nonzero complex twist.
+    for (const double image : {-6., 0., 6.})
+    for (const bool move : {false, true})
+    {
+      const ParticleSet::PosType point{image + 0.25, 0.5, 0.75};
+      const ParticleSet::PosType delta = move ? ParticleSet::PosType(0.125, 0.25, -0.125) : ParticleSet::PosType(0);
+      particles.R[0] = particles.R[2] = point - delta;
+      particles.update();
+      std::array<SPOSet::ValueVector, 2> values{SPOSet::ValueVector(2), SPOSet::ValueVector(2)};
+      std::array<SPOSet::ValueVector, 2> laps{SPOSet::ValueVector(2), SPOSet::ValueVector(2)};
+      std::array<SPOSet::GradVector, 2> grads{SPOSet::GradVector(2), SPOSet::GradVector(2)};
+      for (int group = 0; group < 2; ++group)
+      {
+        if (move)
+          particles.makeMove(2 * group, delta);
+        prototype->evaluateVGL(particles, 2 * group, values[group], grads[group], laps[group]);
+        if (move)
+          particles.rejectMove(2 * group);
+      }
+      for (int b = 0; b < 2; ++b)
+      {
+        CHECK(std::complex<double>(values[0][b]) == ComplexApprox(std::complex<double>(values[1][b])).epsilon(tolerance));
+        CHECK(std::complex<double>(laps[0][b]) == ComplexApprox(std::complex<double>(laps[1][b])).epsilon(tolerance));
+        for (int d = 0; d < 3; ++d)
+          CHECK(std::complex<double>(grads[0][b][d]) == ComplexApprox(std::complex<double>(grads[1][b][d])).epsilon(tolerance));
+      }
+    }
+    particles.R = original;
+    particles.update();
+    for (const bool species_input : {false, true})
+    {
+      INFO("explicit identical species bases=" << species_input);
+      auto shared_calls = std::make_shared<size_t>(0), separate_calls = std::make_shared<size_t>(0);
+      SPOSet::SPOMap shared, separate;
+      shared.emplace("lcao", std::make_unique<CountedLocalizedSPO>(prototype->makeClone(), true, shared_calls));
+      separate.emplace("lcao", std::make_unique<CountedLocalizedSPO>(prototype->makeClone(), false, separate_calls));
+      Libxml2Document input;
+      const std::string names = species_input ? "<basis species='u' sposets='lcao'/><basis species='d' sposets='lcao'/>" :
+                                               "<parameter name='basis'>lcao</parameter>";
+      REQUIRE(input.parseFromString("<estimator type='OneBodyDensityMatrices' name='lcao_reuse'>" + names +
+          "<parameter name='integrator'>uniform</parameter><parameter name='samples'>65</parameter>"
+          "<parameter name='normalized'>no</parameter><parameter name='normalization_points'>4</parameter>"
+          "<parameter name='corner'>-3 -3 -3</parameter></estimator>"));
+      OneBodyDensityMatrices fast(OneBodyDensityMatricesInput(input.getRoot()), lattice, particles.getSpeciesSet(), shared, particles);
+      OneBodyDensityMatrices control(OneBodyDensityMatricesInput(input.getRoot()), lattice, particles.getSpeciesSet(), separate, particles);
+      CHECK(Access::basisCount(fast) == 1);
+      CHECK(Access::basisCount(control) == 2);
+      *shared_calls = *separate_calls = 0;
+      RuntimeOptions options;
+      TrialWaveFunction psi(options);
+      OperatorEstBase::MCPWalker walker(4);
+      walker.Weight = 1.25;
+      FakeRandom<double> rng;
+      rng.set_value(0.137);
+      fast.accumulate({walker}, {particles}, {psi}, {}, rng);
+      control.accumulate({walker}, {particles}, {psi}, {}, rng);
+      CHECK(*shared_calls == 4 + 65);
+      CHECK(*separate_calls == 4 + 2 * 65);
+      REQUIRE(fast.get_data().size() == control.get_data().size());
+      for (size_t element = 0; element < fast.get_data().size(); ++element)
+        CHECK(fast.get_data()[element] == Approx(control.get_data()[element]).epsilon(tolerance).margin(tolerance));
+      // Independent scalar contraction at the exact generated sample point.
+      SPOSet::ValueVector sample(2), row(2);
+      const auto norms = Access::norms(fast);
+      const auto point = Access::positions(fast)[0];
+      particles.makeMove(0, ParticleSet::PosType(point) - particles.R[0]);
+      prototype->evaluateValue(particles, 0, sample);
+      particles.rejectMove(0);
+      for (int species = 0; species < 2; ++species)
+      {
+        std::array<std::complex<double>, 2> sum{};
+        for (int p = 2 * species; p < 2 * species + 2; ++p)
+        {
+          particles.makeMove(p, ParticleSet::PosType(0));
+          prototype->evaluateValue(particles, p, row);
+          particles.rejectMove(p);
+          for (int b = 0; b < 2; ++b)
+            sum[b] += std::conj(std::complex<double>(row[b])) * norms[b];
+        }
+        for (int a = 0; a < 2; ++a)
+        for (int b = 0; b < 2; ++b)
+        {
+          const auto expected = walker.Weight * lattice.Volume * sum[a] * std::complex<double>(sample[b]) * norms[b];
+          const int index = species * 4 + 2 * a + b;
+#ifdef QMC_COMPLEX
+          const std::complex<double> measured(fast.get_data()[2 * index], fast.get_data()[2 * index + 1]);
+#else
+          const std::complex<double> measured(fast.get_data()[index]);
+#endif
+          CHECK(measured == ComplexApprox(expected).epsilon(tolerance));
+        }
+      }
     }
   }
 }

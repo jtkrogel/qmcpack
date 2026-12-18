@@ -1633,7 +1633,11 @@ are errors. Different lists can contain different orbital counts. A shared
 sampled basis is reused across species only when its SPOs explicitly guarantee
 independence of the representative particle at the same position and spin.
 Unknown or context-sensitive SPOs retain separate species representatives.
-All writable basis and matrix workspaces belong to their crowd.
+Ordinary localized atomic/molecular orbitals can reuse their sampled values
+across species; identical explicit up/down orbital lists are eligible too.
+Cusp-corrected and unverified variants keep the conservative behavior. Different
+orbital lists keep their own sampled bases and matrix dimensions. All writable
+basis and matrix workspaces belong to their crowd.
 
 The matrix evaluator is the sole production path; the old ``loop`` spelling is
 an alias. Sample tiles bound ratio and sampled-basis storage while retaining

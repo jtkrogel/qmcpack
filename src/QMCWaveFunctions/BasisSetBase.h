@@ -143,6 +143,12 @@ struct SoaBasisSetBase
   int BasisSetSize;
 
   virtual ~SoaBasisSetBase() = default;
+
+  /** Values/derivatives at the same effective position in a fixed environment
+   * are independent of the representative electron. This does not certify
+   * environment/parameter invariance or thread-safe shared workspaces.
+   */
+  virtual bool isParticleContextIndependent() const { return false; }
   inline int getBasisSetSize() { return BasisSetSize; }
 
   virtual SoaBasisSetBase<T>* makeClone() const = 0;

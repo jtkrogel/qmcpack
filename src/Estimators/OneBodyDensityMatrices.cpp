@@ -162,7 +162,7 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
       species_basis_.push_back(-1);
       continue;
     }
-    auto matching = std::find_if(bases_.begin(), bases_.end(), [&](const Basis& b) { return input_.get_species_basis_sets().empty() && b.names == names && b.functions.isParticleContextIndependent(); });
+    auto matching = std::find_if(bases_.begin(), bases_.end(), [&](const Basis& b) { return b.names == names && b.functions.isParticleContextIndependent(); });
     int index;
     if (matching == bases_.end())
     {

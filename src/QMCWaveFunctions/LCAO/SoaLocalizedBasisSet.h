@@ -50,6 +50,10 @@ public:
 
   using BaseType::BasisSetSize;
 
+  // Only the active position, fixed ions and their distance rows enter the AO
+  // evaluation; the electron's identity/group is not an orbital argument.
+  bool isParticleContextIndependent() const override { return true; }
+
   ///number of centers, e.g., ions
   size_t NumCenters;
   ///number of quantum particles

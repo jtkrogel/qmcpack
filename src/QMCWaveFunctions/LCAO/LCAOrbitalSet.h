@@ -57,6 +57,9 @@ public:
 
   bool isOMPoffload() const override { return useOMPoffload_; }
 
+  bool isParticleContextIndependent() const override
+  { return myBasisSet && myBasisSet->isParticleContextIndependent(); }
+
   std::string getClassName() const final { return "LCAOrbitalSet"; }
 
   bool isRotationSupported() const final { return true; }
