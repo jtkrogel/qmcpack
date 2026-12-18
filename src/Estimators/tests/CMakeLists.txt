@@ -59,6 +59,7 @@ set(SRCS
     test_SizeLimitedDataQueue.cpp
     test_MomentumDistribution.cpp
     test_OneBodyDensityMatricesInput.cpp
+    test_OneBodyDensityMatricesAnalytic.cpp
     test_OneBodyDensityMatrices.cpp
     test_EstimatorManagerCrowd.cpp
     test_MagnetizationDensityInput.cpp

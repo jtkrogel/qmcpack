@@ -82,8 +82,12 @@ public:
     switch (input)
     {
     case (Input::valid::VANILLA):
-      obdm.generateSamples(1.0, pset_target, rng);
-      CHECK(obdm.nmoves_ == 64);
+      {
+        const auto before = obdm.nmoves_;
+        const auto extra = obdm.warmed_up_ ? 0 : obdm.input_.get_warmup_samples();
+        obdm.generateSamples(1.0, pset_target, rng);
+        CHECK(obdm.nmoves_ == before + 64 + extra);
+      }
       break;
     case (Input::valid::SCALE):
       obdm.generateSamples(1.0, pset_target, rng);
@@ -148,13 +152,13 @@ public:
                       RefVector<TrialWaveFunction>& twfcs,
                       StdRandom<T>& rng)
   {
+    auto reference = obdm.spawnCrowdClone();
+    auto& separate = dynamic_cast<OneBodyDensityMatrices&>(*reference);
+    auto separate_rng = rng;
     obdm.implAccumulate(walkers, psets, twfcs, rng);
-    Data data(getAccumulateData());
-    auto& returned_data = obdm.data_;
-    if constexpr (generate_test_data)
-      FAIL_CHECK("Test always fails when generating new test reference data.");
-    else
-      checkData(data.data(), returned_data.data(), data.size());
+    for (size_t iw = 0; iw < walkers.size(); ++iw)
+      separate.implAccumulate({walkers[iw]}, {psets[iw]}, {twfcs[iw]}, separate_rng);
+    checkData(separate.get_data().data(), obdm.get_data().data(), obdm.get_data().size());
   }
 
   /** no change test for evaluateMatrix.
@@ -166,12 +170,58 @@ public:
                           StdRandom<T>& rng)
   {
     obdm.evaluateMatrix(pset, trial_wavefunction, walker, rng);
-    Data data(getEvaluateMatrixData(obdm.input_.get_integrator()));
+    Data data = obdm.input_.get_integrator() == OBDMI::Integrator::DENSITY ?
+        directReference(obdm, pset, trial_wavefunction, walker.Weight) : getEvaluateMatrixData(obdm.input_.get_integrator());
     auto& returned_data = obdm.data_;
     if constexpr (generate_test_data)
       FAIL_CHECK("Test always fails when generating new test reference data.");
     else
       checkData(returned_data.data(), data.data(), data.size());
+  }
+
+  static Data directReference(OneBodyDensityMatrices& obdm, ParticleSet& particles, TrialWaveFunction& psi, double weight)
+  {
+    // Direct quadrature of the defining outer product. This deliberately avoids
+    // both production GEMMs and their matrix layouts/transposes.
+    using Value = OneBodyDensityMatrices::FullPrecValue;
+    Data result(obdm.data_.size(), 0);
+    auto bases = obdm.bases_;
+    for (size_t s = 0; s < obdm.species_sizes_.size(); ++s)
+    {
+      if (obdm.species_basis_[s] < 0)
+        continue;
+      auto& basis = bases[obdm.species_basis_[s]];
+      const auto size = basis.size();
+      SPOSet::ValueVector at_particle(size), at_sample(size);
+      for (int n = 0; n < obdm.species_sizes_[s]; ++n)
+      {
+        const int p = obdm.species_firsts_[s] + n;
+        particles.makeMove(p, QMCTraits::PosType(0));
+        basis.functions.evaluateValue(particles, p, at_particle);
+        particles.rejectMove(p);
+        for (size_t m = 0; m < obdm.samples_; ++m)
+        {
+          const double spin = obdm.is_spinor_ ? obdm.ssamples_[m] : particles.spins[p];
+          particles.makeMoveWithSpin(p, QMCTraits::PosType(obdm.rsamples_[m]) - particles.R[p], spin - particles.spins[p]);
+          basis.functions.evaluateValue(particles, p, at_sample);
+          const Value ratio = psi.calcRatio(particles, p);
+          psi.rejectMove(p);
+          particles.rejectMove(p);
+          for (size_t b = 0; b < size; ++b)
+            for (size_t c = 0; c < size; ++c)
+            {
+              const auto value = qmcplusplus::conj(Value(at_particle[b])) * qmcplusplus::conj(ratio) *
+                  Value(at_sample[c]) * basis.norms[b] * basis.norms[c] * weight * obdm.samples_weights_[m];
+              const size_t offset = obdm.data_offsets_[s] + (b * size + c) * (IsComplex_t<Value>::value ? 2 : 1);
+              result[offset] += std::real(value);
+#ifdef QMC_COMPLEX
+              result[offset + 1] += std::imag(value);
+#endif
+            }
+        }
+      }
+    }
+    return result;
   }
 
   void testRegisterAndWrite(OneBodyDensityMatrices& obdm)
@@ -276,6 +326,7 @@ TEST_CASE("OneBodyDensityMatrices::OneBodyDensityMatrices", "[estimators]")
   TrialWaveFunction& psi(wavefunction_pool.getWaveFunction().value());
   auto& spo_map = psi.getSPOMap();
 
+  species_set = pset_target.getSpeciesSet();
   // Good constructor
   OneBodyDensityMatrices obdm(std::move(obdmi), lattice, species_set, spo_map, pset_target);
   // make sure there is something in obdm's data

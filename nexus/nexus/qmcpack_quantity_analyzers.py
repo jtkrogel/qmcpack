@@ -1615,17 +1615,36 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
             raise ValueError(msg)
         #end if
         i = complex(0,1)
-        loc_data = QAdata()
+        loc_data = QAHDFdata()
         name = self.info.name
         self.info.complex = False
         if name in data:
             matrices = data[name]
             del data[name]
             matrices._remove_hidden()
+            self.info.metadata = obj()
+            self.info.basis_metadata = obj()
             for mname,matrix in matrices.items():
-                mdata = QAdata()
+                if mname not in ('number_matrix','energy_matrix'):
+                    self.info.metadata[mname] = matrix
+                    continue
+                #end if
+                mdata = HDFgroup()
+                mdata._remove_hidden()
                 loc_data[mname] = mdata
                 for species,d in matrix.items():
+                    if 'value' not in d:
+                        continue
+                    #end if
+                    for key in ('basis_sposets','basis_factors'):
+                        if key in d:
+                            if species not in self.info.basis_metadata:
+                                self.info.basis_metadata[species] = obj()
+                            #end if
+                            self.info.basis_metadata[species][key] = d[key]
+                            del d[key]
+                        #end if
+                    #end for
                     v = d.value
                     if 'value_squared' in d:
                         v2 = d.value_squared
@@ -1640,6 +1659,12 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
                     mdata[species] = d
                 #end for
             #end for
+            if len(self.info.metadata)==0:
+                del self.info.metadata
+            #end if
+            if len(self.info.basis_metadata)==0:
+                del self.info.basis_metadata
+            #end if
         #end for
         self.data = loc_data
         self.info.should_remove = False
@@ -1666,11 +1691,6 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
         has_nmat = 'number_matrix' in self.data
         has_emat = 'energy_matrix' in self.data
         species = list(self.data.number_matrix.keys())
-        species_sizes = obj()
-        ps = self.run_info.input.get('particleset')
-        for s in species:
-            species_sizes[s] = ps.e.groups[s].size
-        #end for
         mnames = []
         if has_nmat:
             mnames.append('number_matrix')
@@ -1730,8 +1750,9 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
 
                     if matrix_name=='number_matrix':
                         # remove states that do not have significant occupation
-                        nspec = species_sizes[species_name]
-                        occ = np.diag(m)/t*nspec
+                        # A truncated basis need not carry the full particle trace.
+                        # Filter the measured occupations without rescaling to N.
+                        occ = np.diag(m)
                         nstates = len(occ)
                         abs_occ = abs(occ)
                         abs_occ.sort()
@@ -1749,9 +1770,11 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
                         #end if
                         sig_states = np.arange(nstates)[abs(occ)>min_occ]
                         nsig = len(sig_states)
-                        if nsig<nspec:
-                            self.warn('number matrix fewer occupied states than particles')
+                        if nsig==0:
+                            # Preserve a well-defined zero matrix for empty species
+                            # or a basis with no measured occupation.
                             sig_states = np.arange(nstates)
+                            nsig = nstates
                         #end if
                         sig_occ = np.empty((nstates,nstates),dtype=bool)
                         sig_occ[:,:] = False
@@ -1770,11 +1793,13 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
                     for i in range(nsig):
                         for j in range(nsig):
                             mdiag = np.min((abs(m[i,i]),abs(m[j,j])))
-                            insig_coup[i,j] = abs(m[i,j])/mdiag < coup_tol
+                            ratio = abs(m[i,j])/mdiag if mdiag>0 else (0. if m[i,j]==0 else np.inf)
+                            insig_coup[i,j] = ratio < coup_tol
                         #end for
                     #end for
                     # remove elements with insignificant statistical deviation from zero
-                    insig_stat = abs(m)/merr < stat_tol
+                    significance = np.divide(abs(m),merr,out=np.full(m.shape,np.inf),where=merr>0)
+                    insig_stat = significance < stat_tol
                     # remove insignificant elements
                     insig_coup_stat = insig_coup | insig_stat
                     for i in range(nsig):

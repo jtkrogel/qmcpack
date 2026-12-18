@@ -22,6 +22,38 @@ template bool InputSection::setIfInInput<qmcplusplus::OneBodyDensityMatricesInpu
     const std::string& tag);
 
 
+std::any makeDensityMatrixBasisInput(xmlNodePtr node, std::string& value_label)
+{
+  if (!xmlHasProp(node, BAD_CAST "species") && !xmlHasProp(node, BAD_CAST "sposets"))
+  {
+    std::istringstream stream(XMLNodeString{node});
+    std::vector<std::string> names;
+    for (std::string name; stream >> name;)
+      names.push_back(name);
+    value_label = "basis";
+    return names;
+  }
+  class BasisSection : public InputSection
+  {
+  public:
+    BasisSection()
+    {
+      section_name = "basis";
+      attributes = {"species", "sposets"};
+      strings = {"species"};
+      multi_strings = {"sposets"};
+      required = {"species", "sposets"};
+    }
+  } section;
+  section.readXML(node);
+  const auto species = section.get<std::string>("species");
+  const auto names = section.get<std::vector<std::string>>("sposets");
+  if (species.empty() || names.empty())
+    throw UniformCommunicateError("OneBodyDensityMatrices: basis requires species and at least one sposet");
+  value_label = "species_basis";
+  return std::make_pair(species, names);
+}
+
 OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
 {
   // This results in checkParticularValidity being called on OneBodyDensityMatrixInputSection
@@ -44,7 +76,15 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
   setIfInInput(points_, "points");
   setIfInInput(samples_, "samples");
   setIfInInput(warmup_samples_, "warmup");
+  setIfInInput(normalization_points_, "normalization_points");
   setIfInInput(basis_sets_, "basis");
+  if (input_section_.has("species_basis"))
+    for (const auto& boxed : input_section_.get<std::vector<std::any>>("species_basis"))
+    {
+      const auto entry = std::any_cast<std::pair<std::string, std::vector<std::string>>>(boxed);
+      if (!species_basis_sets_.insert(entry).second)
+        throw UniformCommunicateError("OneBodyDensityMatrices: duplicate species basis " + entry.first);
+    }
 }
 
 void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::checkParticularValidity()
@@ -58,9 +98,11 @@ void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::checkParti
     if (!qmcplusplus::isfinite(scale) || scale <= 0 || scale > 1)
       throw UniformCommunicateError(error_tag + "scale must be finite and in (0,1]");
   }
-  for (const auto& name : {"points", "samples", "warmup"})
+  for (const auto& name : {"points", "samples", "normalization_points"})
     if (has(name) && get<int>(name) <= 0)
       throw UniformCommunicateError(error_tag + name + " must be positive");
+  if (has("warmup") && get<int>("warmup") < 0)
+    throw UniformCommunicateError(error_tag + "warmup must be nonnegative");
   if (has("timestep"))
   {
     const Real timestep = get<Real>("timestep");
@@ -70,8 +112,9 @@ void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::checkParti
   if (has("evaluator"))
     get<Evaluator>("evaluator");
   const Integrator integrator = has("integrator") ? get<Integrator>("integrator") : Integrator::UNIFORM_GRID;
-  std::vector<std::string> basis_sets = get<std::vector<std::string>>("basis");
-  if (basis_sets.size() == 0 || basis_sets[0].size() == 0)
+  if (has("basis") == has("species_basis"))
+    throw UniformCommunicateError(error_tag + "supply a shared basis or species basis children");
+  if (has("basis") && get<std::vector<std::string>>("basis").empty())
     throw UniformCommunicateError(error_tag + "basis must have at least one sposet");
   // An example of how to do specific validation of input.
   if (integrator != Integrator::DENSITY)

@@ -1,351 +1,130 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-//
-// Copyright (c) 2021 QMCPACK developers.
-//
-// File developed by: Peter Doak, doakpw@ornl.gov, Oak Ridge National Laboratory
-//
-// Based on code from: QMCHamiltonians/DensityMatrices1B.h
+// Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
-
 #ifndef QMCPLUSPLUS_ONE_BODY_DENSITY_MATRICES_H
 #define QMCPLUSPLUS_ONE_BODY_DENSITY_MATRICES_H
 
-#include <vector>
-#include <functional>
-
 #include "Estimators/OperatorEstBase.h"
-#include "type_traits/complex_help.hpp"
 #include "QMCWaveFunctions/CompositeSPOSet.h"
-#include "ParticleBase/RandomSeqGenerator.h"
-#include "QMCWaveFunctions/SPOSetBuilderFactory.h"
 #include "OneBodyDensityMatricesInput.h"
-#include "OhmmsPETE/OhmmsMatrix.h"
-#include <SpeciesSet.h>
-#include <StdRandom.h>
+#include "ParticleBase/RandomSeqGenerator.h"
 
 namespace qmcplusplus
 {
+namespace testing { template<typename T> class OneBodyDensityMatricesTests; class OneBodyDensityMatricesAnalyticAccess; }
 
-namespace testing
-{
-template<typename T>
-class OneBodyDensityMatricesTests;
-}
-
-/** Per crowd Estimator for OneBodyDensityMatrices aka 1RDM DensityMatrices1B
- *
- *  \todo most matrices are written to by incrementing a single vector index
- *        into their memory. This isn't compatible with aligned rows and ignores
- *        much less error prone accessing that Matrix supplys.  Fix it.
- *  \todo functions favor output arguments or state updates over return values,
- *        simplify.
+/** Adjoint 1RDM convention: F(i,b)=conj(phi_b(r_i)), R(i,m)=conj(Psi_i(x_m)/Psi).
+ * N=F^T (R D B), B(m,b)=phi_b(x_m). Both matrix transposes are plain transposes;
+ * finite-sample mixed-estimator matrices are not forced to be Hermitian.
  */
 class OneBodyDensityMatrices : public OperatorEstBase
 {
 public:
-  using Value         = QMCTraits::ValueType;
+  using Value = QMCTraits::ValueType;
   using FullPrecValue = QMCTraits::FullPrecValueType;
-  using Real          = RealAlias<Value>;
-  using FullPrecReal  = RealAlias<FullPrecValue>;
-  using Grad          = TinyVector<Value, OHMMS_DIM>;
-  using Position      = QMCTraits::PosType;
-
-  using Evaluator  = OneBodyDensityMatricesInput::Evaluator;
+  using Real = QMCTraits::FullPrecRealType;
+  using FullPrecReal = Real;
+  using Position = TinyVector<Real, OHMMS_DIM>;
+  using Grad = QMCTraits::GradType;
+  using Evaluator = OneBodyDensityMatricesInput::Evaluator;
   using Integrator = OneBodyDensityMatricesInput::Integrator;
-  using SPOMap     = SPOSet::SPOMap;
+  using SPOMap = SPOSet::SPOMap;
+  enum class Sampling { VOLUME_BASED, METROPOLIS, NO_SAMPLING };
 
-  enum class Sampling
-  {
-    VOLUME_BASED,
-    METROPOLIS,
-    NO_SAMPLING
-  };
-
-private:
-  OneBodyDensityMatricesInput input_;
-  Lattice lattice_;
-  SpeciesSet species_;
-
-  /** @ingroup Derived simulation parameters determined by computation based in input
-   *  @{
-   */
-  /// samples_ are altered based on integrator_ so always have a simulation object copy.
-  size_t samples_;
-  /// Sampling method, this derived values in input_
-  Sampling sampling_;
-  /// If not defined in OBDMI taken from lattice_
-  Position center_;
-  /// with respect to center_ using lattice_;
-  Position rcorner_;
-  Real volume_;
-  bool periodic_;
-  /** @} */
-
-  //data members \todo analyze lifecycles allocation optimization or state?
-  CompositeSPOSet<Value> basis_functions_;
-  Vector<Value> basis_values_;
-  Vector<Value> basis_norms_;
-  Vector<Grad> basis_gradients_;
-  Vector<Value> basis_laplacians_;
-  Vector<Value> basis_spin_gradients_;
-  std::vector<Position> rsamples_;
-  std::vector<Real> ssamples_;
-  Vector<Real> samples_weights_;
-  int basis_size_;
-  std::vector<int> species_sizes_;
-  std::vector<std::string> species_names_;
-  /** @ingroup Working space, I'm assuming not longterm state.
-   *  @{ */
-  /** per particle ratios
-   *  size: particles
-   */
-  std::vector<Value> psi_ratios_;
-
-  /// row major per sample workspaces
-  /** conj(basis_values) for each particle
-   *  size: samples * basis_size
-   *  vector is over species
-   *  each matrix row: particle column: basis_value
-   */
-  std::vector<Matrix<Value>> Phi_NB_;
-  /** ratio per particle per sample
-   *  size: particles * samples
-   *  vector is over species
-   *  each matrix row: particle col: sample
-   */
-  std::vector<Matrix<Value>> Psi_NM_;
-  std::vector<Matrix<Value>> Phi_Psi_NB_, N_BB_;
-  /** basis_values_ at each r of rsamples_ row: sample col: basis_value
-   *  size: samples * basis_size
-   */
-  Matrix<Value> Phi_MB_;
-  /** @} */
-
-  /** @ingroup DensityIntegration only used for density integration
-   *  @{
-   */
-  /// number of moves
-  int nmoves_ = 0;
-  /// number of accepted samples
-  int naccepted_ = 0;
-  /// running acceptance ratio over all samples
-  Real acceptance_ratio_ = 0.0;
-  int ind_dims_[OHMMS_DIM];
-  bool warmed_up_ = false;
-  /// }@
-
-  Real metric_ = 1.0;
-
-  // \todo is this state necessay, would it be better passed down the call stack?
-  /// current position -- As long Positions are TinyVectors they are intialized to zero vectors
-  Position rpcur_;
-  /// current drift
-  Position dpcur_;
-  /// current density
-  Real rhocur_ = 0.0;
-
-  ///spin related variables
-  Real spcur_  = 0.0;
-  Real dspcur_ = 0.0;
-  const bool is_spinor_;
-
-public:
-  /** Standard Constructor
-   *  Call this to make a new OBDM this is what you should be calling
-   */
-  OneBodyDensityMatrices(OneBodyDensityMatricesInput&& obdmi,
-                         const Lattice& lattice,
-                         const SpeciesSet& species,
-                         const SPOMap& spomap,
-                         const ParticleSet& pset_target);
-
-  /** Constructor used when spawing crowd clones
-   *  needs to be public so std::make_unique can call it.
-   *  Do not use directly unless you've really thought it through.
-   */
-  OneBodyDensityMatrices(const OneBodyDensityMatrices& obdm, DataLocality dl);
-
+  OneBodyDensityMatrices(OneBodyDensityMatricesInput&& input, const Lattice& lattice,
+                        const SpeciesSet& species, const SPOMap& spomap, const ParticleSet& particles);
+  OneBodyDensityMatrices(const OneBodyDensityMatrices& other, DataLocality locality);
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override;
-
-  void accumulate(const RefVector<MCPWalker>& walkers,
-                  const RefVector<ParticleSet>& psets,
-                  const RefVector<TrialWaveFunction>& wfns,
-                  const RefVector<QMCHamiltonian>& hams,
+  void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
+                  const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecReal>& rng) override;
-
-  void startBlock(int steps) override;
-
-  /** create and tie OperatorEstimator's observable_helper hdf5 wrapper to stat.h5 file
-   * @param gid hdf5 group to which the observables belong
-   *
-   * The default implementation does nothing. The derived classes which compute
-   * big data, e.g. density, should overwrite this function.
-   */
+  void startBlock(int) override {}
   void registerOperatorEstimator(hdf_archive& file) override;
 
 private:
-  /** Default copy constructor.
-   *  Instances of this estimator is assume to be thread scope, i.e. never
-   *  called by more than one thread at a time. note the OperatorEstBase copy constructor does
-   *  not copy or even allocate data_
-   */
-  OneBodyDensityMatrices(const OneBodyDensityMatrices& obdm) = default;
-
-  /** Unfortunate design RandomGenerator type aliasing and
-   *  virtual inheritance requires this for testing.
-   */
-  void implAccumulate(const RefVector<MCPWalker>& walkers,
-                      const RefVector<ParticleSet>& psets,
-                      const RefVector<TrialWaveFunction>& wfns,
+  struct Basis
+  {
+    CompositeSPOSet<Value> functions;
+    std::vector<std::string> names;
+    int representative;
+    Vector<Real> norms;
+    SPOSet::ValueVector values, laplacians, spin_gradients;
+    SPOSet::GradVector gradients;
+    Matrix<FullPrecValue> samples;
+    Basis(const SPOMap& spomap, const std::vector<std::string>& names, int representative, size_t tile);
+    void evaluate(ParticleSet& particles, const Position& r, Real spin, bool spinor, bool derivatives, int particle = -1);
+    size_t size() const { return functions.size(); }
+  };
+  OneBodyDensityMatrices(const OneBodyDensityMatrices& other);
+  void implAccumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
+                      const RefVector<TrialWaveFunction>& wfns, RandomBase<FullPrecReal>& rng);
+  void evaluateMatrix(ParticleSet& particles, TrialWaveFunction& psi, const MCPWalker& walker,
                       RandomBase<FullPrecReal>& rng);
-
-  size_t calcFullDataSize(size_t basis_size, int num_species);
-  //local functions
-  void normalizeBasis(ParticleSet& pset_target);
-  //  printing
-  void report(const std::string& pad = "");
-
-  void evaluateMatrix(ParticleSet& pset_target,
-                      TrialWaveFunction& psi_target,
-                      const MCPWalker& walker,
-                      RandomBase<FullPrecReal>& rng);
-  //  sample generation
-  /** Dispatch method to difference methods of generating samples.
-   *  dispatch determined by Integrator.
-   *  \param[in] weight       of this walker's samples
-   *  \param[in] pset_target  will be returned to its initial state but is mutated.
-   *  \param[in] rng          random generator. templated for testing without dependency on app level rng.
-   *  \param[in] steps        If integrator_ = Integrator::DENSITY steps is a key parameter otherwise ignored.
-   *                          when set to 0 it is reset to samples_ internally
-   *
-   *  sideeffects:
-   *   * samples_weights_ are set.
-   *   * rsamples_ are set.
-   *     for Density
-   *      * update basis_values_, basis_gradients_, basis_laplacians_
-   */
-  // These functions deserve unit tests and likely should be pure functions.
-  void generateSamples(const Real weight, ParticleSet& pset_target, RandomBase<FullPrecReal>& rng, int steps = 0);
+  void validateParticles(const ParticleSet& particles) const;
+  void allocate();
+  void normalizeBasis(ParticleSet& particles);
+  void generateSamples(Real weight, ParticleSet& particles, RandomBase<FullPrecReal>& rng, int steps = 0);
   void generateUniformGrid(RandomBase<FullPrecReal>& rng);
   void generateUniformSamples(RandomBase<FullPrecReal>& rng);
-  /** generate samples for density integration
-   *  \param[in]   save          if false throw out the samples
-   *  \param[in]   steps         actually the number of samples which are basically steps.
-   *  \param[in]   rng           random generator
-   *  \param[in]   pset_target   will be returned to its initial state but is mutated.
-   *
-   *  sideeffects:
-   *   *
-   */
-  void generateDensitySamples(bool save, int steps, RandomBase<FullPrecReal>& rng, ParticleSet& pset_target);
-
-  /// same as above, but with spin variables included
-  void generateDensitySamplesWithSpin(bool save, int steps, RandomBase<FullPrecReal>& rng, ParticleSet& pset_target);
-
-  void generateSampleRatios(ParticleSet& pset_target,
-                            TrialWaveFunction& psi_target,
-                            std::vector<Matrix<Value>>& Psi_nm);
-  /// produce a position difference vector from timestep
-  Position diffuse(const Real sqt, RandomBase<FullPrecReal>& rng);
-
-  // Log reverse/forward ratio for a Gaussian proposal with variance timestep.
+  void generateDensitySamples(bool save, int steps, RandomBase<FullPrecReal>& rng, ParticleSet& particles);
+  void generateDensitySamplesWithSpin(bool save, int steps, RandomBase<FullPrecReal>& rng, ParticleSet& particles);
+  void warmupSampling(ParticleSet& particles, RandomBase<FullPrecReal>& rng);
+  void proposal(const Position& r, Real spin, Real& density, Position& drift, Real& spin_drift,
+                ParticleSet& particles, bool derivatives);
+  void calcDensity(const Position& r, Real& density, ParticleSet& particles);
+  void calcDensityDrift(const Position& r, Real& density, Position& drift, ParticleSet& particles);
+  void calcDensityWithSpin(const Position& r, Real spin, Real& density, ParticleSet& particles);
+  void calcDensityDriftWithSpin(const Position& r, Real spin, Real& density, Position& drift,
+                              Real& spin_drift, ParticleSet& particles);
+  Position diffuse(Real sqrt_timestep, RandomBase<FullPrecReal>& rng);
+  Real diffuseSpin(Real sqrt_timestep, RandomBase<FullPrecReal>& rng);
   static Real logProposalRatio(Real noise_dot_drift_sum, Real drift_sum_squared, Real inverse_timestep);
 
-  /// spin diffusion
-  Real diffuseSpin(const Real sqt, RandomBase<FullPrecReal>& rng);
+  OneBodyDensityMatricesInput input_;
+  Lattice lattice_;
+  SpeciesSet species_;
+  const bool is_spinor_;
+  size_t samples_ = 0;
+  size_t tile_ = 0;
+  Sampling sampling_ = Sampling::NO_SAMPLING;
+  Position center_, rcorner_;
+  Real volume_ = 0;
+  Real metric_ = 0;
+  int basis_size_ = 0; // Historical shared-basis shape, retained for testing clients.
+  std::vector<Basis> bases_;
+  std::vector<int> species_basis_;
+  std::vector<int> species_sizes_, species_firsts_;
+  std::vector<std::string> species_names_;
+  std::vector<size_t> data_offsets_;
+  std::vector<Real> proposal_weights_;
+  std::vector<Matrix<FullPrecValue>> particle_basis_, ratios_, integrated_basis_, number_matrix_;
+  std::vector<Value> psi_ratios_;
+  std::vector<Position> rsamples_;
+  std::vector<Real> ssamples_, samples_weights_;
+  std::uint64_t nmoves_ = 0, naccepted_ = 0;
+  Real acceptance_ratio_ = 0;
+  bool warmed_up_ = false;
+  Position rpcur_, dpcur_;
+  Real rhocur_ = 0, spcur_ = 0, dspcur_ = 0;
+  static constexpr Real uniform_fraction = 0.05;
 
-  /** calculate density based on r
-   *  \param[in]      r       position
-   *  \param[out]   dens      density
-   *
-   *  called by generateDensitySamples to get trial dens.
-   *  also called by test_derivatives.
-   *  sideeffects:
-   *    * updateBasis is called
-   */
-  void calcDensity(const Position& r, Real& dens, ParticleSet& pset_target);
-  /// same as above, but with spin move
-  void calcDensityWithSpin(const Position& r, const Real& s, Real& dens, ParticleSet& pset_target);
-  /** calculate density and drift bashed on r
-   *  \param[in]      r       position
-   *  \param[out]   dens      density
-   *  \param[out]   drift     drift
-   *
-   *  called by warmupSamples to get an initial drift and density.
-   *  called by generateDensitySamples to get trial drift and trial dens.
-   *  also called by test_derivatives.
-   *  sideeffects:
-   *    * updateBasisD012 is called
-   */
-  void calcDensityDrift(const Position& r, Real& dens, Position& drift, ParticleSet& pset_target);
-  /// same as above, but with spin move
-  void calcDensityDriftWithSpin(const Position& r,
-                                const Real& s,
-                                Real& dens,
-                                Position& drift,
-                                Real& sdrift,
-                                ParticleSet& pset_target);
-  //  basis & wavefunction ratio matrix construction
-
-  /** set Phi_mp to basis vaules per sample
-   *  sideeffects:
-   *    * updates basis_values_ to last rsample
-   */
-  void generateSampleBasis(Matrix<Value>& Phi_mb, ParticleSet& pset_target, TrialWaveFunction& psi_target);
-  /** set phi_nb to basis values per target particleset particle
-   *  sideeffects:
-   *    * updates basis_values_ to last rsample
-   */
-  void generateParticleBasis(ParticleSet& pset_target, std::vector<Matrix<Value>>& phi_nb);
-
-  ///  basis set updates
-  void updateBasis(const Position& r, ParticleSet& pset_target);
-  ///  basis set updates with spin
-  void updateBasisWithSpin(const Position& r, const Real& s, ParticleSet& pset_target);
-  /** evaluates vgl on basis_functions_ for r
-   *  sideeffects:
-   *    * sets basis_values_, basis_gradients_, basis_laplacians_
-   *      all are normalized by basis norms_
-   */
-  void updateBasisD012(const Position& r, ParticleSet& pset_target);
-  /// same as above, but includes spin gradients
-  void updateBasisD012WithSpin(const Position& r, const Real& s, ParticleSet& pset_target);
-  /** does some warmup sampling i.e. samples but throws away the results
-   *  Only when integrator_ = Integrator::DENSITY
-   *  sets rpcur_ initial rpcur + one diffusion step
-   *  sets initial rhocur_ and dpcur_
-   *  Then calls generateSamples with number of input warmup samples.
-   */
-  void warmupSampling(ParticleSet& pset_target, RandomBase<FullPrecReal>& rng);
-
-  struct OneBodyDensityMatrixTimers
+  struct Timers
   {
-    NewTimer& eval_timer;
-    NewTimer& gen_samples_timer;
-    NewTimer& gen_sample_basis_timer;
-    NewTimer& gen_sample_ratios_timer;
-    NewTimer& gen_particle_basis_timer;
-    NewTimer& matrix_products_timer;
-    NewTimer& accumulate_timer;
-    OneBodyDensityMatrixTimers(const std::string& prefix)
-        : eval_timer(createGlobalTimer(prefix + "Eval", timer_level_fine)),
-          gen_samples_timer(createGlobalTimer(prefix + "GenSamples", timer_level_fine)),
-          gen_sample_basis_timer(createGlobalTimer(prefix + "GenSampleBasis", timer_level_fine)),
-          gen_sample_ratios_timer(createGlobalTimer(prefix + "GenSampleRatios", timer_level_fine)),
-          gen_particle_basis_timer(createGlobalTimer(prefix + "GenParticleBasis", timer_level_fine)),
-          matrix_products_timer(createGlobalTimer(prefix + "MatrixProducts", timer_level_fine)),
-          accumulate_timer(createGlobalTimer(prefix + "Accumulate", timer_level_fine))
-    {}
-  };
-
-  OneBodyDensityMatrixTimers timers_;
+    NewTimer& eval;
+    NewTimer& sampling;
+    NewTimer& sample_basis;
+    NewTimer& ratios;
+    NewTimer& particle_basis;
+    NewTimer& products;
+    NewTimer& accumulate;
+    Timers();
+  } timers_;
 
 public:
-  template<typename T>
-  friend class testing::OneBodyDensityMatricesTests;
+  template<typename T> friend class testing::OneBodyDensityMatricesTests;
+  friend class testing::OneBodyDensityMatricesAnalyticAccess;
 };
 } // namespace qmcplusplus
-
 #endif

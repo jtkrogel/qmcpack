@@ -14,6 +14,7 @@
 
 #include "Configuration.h"
 #include "InputSection.h"
+#include <map>
 
 namespace qmcplusplus
 {
@@ -24,6 +25,7 @@ class OneBodyDensityMatricesTests;
 }
 
 class OneBodyDensityMatrices;
+std::any makeDensityMatrixBasisInput(xmlNodePtr node, std::string& value_label);
 
 /** Native representation for DensityMatrices1B Estimator's inputs
  */
@@ -75,15 +77,18 @@ public:
       attributes    = {"name"};
       parameters    = {"basis", "integrator", "evaluator", "scale",
                        "corner", "center", "points", "samples", "warmup", "timestep",
-                       "use_drift", "acceptance_ratio", "rstats", "normalized", "volume_normed"};
+                       "use_drift", "acceptance_ratio", "rstats", "normalized", "volume_normed", "normalization_points"};
       bools         = {"use_drift", "normalized", "volume_normed", "rstats", "acceptance_ratio"};
       enums         = {"integrator", "evaluator"};
       strings       = {"name"};
       multi_strings = {"basis"};
-      integers      = {"points", "samples", "warmup"};
+      integers      = {"points", "samples", "warmup", "normalization_points"};
       reals         = {"scale", "timestep"};
       positions     = {"center", "corner"};
-      required      = {"name", "basis"};
+      required      = {"name"};
+      delegates     = {"basis"};
+      multiple      = {"species_basis"};
+      registerDelegate("basis", makeDensityMatrixBasisInput);
       // I'd much rather see the default defined in simple native c++ as below
       // clang-format on
     }
@@ -124,7 +129,9 @@ private:
   int points_         = 10;
   int samples_        = 10;
   int warmup_samples_ = 30;
+  int normalization_points_ = 200;
   std::vector<std::string> basis_sets_;
+  std::map<std::string, std::vector<std::string>> species_basis_sets_;
   std::string name_{type_tag};
 
 public:
@@ -146,6 +153,8 @@ public:
   int get_samples() const { return samples_; }
   int get_warmup_samples() const { return warmup_samples_; }
   const std::vector<std::string>& get_basis_sets() const { return basis_sets_; }
+  const auto& get_species_basis_sets() const { return species_basis_sets_; }
+  int get_normalization_points() const { return normalization_points_; }
   template<typename T>
   friend class testing::OneBodyDensityMatricesTests;
 };

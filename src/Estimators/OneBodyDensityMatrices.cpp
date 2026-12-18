@@ -1,817 +1,619 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-//
-// Copyright (c) 2025 QMCPACK developers.
-//
-// File developed by: Jaron T. Krogel, krogeljt@ornl.gov, Oak Ridge National Laboratory
-//                    Mark A. Berrill, berrillma@ornl.gov, Oak Ridge National Laboratory
-//                    Peter Doak, doakpw@ornl.gov, Oak Ridge National Laboratory
-//
-// File refactored from: QMCHamiltonians/DensityMatrices1B.cpp
+// Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
-
 #include "OneBodyDensityMatrices.h"
-#include "OhmmsData/AttributeSet.h"
 #include "QMCWaveFunctions/TrialWaveFunction.h"
 #include "Numerics/MatrixOperators.h"
-#include "Utilities/IteratorUtility.h"
-#include "Utilities/string_utils.h"
-#include "type_traits/complex_help.hpp"
 #include "Concurrency/OpenMP.h"
 #include "CPU/math.hpp"
+#include <numeric>
+#include <set>
 
 namespace qmcplusplus
 {
-using MatrixOperators::diag_product;
-using MatrixOperators::product;
-using MatrixOperators::product_AtB;
-
-static auto cloneSPOSets(const SPOSet::SPOMap& spomap, const std::vector<std::string>& spo_names)
+namespace
 {
-  std::vector<std::unique_ptr<SPOSet>> sposets;
-  sposets.reserve(spo_names.size());
-  for (const auto& name : spo_names)
-  {
-    auto spo_it = spomap.find(name);
-    if (spo_it == spomap.end())
-      throw UniformCommunicateError("OneBodyDensityMatrices::OneBodyDensityMatrices sposet " + name +
-                                    " does not exist.");
-    sposets.emplace_back(spo_it->second->makeClone());
-  }
-  return sposets;
+size_t checkedProduct(size_t a, size_t b)
+{
+  if (b && a > static_cast<size_t>(std::numeric_limits<int>::max()) / b)
+    throw UniformCommunicateError("OneBodyDensityMatrices: array extent exceeds supported integer range");
+  return a * b;
 }
-
-OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& obdmi,
-                                               const Lattice& lattice,
-                                               const SpeciesSet& species,
-                                               const SPOMap& spomap,
-                                               const ParticleSet& pset_target)
-    : OperatorEstBase(DataLocality::crowd, obdmi.get_name(), std::string{OneBodyDensityMatricesInput::type_tag}),
-      input_(obdmi),
-      lattice_(std::move(lattice)),
-      species_(species),
-      basis_functions_("OneBodyDensityMatrices::basis", cloneSPOSets(spomap, input_.get_basis_sets())),
-      is_spinor_(pset_target.isSpinor()),
-      timers_("OneBodyDensityMatrix")
+std::vector<std::unique_ptr<SPOSet>> cloneSPOSets(const SPOSet::SPOMap& spomap,
+                                               const std::vector<std::string>& names)
 {
-  lattice_.reset();
-
-  if (input_.get_corner_defined())
+  std::vector<std::unique_ptr<SPOSet>> result;
+  size_t size = 0;
+  for (const auto& name : names)
   {
-    rcorner_ = input_.get_corner();
-    center_  = rcorner_ + input_.get_scale() * lattice_.Center;
+    const auto found = spomap.find(name);
+    if (found == spomap.end())
+      throw UniformCommunicateError("OneBodyDensityMatrices: unknown SPOSet " + name);
+    const auto count = found->second->getOrbitalSetSize();
+    if (count <= 0 || size > static_cast<size_t>(std::numeric_limits<int>::max()) - count)
+      throw UniformCommunicateError("OneBodyDensityMatrices: invalid composite basis size");
+    size += count;
+    result.emplace_back(found->second->makeClone());
+  }
+  return result;
+}
+}
+OneBodyDensityMatrices::Timers::Timers()
+    : eval(createGlobalTimer("OneBodyDensityMatrixEval", timer_level_fine)),
+      sampling(createGlobalTimer("OneBodyDensityMatrixGenSamples", timer_level_fine)),
+      sample_basis(createGlobalTimer("OneBodyDensityMatrixGenSampleBasis", timer_level_fine)),
+      ratios(createGlobalTimer("OneBodyDensityMatrixGenSampleRatios", timer_level_fine)),
+      particle_basis(createGlobalTimer("OneBodyDensityMatrixGenParticleBasis", timer_level_fine)),
+      products(createGlobalTimer("OneBodyDensityMatrixMatrixProducts", timer_level_fine)),
+      accumulate(createGlobalTimer("OneBodyDensityMatrixAccumulate", timer_level_fine))
+{}
+OneBodyDensityMatrices::Basis::Basis(const SPOMap& spomap, const std::vector<std::string>& spo_names,
+                                    int particle, size_t tile)
+    : functions("OneBodyDensityMatrices::basis", cloneSPOSets(spomap, spo_names)),
+      names(spo_names), representative(particle)
+{
+  if (size() == 0)
+    throw UniformCommunicateError("OneBodyDensityMatrices: empty basis");
+  checkedProduct(size(), size());
+  checkedProduct(size(), tile);
+  values.resize(size());
+  gradients.resize(size());
+  laplacians.resize(size());
+  spin_gradients.resize(size());
+  norms.resize(size());
+  samples.resize(tile, size());
+}
+void OneBodyDensityMatrices::Basis::evaluate(ParticleSet& particles, const Position& r, Real spin,
+                                            bool spinor, bool derivatives, int particle)
+{
+  const int p = particle < 0 ? representative : particle;
+  const QMCTraits::PosType displacement = QMCTraits::PosType(r) - particles.R[p];
+  if (spinor)
+    particles.makeMoveWithSpin(p, displacement, spin - particles.spins[p]);
+  else
+    particles.makeMove(p, displacement);
+  if (derivatives)
+  {
+    if (spinor)
+      functions.evaluateVGL_spin(particles, p, values, gradients, laplacians, spin_gradients);
+    else
+      functions.evaluateVGL(particles, p, values, gradients, laplacians);
   }
   else
+    functions.evaluateValue(particles, p, values);
+  particles.rejectMove(p);
+}
+
+OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& input, const Lattice& lattice,
+                                               const SpeciesSet& species, const SPOMap& spomap,
+                                               const ParticleSet& particles)
+    : OperatorEstBase(DataLocality::crowd, input.get_name(), std::string(OneBodyDensityMatricesInput::type_tag)),
+      input_(std::move(input)), lattice_(lattice), species_(species), is_spinor_(particles.isSpinor())
+{
+  if (particles.getTotalNum() <= 0 || species.size() != particles.groups() || !species.hasAttribute("membersize"))
+    throw UniformCommunicateError("OneBodyDensityMatrices: inconsistent or empty particle species");
+  lattice_.reset();
+  const Real scale = input_.get_scale();
+  volume_ = lattice_.Volume * scale * scale * scale;
+  if (!qmcplusplus::isfinite(volume_) || volume_ <= 0)
+    throw UniformCommunicateError("OneBodyDensityMatrices: measurement volume must be finite and positive");
+  if (input_.get_corner_defined())
+    rcorner_ = input_.get_corner();
+  else
   {
-    if (input_.get_center_defined())
-      center_ = input_.get_center();
-    else
-      center_ = lattice_.Center;
-    rcorner_ = center_ - input_.get_scale() * lattice_.Center;
+    center_ = input_.get_center_defined() ? input_.get_center() : Position(lattice_.Center);
+    rcorner_ = center_ - scale * Position(lattice_.Center);
   }
-
-  volume_   = lattice_.Volume * std::exp(OHMMS_DIM * std::log(input_.get_scale()));
-  periodic_ = lattice_.SuperCellEnum != SUPERCELL_OPEN;
-
-  // Here we discover sampling is derived (this may belong in input class)
-  switch (input_.get_integrator())
+  center_ = rcorner_ + scale * Position(lattice_.Center);
+  if (input_.get_integrator() == Integrator::UNIFORM_GRID)
   {
-  case Integrator::UNIFORM_GRID:
-    sampling_    = Sampling::VOLUME_BASED;
-    samples_     = pow(input_.get_points(), OHMMS_DIM);
-    metric_      = volume_ / samples_;
-    ind_dims_[0] = pow(input_.get_points(), OHMMS_DIM - 1);
-    for (int d = 1; d < OHMMS_DIM; ++d)
-      ind_dims_[d] = ind_dims_[d - 1] / input_.get_points();
-    break;
-  case Integrator::UNIFORM:
-    sampling_ = Sampling::VOLUME_BASED;
-    samples_  = input_.get_samples();
-    metric_   = volume_ / samples_;
-    break;
-  case Integrator::DENSITY:
-    sampling_ = Sampling::METROPOLIS;
-    samples_  = input_.get_samples();
-    metric_   = 1.0 / samples_;
-    break;
+    const size_t points = input_.get_points();
+    samples_ = checkedProduct(checkedProduct(points, points), points);
   }
-  rsamples_.resize(samples_);
-  if (is_spinor_)
-    ssamples_.resize(samples_);
-
+  else
+    samples_ = input_.get_samples();
+  sampling_ = input_.get_integrator() == Integrator::DENSITY ? Sampling::METROPOLIS : Sampling::VOLUME_BASED;
+  metric_ = (sampling_ == Sampling::METROPOLIS ? Real(1) : volume_) / samples_;
+  tile_ = std::min(size_t(64), samples_);
+  if (is_spinor_ && !input_.get_species_basis_sets().empty())
+    throw UniformCommunicateError("OneBodyDensityMatrices: spinor states require the shared spinor basis input");
   if (is_spinor_ && sampling_ != Sampling::METROPOLIS)
-    throw UniformCommunicateError("OneBodyDensityMatrices::OneBodyDensityMatrices only density sampling implemented "
-                                  "for calculations using spinors");
-
-  basis_size_ = basis_functions_.size();
-  if (basis_size_ < 1)
-    throw UniformCommunicateError("OneBodyDensityMatrices::OneBodyDensityMatrices basis_size must be greater than one");
-
-  int nspecies = species.size();
-  if (!species_.hasAttribute("membersize"))
-    throw UniformCommunicateError("OneBodyDensityMatrices::OneBodyDensityMatrices error: Species set does not have the "
-                                  "required attribute 'membersize'");
-  int isize = species.getAttribute("membersize");
-  // We have the count per species at least a fundamental as the  total particles.
-  // the sum of species membersize and total particles should be an invariant.
-  int nparticles = 0;
-  for (int s = 0; s < nspecies; ++s)
-    nparticles += species(isize, s);
-  for (int s = 0; s < nspecies; ++s)
-    species_sizes_.push_back(species(isize, s));
-  for (int s = 0; s < nspecies; ++s)
-    species_names_.push_back(species.speciesName[s]);
-
-  basis_values_.resize(basis_size_);
-  basis_norms_.resize(basis_size_);
-
-  Real bn_standard = 1.0;
-  if (input_.get_volume_normalized())
-    bn_standard = 1.0 / std::sqrt(volume_);
-  for (int i = 0; i < basis_size_; ++i)
-    basis_norms_[i] = bn_standard;
-
-  samples_weights_.resize(samples_);
-  psi_ratios_.resize(nparticles);
-
-  // Both accepted evaluator spellings use the matrix implementation.
+    throw UniformCommunicateError("OneBodyDensityMatrices: spinor states require density sampling");
+  species_names_ = species.speciesName;
+  const int members = species.getAttribute("membersize");
+  int active_species = 0;
+  for (int s = 0; s < species.size(); ++s)
   {
-    Phi_MB_.resize(samples_, basis_size_);
-    Phi_NB_.reserve(nspecies);
-    Psi_NM_.reserve(nspecies);
-    Phi_Psi_NB_.reserve(nspecies);
-    N_BB_.reserve(nspecies);
-    for (int s = 0; s < nspecies; ++s)
+    if (species(members, s) != particles.groupsize(s) || species_names_[s].empty() ||
+        species_names_[s] == "." || species_names_[s] == ".." || species_names_[s].find('/') != std::string::npos)
+      throw UniformCommunicateError("OneBodyDensityMatrices: invalid species population or output name");
+    species_sizes_.push_back(particles.groupsize(s));
+    species_firsts_.push_back(particles.first(s));
+    active_species += particles.groupsize(s) > 0;
+  }
+  for (const auto& entry : input_.get_species_basis_sets())
+    if (std::find(species_names_.begin(), species_names_.end(), entry.first) == species_names_.end())
+      throw UniformCommunicateError("OneBodyDensityMatrices: unknown basis species " + entry.first);
+  for (int s = 0; s < species.size(); ++s)
+  {
+    const auto found = input_.get_species_basis_sets().find(species_names_[s]);
+    const auto& names = input_.get_basis_sets().empty() ?
+        (found == input_.get_species_basis_sets().end() ? input_.get_basis_sets() : found->second) : input_.get_basis_sets();
+    if (names.empty())
     {
-      int specs_size = species_sizes_[s];
-      Phi_NB_.emplace_back(specs_size, basis_size_);
-      Psi_NM_.emplace_back(specs_size, samples_);
-      Phi_Psi_NB_.emplace_back(specs_size, basis_size_);
-      N_BB_.emplace_back(basis_size_, basis_size_);
+      if (species_sizes_[s] > 0)
+        throw UniformCommunicateError("OneBodyDensityMatrices: missing basis for " + species_names_[s]);
+      species_basis_.push_back(-1);
+      continue;
     }
+    auto matching = std::find_if(bases_.begin(), bases_.end(), [&](const Basis& b) { return input_.get_species_basis_sets().empty() && b.names == names && b.functions.isParticleContextIndependent(); });
+    int index;
+    if (matching == bases_.end())
+    {
+      index = bases_.size();
+      bases_.emplace_back(spomap, names, species_sizes_[s] ? species_firsts_[s] : -1, tile_);
+      proposal_weights_.push_back(0);
+    }
+    else
+    {
+      index = matching - bases_.begin();
+      if (matching->representative < 0 && species_sizes_[s])
+        matching->representative = species_firsts_[s];
+    }
+    species_basis_.push_back(index);
+    if (species_sizes_[s])
+      proposal_weights_[index] += Real(1) / active_species;
   }
-
-  if (sampling_ == Sampling::METROPOLIS)
-  {
-    basis_gradients_.resize(basis_size_);
-    basis_laplacians_.resize(basis_size_);
-    if (is_spinor_)
-      basis_spin_gradients_.resize(basis_size_);
-  }
-
-  // so if the input is not normalized, normalize it.
-  // with respect to what?
+  basis_size_ = bases_.front().size();
+  const Real norm = input_.get_volume_normalized() ? 1 / std::sqrt(volume_) : 1;
+  for (auto& basis : bases_)
+    basis.norms = norm;
   if (!input_.get_normalized())
   {
-    //Since the following is not a const method we copy particle set
-    ParticleSet pset_temp(pset_target);
-    normalizeBasis(pset_temp);
+    ParticleSet scratch(particles);
+    normalizeBasis(scratch);
   }
-
-  data_.resize(calcFullDataSize(basis_size_, species_.size()), 0.0);
+  allocate();
 }
-
-OneBodyDensityMatrices::OneBodyDensityMatrices(const OneBodyDensityMatrices& obdm, DataLocality dl)
-    : OneBodyDensityMatrices(obdm)
-{ data_locality_ = dl; }
-
+void OneBodyDensityMatrices::allocate()
+{
+  data_offsets_.assign(1, 0);
+  for (size_t s = 0; s < species_sizes_.size(); ++s)
+  {
+    const size_t size = species_basis_[s] < 0 ? 0 : bases_[species_basis_[s]].size();
+    const size_t entries = checkedProduct(checkedProduct(size, size), IsComplex_t<Value>::value ? 2 : 1);
+    if (data_offsets_.back() > static_cast<size_t>(std::numeric_limits<int>::max()) - entries)
+      throw UniformCommunicateError("OneBodyDensityMatrices: output extent exceeds supported integer range");
+    data_offsets_.push_back(data_offsets_.back() + entries);
+    checkedProduct(species_sizes_[s], size);
+    checkedProduct(species_sizes_[s], tile_);
+    particle_basis_.emplace_back(species_sizes_[s], size);
+    ratios_.emplace_back(species_sizes_[s], tile_);
+    integrated_basis_.emplace_back(species_sizes_[s], size);
+    number_matrix_.emplace_back(size, size);
+  }
+  data_.assign(data_offsets_.back(), 0);
+  psi_ratios_.resize(std::accumulate(species_sizes_.begin(), species_sizes_.end(), 0));
+  rsamples_.resize(samples_);
+  samples_weights_.resize(samples_);
+  if (is_spinor_)
+    ssamples_.resize(samples_);
+}
+OneBodyDensityMatrices::OneBodyDensityMatrices(const OneBodyDensityMatrices& other)
+    : OperatorEstBase(other), input_(other.input_), lattice_(other.lattice_), species_(other.species_),
+      is_spinor_(other.is_spinor_), samples_(other.samples_), tile_(other.tile_), sampling_(other.sampling_),
+      center_(other.center_), rcorner_(other.rcorner_), volume_(other.volume_), metric_(other.metric_),
+      basis_size_(other.basis_size_), bases_(other.bases_), species_basis_(other.species_basis_),
+      species_sizes_(other.species_sizes_), species_firsts_(other.species_firsts_), species_names_(other.species_names_),
+      proposal_weights_(other.proposal_weights_)
+{
+  allocate();
+}
+OneBodyDensityMatrices::OneBodyDensityMatrices(const OneBodyDensityMatrices& other, DataLocality locality)
+    : OneBodyDensityMatrices(other)
+{ data_locality_ = locality; }
 std::unique_ptr<OperatorEstBase> OneBodyDensityMatrices::spawnCrowdClone() const
 {
-  std::size_t data_size    = data_.size();
-  auto spawn_data_locality = data_locality_;
-
-  if (data_locality_ == DataLocality::rank)
-  {
-    // This is just a stub until a memory saving optimization is deemed necessary
-    spawn_data_locality = DataLocality::queue;
-    data_size           = 0;
-    throw std::runtime_error("There is no memory savings implementation for OneBodyDensityMatrices");
-  }
-
-  auto spawn = std::make_unique<OneBodyDensityMatrices>(*this, spawn_data_locality);
-  spawn->get_data().resize(data_size, 0.0);
-  return spawn;
+  if (data_locality_ != DataLocality::crowd)
+    throw UniformCommunicateError("OneBodyDensityMatrices: only crowd storage is implemented");
+  return std::make_unique<OneBodyDensityMatrices>(*this, DataLocality::crowd);
+}
+void OneBodyDensityMatrices::validateParticles(const ParticleSet& particles) const
+{
+  if (particles.getTotalNum() != psi_ratios_.size() || particles.groups() != species_sizes_.size() ||
+      particles.isSpinor() != is_spinor_)
+    throw UniformCommunicateError("OneBodyDensityMatrices: particle/spin metadata changed");
+  for (size_t s = 0; s < species_sizes_.size(); ++s)
+    if (particles.groupsize(s) != species_sizes_[s])
+      throw UniformCommunicateError("OneBodyDensityMatrices: species partition changed");
+  for (int d = 0; d < 3; ++d)
+    for (int j = 0; j < 3; ++j)
+      if (particles.getLattice().R(d, j) != lattice_.R(d, j))
+        throw UniformCommunicateError("OneBodyDensityMatrices: lattice changed; reconstruct the measurement basis");
 }
 
-size_t OneBodyDensityMatrices::calcFullDataSize(const size_t basis_size, const int nspecies)
+void OneBodyDensityMatrices::normalizeBasis(ParticleSet& particles)
 {
-  if constexpr (IsComplex_t<Value>::value)
-    return 2 * basis_size * basis_size * nspecies;
-  else
-    return basis_size * basis_size * nspecies;
-}
-
-void OneBodyDensityMatrices::startBlock(int steps) {}
-
-void OneBodyDensityMatrices::generateSamples(const Real weight,
-                                             ParticleSet& pset_target,
-                                             RandomBase<FullPrecReal>& rng,
-                                             int steps)
-{
-  ScopedTimer local_timer(timers_.gen_samples_timer);
-
-  // Steps will always be 0 unless these are samples for warmup which is only for metropolis
-  // This is not a clear way to write this
-  // \todo rewrite to make algorithm more clears
-  bool save = false;
-  if (steps == 0)
+  const size_t n = input_.get_normalization_points();
+  const size_t n2 = checkedProduct(n, n), count = checkedProduct(n2, n);
+  const Real dV = volume_ / count;
+  for (auto& basis : bases_)
   {
-    save  = true;
-    steps = samples_;
-  }
-
-  switch (input_.get_integrator())
-  {
-  case Integrator::UNIFORM_GRID:
-    generateUniformGrid(rng);
-    break;
-  case Integrator::UNIFORM:
-    generateUniformSamples(rng);
-    break;
-  case Integrator::DENSITY:
-    if (is_spinor_)
-      generateDensitySamplesWithSpin(save, steps, rng, pset_target);
-    else
-      generateDensitySamples(save, steps, rng, pset_target);
-    break;
-  }
-
-  if (save)
-  {
-    if (sampling_ == Sampling::METROPOLIS)
-      samples_weights_ *= weight;
-    else
+    if (basis.representative < 0)
+      continue;
+    Vector<Real> sums(basis.size());
+    sums = 0;
+    for (size_t point = 0; point < count; ++point)
     {
-      std::fill(samples_weights_.begin(), samples_weights_.end(), weight);
-    }
-  }
-
-  // optional check
-  if (input_.get_rstats() && omp_get_thread_num() == 0)
-  {
-    Position rmin  = std::numeric_limits<Real>::max();
-    Position rmax  = -std::numeric_limits<Real>::max();
-    Position rmean = 0.0;
-    Position rstd  = 0.0;
-    for (int s = 0; s < rsamples_.size(); ++s)
-      for (int d = 0; d < OHMMS_DIM; ++d)
+      const Position u{Real(point / n2) + 0.5, Real((point / n) % n) + 0.5, Real(point % n) + 0.5};
+      const Position r = lattice_.toCart(u * (input_.get_scale() / n)) + rcorner_;
+      // Two orthogonal spin angles integrate |exp(is)u+exp(-is)d|^2 exactly
+      // with the normalized spin measure ds/(2*pi), cancelling interference.
+      const int spin_points = is_spinor_ ? 2 : 1;
+      for (int spin = 0; spin < spin_points; ++spin)
       {
-        Real rd = rsamples_[s][d];
-        rmin[d] = std::min(rmin[d], rd);
-        rmax[d] = std::max(rmax[d], rd);
-        rmean[d] += rd;
-        rstd[d] += rd * rd;
+        basis.evaluate(particles, r, spin * M_PI / 2, is_spinor_, false);
+        for (size_t b = 0; b < basis.size(); ++b)
+          sums[b] += std::norm(FullPrecValue(basis.values[b])) * dV / spin_points;
       }
-    rmean /= rsamples_.size();
-    rstd /= rsamples_.size();
-    for (int d = 0; d < OHMMS_DIM; ++d)
-      rstd[d] = std::sqrt(rstd[d] - rmean[d] * rmean[d]);
-    app_log() << "\nrsamples properties:" << std::endl;
-    app_log() << "  rmin  = " << rmin << std::endl;
-    app_log() << "  rmax  = " << rmax << std::endl;
-    app_log() << "  rmean = " << rmean << std::endl;
-    app_log() << "  rstd  = " << rstd << std::endl;
+    }
+    for (size_t b = 0; b < basis.size(); ++b)
+    {
+      if (!qmcplusplus::isfinite(sums[b]) || sums[b] <= 0)
+        throw UniformCommunicateError("OneBodyDensityMatrices: basis has zero/nonfinite measured norm");
+      basis.norms[b] = 1 / std::sqrt(sums[b]);
+    }
   }
 }
-
-inline void OneBodyDensityMatrices::generateUniformGrid(RandomBase<FullPrecReal>& rng)
+void OneBodyDensityMatrices::proposal(const Position& r, Real spin, Real& density, Position& drift,
+                                     Real& spin_drift, ParticleSet& particles, bool derivatives)
 {
-  Position rp;
-  Position ushift = 0.0;
-  Real du         = input_.get_scale() / input_.get_points();
-  for (int d = 0; d < OHMMS_DIM; ++d)
-    ushift[d] += rng() * du;
-  for (int s = 0; s < samples_; ++s)
+  density = 0;
+  drift = 0;
+  spin_drift = 0;
+  const Position u = lattice_.toUnit(r - rcorner_);
+  for (int d = 0; d < 3; ++d)
+    if (!qmcplusplus::isfinite(u[d]) || u[d] < 0 || u[d] >= input_.get_scale())
+      return; // The density integrator measures the same finite cell as uniform/grid.
+  density = uniform_fraction / volume_;
+  for (size_t index = 0; index < bases_.size(); ++index)
   {
-    int nrem = s;
-    for (int d = 0; d < OHMMS_DIM - 1; ++d)
+    if (proposal_weights_[index] == 0)
+      continue;
+    auto& basis = bases_[index];
+    basis.evaluate(particles, r, spin, is_spinor_, derivatives);
+    const Real factor = (1 - uniform_fraction) * proposal_weights_[index] / basis.size();
+    for (size_t b = 0; b < basis.size(); ++b)
     {
-      int ind = nrem / ind_dims_[d];
-      rp[d]   = ind * du + ushift[d];
-      nrem -= ind * ind_dims_[d];
+      const FullPrecValue value = basis.values[b];
+      const auto norm_factor = factor * basis.norms[b] * basis.norms[b];
+      density += norm_factor * std::norm(value);
+      if (derivatives)
+      {
+        for (int d = 0; d < 3; ++d)
+          drift[d] += norm_factor * std::real(qmcplusplus::conj(value) * FullPrecValue(basis.gradients[b][d]));
+        if (is_spinor_)
+          spin_drift += norm_factor * std::real(qmcplusplus::conj(value) * FullPrecValue(basis.spin_gradients[b]));
+      }
     }
-    rp[OHMMS_DIM - 1] = nrem * du + ushift[OHMMS_DIM - 1];
-    rsamples_[s]      = lattice_.toCart(rp) + rcorner_;
   }
-}
-
-inline void OneBodyDensityMatrices::generateUniformSamples(RandomBase<FullPrecReal>& rng)
-{
-  Position rp;
-  for (int s = 0; s < samples_; ++s)
+  if (!qmcplusplus::isfinite(density) || density <= 0)
+    throw UniformCommunicateError("OneBodyDensityMatrices: nonfinite/nonpositive proposal density");
+  if (derivatives)
   {
-    for (int d = 0; d < OHMMS_DIM; ++d)
-      rp[d] = input_.get_scale() * rng();
-    rsamples_[s] = lattice_.toCart(rp) + rcorner_;
+    drift *= input_.get_timestep() / density;
+    spin_drift *= input_.get_timestep() / density;
+    for (int d = 0; d < 3; ++d)
+      if (!qmcplusplus::isfinite(drift[d]))
+        throw UniformCommunicateError("OneBodyDensityMatrices: nonfinite proposal drift");
+    if (!qmcplusplus::isfinite(spin_drift))
+      throw UniformCommunicateError("OneBodyDensityMatrices: nonfinite spin proposal drift");
   }
 }
-
-inline void OneBodyDensityMatrices::generateDensitySamples(bool save,
-                                                           int steps,
-                                                           RandomBase<FullPrecReal>& rng,
-                                                           ParticleSet& pset_target)
-{
-  const auto timestep = input_.get_timestep();
-  Real sqt            = std::sqrt(timestep);
-  Real ot             = 1.0 / timestep;
-  Position r          = rpcur_;  //current position
-  Position d          = dpcur_;  //current drift
-  Real rho            = rhocur_; //current density
-  for (int s = 0; s < steps; ++s)
-  {
-    nmoves_++;
-    Position rp;                       // trial pos
-    Position dp;                       // trial drift
-    Position ds;                       // drift sum
-    Real rhop;                         // trial density
-    Real ratio;                        // dens ratio
-    Real Pacc;                         // acc prob
-    Position diff = diffuse(sqt, rng); // get diffusion
-    if (input_.get_use_drift())
-    {
-      rp = r + diff + d;                                                  //update trial position
-      calcDensityDrift(rp, rhop, dp, pset_target);                        //get trial drift and density
-      ratio = rhop / rho;                                                 //density ratio
-      ds    = dp + d;                                                     //drift sum
-      Pacc  = ratio * std::exp(logProposalRatio(dot(diff, ds), dot(ds, ds), ot)); //acceptance probability
-    }
-    else
-    {
-      rp = r + diff;                      //update trial position
-      calcDensity(rp, rhop, pset_target); //get trial density
-      ratio = rhop / rho;                 //density ratio
-      Pacc  = ratio;                      //acceptance probability
-    }
-    if (rng() < Pacc)
-    { //accept move
-      r   = rp;
-      d   = dp;
-      rho = rhop;
-      naccepted_++;
-    }
-    if (save)
-    {
-      rsamples_[s]        = r;
-      samples_weights_[s] = 1.0 / rho;
-    }
-  }
-  acceptance_ratio_ = Real(naccepted_) / nmoves_;
-
-  if (input_.get_write_acceptance_ratio() && omp_get_thread_num() == 0)
-    app_log() << "dm1b  acceptance_ratio = " << acceptance_ratio_ << std::endl;
-
-  rpcur_  = r;
-  dpcur_  = d;
-  rhocur_ = rho;
-}
-
-inline void OneBodyDensityMatrices::generateDensitySamplesWithSpin(bool save,
-                                                                   int steps,
-                                                                   RandomBase<FullPrecReal>& rng,
-                                                                   ParticleSet& pset_target)
-{
-  const auto timestep = input_.get_timestep();
-  Real sqt            = std::sqrt(timestep);
-  Real ot             = 1.0 / timestep;
-  Position r          = rpcur_;  //current position
-  Position d          = dpcur_;  //current drift
-  Real rho            = rhocur_; //current density
-  for (int s = 0; s < steps; ++s)
-  {
-    nmoves_++;
-    Position rp;                       // trial pos
-    Position dp;                       // trial drift
-    Position ds;                       // drift sum
-    Real rhop;                         // trial density
-    Real ratio;                        // dens ratio
-    Real Pacc;                         // acc prob
-    Position diff = diffuse(sqt, rng); // get diffusion
-
-    //now do spin variables
-    Real spinp;                          // trial spin
-    Real dspinp = 0;                     // trial spindrifty
-    Real sdiff  = diffuseSpin(sqt, rng); //spin diffusion
-    if (input_.get_use_drift())
-    {
-      rp    = r + diff + d;                                               //update trial position
-      spinp = spcur_ + sdiff + dspcur_;                                   //update trial spin
-      calcDensityDriftWithSpin(rp, spinp, rhop, dp, dspinp, pset_target); //get trial drift and density
-      ratio        = rhop / rho;                                          //density ratio
-      ds           = dp + d;                                              //drift sum
-      auto spin_ds = dspinp + dspcur_;                                    //spin drift sum
-      Pacc         = ratio * std::exp(logProposalRatio(dot(diff, ds) + sdiff * spin_ds,
-                                                    dot(ds, ds) + spin_ds * spin_ds, ot)); //acceptance probability
-    }
-    else
-    {
-      rp    = r + diff;                                  //update trial position
-      spinp = spcur_ + sdiff;                            //update trial spin
-      calcDensityWithSpin(rp, spinp, rhop, pset_target); //get trial density
-      ratio = rhop / rho;                                //density ratio
-      Pacc  = ratio;                                     //acceptance probability
-    }
-    if (rng() < Pacc)
-    { //accept move
-      r       = rp;
-      d       = dp;
-      spcur_  = spinp;
-      dspcur_ = dspinp;
-      rho     = rhop;
-      naccepted_++;
-    }
-    if (save)
-    {
-      rsamples_[s]        = r;
-      samples_weights_[s] = 1.0 / rho;
-      ssamples_[s]        = spcur_;
-    }
-  }
-  acceptance_ratio_ = Real(naccepted_) / nmoves_;
-
-  if (input_.get_write_acceptance_ratio() && omp_get_thread_num() == 0)
-    app_log() << "dm1b  acceptance_ratio = " << acceptance_ratio_ << std::endl;
-
-  rpcur_  = r;
-  dpcur_  = d;
-  rhocur_ = rho;
-}
-
-OneBodyDensityMatrices::Position OneBodyDensityMatrices::diffuse(const Real sqt, RandomBase<FullPrecReal>& rng)
-{
-  Position diff;
-  assignGaussRand(&diff[0], OHMMS_DIM, rng);
-  diff *= sqt;
-  return diff;
-}
-
+void OneBodyDensityMatrices::calcDensity(const Position& r, Real& density, ParticleSet& particles)
+{ Position drift; Real spin_drift; proposal(r, 0, density, drift, spin_drift, particles, false); }
+void OneBodyDensityMatrices::calcDensityWithSpin(const Position& r, Real spin, Real& density, ParticleSet& particles)
+{ Position drift; Real spin_drift; proposal(r, spin, density, drift, spin_drift, particles, false); }
+void OneBodyDensityMatrices::calcDensityDrift(const Position& r, Real& density, Position& drift, ParticleSet& particles)
+{ Real spin_drift; proposal(r, 0, density, drift, spin_drift, particles, true); }
+void OneBodyDensityMatrices::calcDensityDriftWithSpin(const Position& r, Real spin, Real& density, Position& drift,
+                                                    Real& spin_drift, ParticleSet& particles)
+{ proposal(r, spin, density, drift, spin_drift, particles, true); }
+OneBodyDensityMatrices::Position OneBodyDensityMatrices::diffuse(Real sqt, RandomBase<FullPrecReal>& rng)
+{ Position noise; assignGaussRand(noise.data(), OHMMS_DIM, rng); return noise * sqt; }
+OneBodyDensityMatrices::Real OneBodyDensityMatrices::diffuseSpin(Real sqt, RandomBase<FullPrecReal>& rng)
+{ Real noise; assignGaussRand(&noise, 1, rng); return noise * sqt; }
 OneBodyDensityMatrices::Real OneBodyDensityMatrices::logProposalRatio(Real noise_dot_drift_sum,
-                                                                     Real drift_sum_squared,
-                                                                     Real inverse_timestep)
+                                                                    Real drift_sum_squared, Real inverse_timestep)
+{ return -inverse_timestep * (noise_dot_drift_sum + 0.5 * drift_sum_squared); }
+void OneBodyDensityMatrices::warmupSampling(ParticleSet& particles, RandomBase<FullPrecReal>& rng)
 {
-  return -inverse_timestep * (noise_dot_drift_sum + 0.5 * drift_sum_squared);
+  if (sampling_ != Sampling::METROPOLIS || warmed_up_)
+    return;
+  Position u;
+  for (int d = 0; d < 3; ++d)
+    u[d] = input_.get_scale() * rng();
+  rpcur_ = lattice_.toCart(u) + rcorner_;
+  spcur_ = is_spinor_ ? 2 * M_PI * rng() : 0;
+  proposal(rpcur_, spcur_, rhocur_, dpcur_, dspcur_, particles, input_.get_use_drift());
+  if (rhocur_ <= 0)
+    throw UniformCommunicateError("OneBodyDensityMatrices: could not initialize a positive-density sample");
+  warmed_up_ = true;
+  generateDensitySamples(false, input_.get_warmup_samples(), rng, particles);
 }
-
-OneBodyDensityMatrices::Real OneBodyDensityMatrices::diffuseSpin(const Real sqt, RandomBase<FullPrecReal>& rng)
+void OneBodyDensityMatrices::generateDensitySamples(bool save, int steps, RandomBase<FullPrecReal>& rng,
+                                                   ParticleSet& particles)
 {
-  Real diff;
-  assignGaussRand(&diff, 1, rng);
-  diff *= sqt;
-  return diff;
-}
-
-inline void OneBodyDensityMatrices::calcDensity(const Position& r, Real& dens, ParticleSet& pset_target)
-{
-  updateBasis(r, pset_target);
-  dens = 0.0;
-  for (int i = 0; i < basis_size_; ++i)
+  const Real timestep = input_.get_timestep(), sqt = std::sqrt(timestep);
+  for (int step = 0; step < steps; ++step)
   {
-    Value b = basis_values_[i];
-    dens += std::abs(qmcplusplus::conj(b) * b);
-  }
-  dens /= basis_size_;
-}
-
-inline void OneBodyDensityMatrices::calcDensityWithSpin(const Position& r,
-                                                        const Real& s,
-                                                        Real& dens,
-                                                        ParticleSet& pset_target)
-{
-  updateBasisWithSpin(r, s, pset_target);
-  dens = 0.0;
-  for (int i = 0; i < basis_size_; ++i)
-  {
-    Value b = basis_values_[i];
-    dens += std::abs(qmcplusplus::conj(b) * b);
-  }
-  dens /= basis_size_;
-}
-
-void OneBodyDensityMatrices::calcDensityDrift(const Position& r, Real& dens, Position& drift, ParticleSet& pset_target)
-{
-  updateBasisD012(r, pset_target);
-  dens  = 0.0;
-  drift = 0.0;
-  for (int i = 0; i < basis_size_; ++i)
-  {
-    const Grad& bg = basis_gradients_[i];
-    Value b        = basis_values_[i];
-    Value bc       = qmcplusplus::conj(b);
-    dens += std::abs(bc * b);
-    for (int d = 0; d < OHMMS_DIM; ++d)
-      drift[d] += std::real(bc * bg[d]);
-  }
-  drift *= input_.get_timestep() / dens;
-  dens /= basis_size_;
-}
-
-void OneBodyDensityMatrices::calcDensityDriftWithSpin(const Position& r,
-                                                      const Real& s,
-                                                      Real& dens,
-                                                      Position& drift,
-                                                      Real& sdrift,
-                                                      ParticleSet& pset_target)
-{
-  updateBasisD012WithSpin(r, s, pset_target);
-  dens   = 0.0;
-  drift  = 0.0;
-  sdrift = 0.0;
-  for (int i = 0; i < basis_size_; ++i)
-  {
-    const Grad& bg   = basis_gradients_[i];
-    const Value& bsg = basis_spin_gradients_[i];
-    Value b          = basis_values_[i];
-    Value bc         = qmcplusplus::conj(b);
-    dens += std::abs(bc * b);
-    for (int d = 0; d < OHMMS_DIM; ++d)
-      drift[d] += std::real(bc * bg[d]);
-    sdrift += std::real(bc * bsg);
-  }
-  drift *= input_.get_timestep() / dens;
-  sdrift *= input_.get_timestep() / dens;
-  dens /= basis_size_;
-}
-
-void OneBodyDensityMatrices::accumulate(const RefVector<MCPWalker>& walkers,
-                                        const RefVector<ParticleSet>& psets,
-                                        const RefVector<TrialWaveFunction>& wfns,
-                                        const RefVector<QMCHamiltonian>& hams,
-                                        RandomBase<FullPrecReal>& rng)
-{ implAccumulate(walkers, psets, wfns, rng); }
-
-void OneBodyDensityMatrices::implAccumulate(const RefVector<MCPWalker>& walkers,
-                                            const RefVector<ParticleSet>& psets,
-                                            const RefVector<TrialWaveFunction>& wfns,
-                                            RandomBase<FullPrecReal>& rng)
-{
-  for (int iw = 0; iw < walkers.size(); ++iw)
-  {
-    walkers_weight_ += walkers[iw].get().Weight;
-    evaluateMatrix(psets[iw], wfns[iw], walkers[iw], rng);
-  }
-}
-
-void OneBodyDensityMatrices::evaluateMatrix(ParticleSet& pset_target,
-                                            TrialWaveFunction& psi_target,
-                                            const MCPWalker& walker,
-                                            RandomBase<FullPrecReal>& rng)
-{
-  //perform warmup sampling the first time
-  warmupSampling(pset_target, rng);
-  // get weight and single particle energy trace data
-  // Form the per-walker integral in evaluation precision; apply the full-precision
-  // walker weight only when adding it to the persistent block sum.
-  Real weight = metric_;
-
-  // compute sample positions (monte carlo or deterministic)
-  generateSamples(weight, pset_target, rng);
-  // compute basis and wavefunction ratio values in matrix form
-  generateSampleBasis(Phi_MB_, pset_target, psi_target);  // basis           : samples   x basis_size
-  generateSampleRatios(pset_target, psi_target, Psi_NM_); // conj(Psi ratio) : particles x samples
-  generateParticleBasis(pset_target, Phi_NB_);            // conj(basis)     : particles x basis_size
-
-  // \todo separate testable and optimizable block, should be function
-  // perform integration via matrix products
-  {
-    ScopedTimer local_timer(timers_.matrix_products_timer);
-    for (int s = 0; s < species_.size(); ++s)
+    ++nmoves_;
+    const Position noise = diffuse(sqt, rng);
+    const Real spin_noise = is_spinor_ ? diffuseSpin(sqt, rng) : 0;
+    const Position rnew = rpcur_ + noise + dpcur_;
+    const Real snew = spcur_ + spin_noise + dspcur_;
+    Position new_drift;
+    Real new_density, new_spin_drift;
+    proposal(rnew, snew, new_density, new_drift, new_spin_drift, particles, input_.get_use_drift());
+    bool accept = false;
+    const Real uniform = rng();
+    if (new_density > 0)
     {
-      Matrix<Value>& Psi_nm     = Psi_NM_[s];
-      Matrix<Value>& Phi_Psi_nb = Phi_Psi_NB_[s];
-      Matrix<Value>& Phi_nb     = Phi_NB_[s];
-      diag_product(Psi_nm, samples_weights_, Psi_nm);
-      product(Psi_nm, Phi_MB_, Phi_Psi_nb);      // ratio*basis : particles x basis_size
-      product_AtB(Phi_nb, Phi_Psi_nb, N_BB_[s]); // conj(basis)^T*ratio*basis : basis_size^2
+      const Position drift_sum = new_drift + dpcur_;
+      const Real spin_sum = new_spin_drift + dspcur_;
+      const Real log_accept = std::log(new_density) - std::log(rhocur_) +
+          logProposalRatio(dot(noise, drift_sum) + spin_noise * spin_sum,
+                           dot(drift_sum, drift_sum) + spin_sum * spin_sum, 1 / timestep);
+      accept = std::log(uniform) < log_accept;
     }
-  }
-  // accumulate data for this walker
-  {
-    ScopedTimer local_timer(timers_.accumulate_timer);
-    const int basis_size_sq = basis_size_ * basis_size_;
-    int ij                  = 0;
-    for (int s = 0; s < species_.size(); ++s)
+    if (accept)
     {
-      //int ij=nindex; // for testing
-      const Matrix<Value>& NDM = N_BB_[s];
-      for (int n = 0; n < basis_size_sq; ++n)
-      {
-        Value val = NDM(n);
-        data_[ij] += walker.Weight * std::real(val);
-        ij++;
-#if defined(QMC_COMPLEX)
-        data_[ij] += walker.Weight * std::imag(val);
-        ij++;
-#endif
-      }
+      rpcur_ = rnew;
+      spcur_ = snew;
+      rhocur_ = new_density;
+      dpcur_ = new_drift;
+      dspcur_ = new_spin_drift;
+      ++naccepted_;
     }
-  }
-}
-
-void OneBodyDensityMatrices::generateParticleBasis(ParticleSet& pset_target, std::vector<Matrix<Value>>& phi_nb)
-{
-  ScopedTimer local_timer(timers_.gen_particle_basis_timer);
-  int p = 0;
-  for (int s = 0; s < species_.size(); ++s)
-  {
-    int nb              = 0;
-    Matrix<Value>& P_nb = phi_nb[s];
-    for (int n = 0; n < species_sizes_[s]; ++n, ++p)
+    if (save)
     {
+      rsamples_[step] = rpcur_;
+      samples_weights_[step] = 1 / rhocur_;
       if (is_spinor_)
-        updateBasisWithSpin(pset_target.R[p], pset_target.spins[p], pset_target);
-      else
-        updateBasis(pset_target.R[p], pset_target);
-      for (int b = 0; b < basis_size_; ++b, ++nb)
-        P_nb(nb) = qmcplusplus::conj(basis_values_[b]);
+        ssamples_[step] = spcur_;
     }
   }
+  acceptance_ratio_ = nmoves_ ? Real(naccepted_) / nmoves_ : 0;
 }
-
-void OneBodyDensityMatrices::generateSampleBasis(Matrix<Value>& Phi_mb,
-                                                 ParticleSet& pset_target,
-                                                 TrialWaveFunction& psi_target)
+void OneBodyDensityMatrices::generateDensitySamplesWithSpin(bool save, int steps, RandomBase<FullPrecReal>& rng,
+                                                           ParticleSet& particles)
+{ generateDensitySamples(save, steps, rng, particles); }
+void OneBodyDensityMatrices::generateUniformSamples(RandomBase<FullPrecReal>& rng)
 {
-  ScopedTimer local_timer(timers_.gen_sample_basis_timer);
-  int mb = 0;
-  for (int m = 0; m < samples_; ++m)
+  for (auto& r : rsamples_)
   {
-    if (is_spinor_)
-      updateBasisWithSpin(rsamples_[m], ssamples_[m], pset_target);
-    else
-      updateBasis(rsamples_[m], pset_target);
-    for (int b = 0; b < basis_size_; ++b, ++mb)
-      Phi_mb(mb) = basis_values_[b];
+    Position u;
+    for (int d = 0; d < 3; ++d)
+      u[d] = input_.get_scale() * rng();
+    r = lattice_.toCart(u) + rcorner_;
   }
 }
-
-void OneBodyDensityMatrices::generateSampleRatios(ParticleSet& pset_target,
-                                                  TrialWaveFunction& psi_target,
-                                                  std::vector<Matrix<Value>>& psi_nm)
+void OneBodyDensityMatrices::generateUniformGrid(RandomBase<FullPrecReal>& rng)
 {
-  ScopedTimer local_timer(timers_.gen_sample_ratios_timer);
-  for (int m = 0; m < samples_; ++m)
+  Position shift;
+  const Real du = input_.get_scale() / input_.get_points();
+  for (int d = 0; d < 3; ++d)
+    shift[d] = rng() * du;
+  const size_t n = input_.get_points();
+  for (size_t point = 0; point < samples_; ++point)
   {
-    // get N ratios for the current sample point
-    if (!is_spinor_)
-    {
-      pset_target.makeVirtualMoves(rsamples_[m]);
-      psi_target.evaluateRatiosAlltoOne(pset_target, psi_ratios_);
-    }
-    else
-    {
-      //note: makeVirtualMoves updates distance tables
-      //There is not a corresponding "distance table" for the spins, so we need to brute force this by moving each electron and using makeMoveWithSpin, calcRatio, and rejectMove, and resetPhaseDiff, similar to how NonLocalECP works for evaluating quadrature points without virtual particles
-      int p = 0;
-      for (int s = 0; s < species_.size(); ++s)
-        for (int n = 0; n < species_sizes_[s]; ++n, ++p)
-        {
-          pset_target.makeMoveWithSpin(p, rsamples_[m] - pset_target.R[p], ssamples_[m] - pset_target.spins[p]);
-          psi_ratios_[p] = psi_target.calcRatio(pset_target, p);
-          pset_target.rejectMove(p);
-          psi_target.resetPhaseDiff();
-        }
-    }
-
-    // collect ratios into per-species matrices
-    int p = 0;
-    for (int s = 0; s < species_.size(); ++s)
-    {
-      Matrix<Value>& P_nm = psi_nm[s];
-      for (int n = 0; n < species_sizes_[s]; ++n, ++p)
-      {
-        P_nm(n, m) = qmcplusplus::conj(psi_ratios_[p]);
-      }
-    }
+    const Position u{Real(point / (n * n)), Real((point / n) % n), Real(point % n)};
+    rsamples_[point] = lattice_.toCart(u * du + shift) + rcorner_;
   }
 }
-
-inline void OneBodyDensityMatrices::updateBasis(const Position& r, ParticleSet& pset_target)
+void OneBodyDensityMatrices::generateSamples(Real weight, ParticleSet& particles, RandomBase<FullPrecReal>& rng, int steps)
 {
-  // This is ridiculous in the case of splines, still necessary for hybrid/LCAO
-  pset_target.makeMove(0, r - pset_target.R[0]);
-  basis_functions_.evaluateValue(pset_target, 0, basis_values_);
-  pset_target.rejectMove(0);
-  for (int i = 0; i < basis_size_; ++i)
-    basis_values_[i] *= basis_norms_[i];
-}
-
-inline void OneBodyDensityMatrices::updateBasisWithSpin(const Position& r, const Real& s, ParticleSet& pset_target)
-{
-  // This is ridiculous in the case of splines, still necessary for hybrid/LCAO
-  pset_target.makeMoveWithSpin(0, r - pset_target.R[0], s - pset_target.spins[0]);
-  basis_functions_.evaluateValue(pset_target, 0, basis_values_);
-  pset_target.rejectMove(0);
-  for (int i = 0; i < basis_size_; ++i)
-    basis_values_[i] *= basis_norms_[i];
-}
-
-inline void OneBodyDensityMatrices::updateBasisD012(const Position& r, ParticleSet& pset_target)
-{
-  pset_target.makeMove(0, r - pset_target.R[0]);
-  basis_functions_.evaluateVGL(pset_target, 0, basis_values_, basis_gradients_, basis_laplacians_);
-  pset_target.rejectMove(0);
-  for (int i = 0; i < basis_size_; ++i)
-    basis_values_[i] *= basis_norms_[i];
-  for (int i = 0; i < basis_size_; ++i)
-    basis_gradients_[i] *= basis_norms_[i];
-  for (int i = 0; i < basis_size_; ++i)
-    basis_laplacians_[i] *= basis_norms_[i];
-}
-
-inline void OneBodyDensityMatrices::updateBasisD012WithSpin(const Position& r, const Real& s, ParticleSet& pset_target)
-{
-  pset_target.makeMoveWithSpin(0, r - pset_target.R[0], s - pset_target.spins[0]);
-  basis_functions_.evaluateVGL_spin(pset_target, 0, basis_values_, basis_gradients_, basis_laplacians_,
-                                    basis_spin_gradients_);
-  pset_target.rejectMove(0);
-  for (int i = 0; i < basis_size_; ++i)
-  {
-    basis_values_[i] *= basis_norms_[i];
-    basis_gradients_[i] *= basis_norms_[i];
-    basis_laplacians_[i] *= basis_norms_[i];
-    basis_spin_gradients_[i] *= basis_norms_[i];
-  }
-}
-
-void OneBodyDensityMatrices::warmupSampling(ParticleSet& pset_target, RandomBase<FullPrecReal>& rng)
-{
+  ScopedTimer timer(timers_.sampling);
   if (sampling_ == Sampling::METROPOLIS)
   {
-    if (!warmed_up_)
+    warmupSampling(particles, rng);
+    if (steps > 0)
+      generateDensitySamples(false, steps, rng, particles);
+    else
     {
-      rpcur_ = diffuse(std::sqrt(input_.get_timestep()), rng);
-      rpcur_ += center_;
-      if (!is_spinor_)
-        calcDensityDrift(rpcur_, rhocur_, dpcur_, pset_target);
-      else
+      generateDensitySamples(true, samples_, rng, particles);
+      for (auto& value : samples_weights_)
+        value *= weight;
+    }
+  }
+  else
+  {
+    if (input_.get_integrator() == Integrator::UNIFORM_GRID)
+      generateUniformGrid(rng);
+    else
+      generateUniformSamples(rng);
+    std::fill(samples_weights_.begin(), samples_weights_.end(), weight);
+  }
+  if (steps == 0 && input_.get_rstats() && omp_get_thread_num() == 0)
+  {
+    Position minimum(std::numeric_limits<Real>::max()), maximum(-std::numeric_limits<Real>::max());
+    Position mean, squares;
+    for (const auto& r : rsamples_)
+      for (int d = 0; d < 3; ++d)
       {
-        spcur_ = diffuseSpin(std::sqrt(input_.get_timestep()), rng);
-        calcDensityDriftWithSpin(rpcur_, spcur_, rhocur_, dpcur_, dspcur_, pset_target);
+        minimum[d] = std::min(minimum[d], r[d]);
+        maximum[d] = std::max(maximum[d], r[d]);
+        mean[d] += r[d] / samples_;
+        squares[d] += r[d] * r[d] / samples_;
+      }
+    Position deviation;
+    for (int d = 0; d < 3; ++d)
+      deviation[d] = std::sqrt(std::max(Real(0), squares[d] - mean[d] * mean[d]));
+    app_log() << my_name_ << " sample min/max/mean/std: " << minimum << " / " << maximum << " / "
+              << mean << " / " << deviation << '\n';
+  }
+  if (input_.get_write_acceptance_ratio() && omp_get_thread_num() == 0)
+    app_log() << my_name_ << " acceptance_ratio = " << acceptance_ratio_ << '\n';
+}
+
+void OneBodyDensityMatrices::evaluateMatrix(ParticleSet& particles, TrialWaveFunction& psi, const MCPWalker& walker,
+                                           RandomBase<FullPrecReal>& rng)
+{
+  ScopedTimer timer(timers_.eval);
+  validateParticles(particles);
+  generateSamples(metric_, particles, rng);
+  {
+    ScopedTimer timer(timers_.particle_basis);
+    for (size_t s = 0; s < species_sizes_.size(); ++s)
+    {
+      integrated_basis_[s] = FullPrecValue(0);
+      if (species_sizes_[s] == 0 || species_basis_[s] < 0)
+        continue;
+      auto& basis = bases_[species_basis_[s]];
+      for (int n = 0; n < species_sizes_[s]; ++n)
+      {
+        const int p = species_firsts_[s] + n;
+        basis.evaluate(particles, Position(particles.R[p]), particles.spins[p], is_spinor_, false, p);
+        for (size_t b = 0; b < basis.size(); ++b)
+          particle_basis_[s](n, b) = qmcplusplus::conj(FullPrecValue(basis.values[b])) * basis.norms[b];
       }
     }
-    generateSamples(1.0, pset_target, rng, input_.get_warmup_samples());
-    warmed_up_ = true;
   }
-}
-
-inline void OneBodyDensityMatrices::normalizeBasis(ParticleSet& pset_target)
-{
-  int ngrid = std::max(200, input_.get_points());
-  int ngtot = pow(ngrid, OHMMS_DIM);
-  Real du   = input_.get_scale() / ngrid;
-  Real dV   = volume_ / ngtot;
-  Position rp;
-  Vector<Value> bnorms;
-  int gdims[OHMMS_DIM];
-  gdims[0] = pow(ngrid, OHMMS_DIM - 1);
-  for (int d = 1; d < OHMMS_DIM; ++d)
-    gdims[d] = gdims[d - 1] / ngrid;
-  bnorms.resize(basis_size_);
-  for (int i = 0; i < basis_size_; ++i)
-    bnorms[i] = 0.0;
-  std::fill(basis_norms_.begin(), basis_norms_.end(), 1.0);
-  for (int p = 0; p < ngtot; ++p)
+  const bool individual_ratios = is_spinor_ ||
+      std::any_of(psi.getOrbitals().begin(), psi.getOrbitals().end(), [](const auto& component) {
+        return component->isMultiDet() || component->getClassName() == "SlaterDetWithBackflow";
+      });
+  for (size_t begin = 0; begin < samples_; begin += tile_)
   {
-    int nrem = p;
-    for (int d = 0; d < OHMMS_DIM - 1; ++d)
+    const size_t count = std::min(tile_, samples_ - begin);
     {
-      int ind = nrem / gdims[d];
-      rp[d]   = ind * du + du / 2;
-      nrem -= ind * gdims[d];
+      ScopedTimer timer(timers_.sample_basis);
+      for (auto& basis : bases_)
+      {
+        if (basis.representative < 0)
+          continue;
+        for (size_t m = 0; m < count; ++m)
+        {
+          basis.evaluate(particles, rsamples_[begin + m], is_spinor_ ? ssamples_[begin + m] : 0,
+                         is_spinor_, false);
+          for (size_t b = 0; b < basis.size(); ++b)
+            basis.samples(m, b) = FullPrecValue(basis.values[b]) * basis.norms[b];
+        }
+      }
     }
-    rp[OHMMS_DIM - 1] = nrem * du + du / 2;
-    rp                = lattice_.toCart(rp) + rcorner_;
-    updateBasis(rp, pset_target);
-    for (int i = 0; i < basis_size_; ++i)
-      bnorms[i] += qmcplusplus::conj(basis_values_[i]) * basis_values_[i] * dV;
+    {
+      ScopedTimer timer(timers_.ratios);
+      for (size_t m = 0; m < count; ++m)
+      {
+        const auto r = QMCTraits::PosType(rsamples_[begin + m]);
+        if (individual_ratios)
+          for (size_t p = 0; p < psi_ratios_.size(); ++p)
+          {
+            const Real spin = is_spinor_ ? ssamples_[begin + m] : particles.spins[p];
+            particles.makeMoveWithSpin(p, r - particles.R[p], spin - particles.spins[p]);
+            psi_ratios_[p] = psi.calcRatio(particles, p);
+            psi.rejectMove(p);
+            particles.rejectMove(p);
+          }
+        else
+        {
+          particles.makeVirtualMoves(r);
+          psi.evaluateRatiosAlltoOne(particles, psi_ratios_);
+        }
+        for (size_t s = 0; s < species_sizes_.size(); ++s)
+          for (int n = 0; n < species_sizes_[s]; ++n)
+            ratios_[s](n, m) = qmcplusplus::conj(FullPrecValue(psi_ratios_[species_firsts_[s] + n])) *
+                samples_weights_[begin + m];
+      }
+    }
+    {
+      ScopedTimer timer(timers_.products);
+      for (size_t s = 0; s < species_sizes_.size(); ++s)
+      {
+        if (species_sizes_[s] == 0 || species_basis_[s] < 0)
+          continue;
+        const auto& b = bases_[species_basis_[s]];
+        const int size = b.size();
+        BLAS::gemm('N', 'N', size, species_sizes_[s], static_cast<int>(count), FullPrecValue(1),
+                   b.samples.data(), size, ratios_[s].data(), static_cast<int>(tile_), FullPrecValue(1),
+                   integrated_basis_[s].data(), size);
+      }
+    }
   }
-  for (int i = 0; i < basis_size_; ++i)
-    basis_norms_[i] = 1.0 / std::sqrt(std::real(bnorms[i]));
+  {
+    ScopedTimer timer(timers_.products);
+    for (size_t s = 0; s < species_sizes_.size(); ++s)
+    {
+      if (species_sizes_[s] > 0 && species_basis_[s] >= 0)
+        MatrixOperators::product_AtB(particle_basis_[s], integrated_basis_[s], number_matrix_[s]);
+      else
+        number_matrix_[s] = FullPrecValue(0);
+    }
+  }
+  {
+    ScopedTimer timer(timers_.accumulate);
+    for (size_t s = 0; s < species_sizes_.size(); ++s)
+      for (size_t element = 0; element < number_matrix_[s].size(); ++element)
+      {
+        const auto value = walker.Weight * number_matrix_[s].data()[element];
+#ifdef QMC_COMPLEX
+        data_[data_offsets_[s] + 2 * element] += value.real();
+        data_[data_offsets_[s] + 2 * element + 1] += value.imag();
+#else
+        data_[data_offsets_[s] + element] += value;
+#endif
+      }
+  }
 }
-
+void OneBodyDensityMatrices::implAccumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
+                                           const RefVector<TrialWaveFunction>& wfns, RandomBase<FullPrecReal>& rng)
+{
+  if (walkers.size() != psets.size() || walkers.size() != wfns.size())
+    throw UniformCommunicateError("OneBodyDensityMatrices: inconsistent walker/ParticleSet/wavefunction counts");
+  for (size_t iw = 0; iw < walkers.size(); ++iw)
+  {
+    evaluateMatrix(psets[iw], wfns[iw], walkers[iw], rng);
+    walkers_weight_ += walkers[iw].get().Weight;
+  }
+}
+void OneBodyDensityMatrices::accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
+                                       const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>&,
+                                       RandomBase<FullPrecReal>& rng)
+{ implAccumulate(walkers, psets, wfns, rng); }
 void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
 {
-  std::vector<int> my_indexes(2, basis_size_);
-  if constexpr (IsComplex_t<Value>::value)
+  h5desc_.clear();
+  file.push(my_name_, true);
+  std::string type = "OneBodyDensityMatrices";
+  std::string convention = "adjoint: conj(phi(r_i))^T conj(Psi_i(x)/Psi) weight(x) phi(x)";
+  std::string measure = is_spinor_ ? "d^3r ds/(2*pi) over measurement cell and spin circle" : "d^3r over measurement cell";
+  std::string proposal = "q=0.05/V+0.95*sum_nonempty_species average_basis(abs(phi)^2)/number_nonempty_species";
+  std::string normalization = input_.get_normalized() ? "input promises normalized basis under specified measure" : "numerical midpoint normalization";
+  file.write(type, "type");
+  file.write(convention, "matrix_convention");
+  file.write(measure, "integration_measure");
+  file.write(proposal, "density_proposal");
+  file.write(normalization, "basis_normalization");
+  file.write(species_names_, "species_names");
+  file.write(species_sizes_, "species_populations");
+  auto cell = lattice_.R * input_.get_scale();
+  file.write(cell, "measurement_cell");
+  file.write(rcorner_, "measurement_corner");
+  file.pop();
+  for (size_t s = 0; s < species_sizes_.size(); ++s)
   {
-    my_indexes.push_back(2);
-  }
-  int nentries = std::accumulate(my_indexes.begin(), my_indexes.end(), 1);
-
-  int spin_data_size = 0;
-  if constexpr (IsComplex_t<Value>::value)
-    spin_data_size = 2 * basis_size_ * basis_size_;
-  else
-    spin_data_size = basis_size_ * basis_size_;
-
-  hdf_path hdf_name{my_name_};
-  hdf_name /= "number_matrix";
-  for (int s = 0; s < species_.size(); ++s)
-  {
-    h5desc_.emplace_back(hdf_name / species_.speciesName[s]);
-    auto& oh = h5desc_.back();
-    oh.set_dimensions(my_indexes, s * spin_data_size);
+    if (species_basis_[s] < 0)
+      continue;
+    auto& basis = bases_[species_basis_[s]];
+    h5desc_.emplace_back(hdf_path(my_name_) / "number_matrix" / species_names_[s]);
+    std::vector<int> shape(2, basis.size());
+    if constexpr (IsComplex_t<Value>::value)
+      shape.push_back(2);
+    h5desc_.back().set_dimensions(shape, data_offsets_[s]);
+    h5desc_.back().addProperty(basis.names, "basis_sposets", file);
+    h5desc_.back().addProperty(basis.norms, "basis_factors", file);
   }
 }
-
 } // namespace qmcplusplus

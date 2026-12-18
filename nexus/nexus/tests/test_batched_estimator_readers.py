@@ -5,7 +5,7 @@ import pytest
 from ..developer import obj
 from ..hdfreader import HDFgroup
 from ..qmcpack_analyzer_base import QAanalyzer
-from ..qmcpack_quantity_analyzers import EnergyDensityAnalyzer, StructureFactorAnalyzer
+from ..qmcpack_quantity_analyzers import EnergyDensityAnalyzer, StructureFactorAnalyzer, DensityMatricesAnalyzer
 
 
 def group(**fields):
@@ -71,3 +71,45 @@ def test_direct_energy_density_uses_plain_grid_fields_and_covariant_integrals(mo
     assert result.metadata.reference_voxel_volume == 0.5
     analyzer.data.normalize(2)
     np.testing.assert_allclose(analyzer.data.grids.measured.value,blocks/2)
+
+
+def test_separate_density_matrix_sizes_and_metadata():
+    up = np.arange(12,dtype=float).reshape(3,2,2)
+    down = np.arange(54,dtype=float).reshape(3,3,3,2)
+    payload = group(type='OneBodyDensityMatrices',matrix_convention='adjoint',
+                    species_populations=np.array([1,1]),
+                    number_matrix=group(
+                        u=group(value=up.copy(),basis_sposets=np.array(['up']),basis_factors=np.ones(2)),
+                        d=group(value=down.copy(),basis_sposets=np.array(['down']),basis_factors=np.ones(3))))
+    source = obj(rdm=payload)
+    analyzer = DensityMatricesAnalyzer('rdm')
+    analyzer.load_data_local(source)
+    assert not source
+    assert set(analyzer.data.keys())=={'number_matrix'}
+    assert analyzer.data.number_matrix.u.value.shape==(3,2,2)
+    assert analyzer.data.number_matrix.d.value.shape==(3,3,3)
+    np.testing.assert_array_equal(analyzer.data.number_matrix.d.value,down[...,0]+1j*down[...,1])
+    assert set(analyzer.info.metadata.keys())=={'type','matrix_convention','species_populations'}
+    assert set(analyzer.info.basis_metadata.keys())=={'u','d'}
+    assert set(analyzer.data.number_matrix.u.keys())=={'value'}
+    analyzer.data.normalize(2)
+    np.testing.assert_allclose(analyzer.data.number_matrix.u.value,up/2)
+    np.testing.assert_array_equal(analyzer.info.basis_metadata.u.basis_factors,np.ones(2))
+
+
+def test_density_matrix_analysis_handles_empty_and_truncated_species(monkeypatch):
+    partial = np.repeat(np.diag([0.2,0.1])[None,...],4,axis=0)
+    empty = np.zeros((4,3,3))
+    payload = group(number_matrix=group(u=group(value=partial),d=group(value=empty)),
+                    species_names=np.array(['u','d']),species_populations=np.array([5,0]))
+    analyzer = DensityMatricesAnalyzer('rdm')
+    monkeypatch.setattr(QAanalyzer,'method_info',obj(nblocks_exclude=0))
+    monkeypatch.setattr(QAanalyzer,'run_info',obj(request=obj(dm_settings=obj(jackknife=False))))
+    analyzer.load_data_local(obj(rdm=payload))
+    analyzer.analyze_local()
+    np.testing.assert_allclose(analyzer.number_matrix.u.trace,0.3)
+    np.testing.assert_allclose(analyzer.number_matrix.u.matrix_full,np.diag([0.2,0.1]))
+    np.testing.assert_allclose(np.sort(analyzer.number_matrix.u.eigval),[0.1,0.2])
+    np.testing.assert_allclose(analyzer.number_matrix.d.trace,0.)
+    np.testing.assert_allclose(analyzer.number_matrix.d.eigval,np.zeros(3))
+    assert np.isfinite(analyzer.number_matrix.d.matrix_error_full).all()

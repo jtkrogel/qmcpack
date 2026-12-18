@@ -1574,6 +1574,64 @@ loading. Multiple instances require an explicit name. Species blocks are loaded
 with their names (``up/down`` map to ``u/d``); ``pol`` is formed from the blockwise
 ``u-d`` difference so its error retains covariance.
 
+Batched one-body density matrices
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A shared ``parameter name="basis"`` remains supported. Collinear states can
+instead specify orbital lists by the actual ParticleSet species names::
+
+  <estimator type="OneBodyDensityMatrices" name="rdm">
+    <basis species="u" sposets="spo_up spo_up_virtual"/>
+    <basis species="d" sposets="spo_down"/>
+    <parameter name="integrator">uniform_grid</parameter>
+    <parameter name="points">8</parameter>
+  </estimator>
+
+Each nonempty species needs a basis; empty species may omit it. Shared and
+species definitions cannot be mixed, and unknown/duplicate species or SPO names
+are errors. Different lists can contain different orbital counts. A shared
+sampled basis is reused across species only when its SPOs explicitly guarantee
+independence of the representative particle at the same position and spin.
+Unknown or context-sensitive SPOs retain separate species representatives.
+All writable basis and matrix workspaces belong to their crowd.
+
+The matrix evaluator is the sole production path; the old ``loop`` spelling is
+an alias. Sample tiles bound ratio and sampled-basis storage while retaining
+full-precision accumulation and matrix products. Wavefunction ratios are shared
+across collinear species at each sample. Spinor states retain the shared spinor
+basis and density integrator; no separate noncollinear up/down basis mode is
+implied by the collinear input.
+
+All three integrators measure the finite cell defined by ``scale`` and
+``center``/``corner``. Uniform/grid weights are ``V/M``. The corrected density
+integrator uses ``q=0.05/V+0.95*average_species(average_basis(abs(phi)^2))``,
+including every nonempty species with equal positive weight. Its drift is
+``timestep*grad(log(q))/2`` and its integration weight is ``1/(M*q)``.
+Proposals outside the finite cell are rejected; value, spatial/spin drift,
+forward/reverse Gaussian acceptance, and weights use this same proposal.
+The uniform component maintains support at orbital nodes. This fixes the old
+mismatch between finite-cell normalization and unbounded density sampling.
+Warmup occurs once when a crowd's chain starts. ``warmup=0`` is supported;
+clones initialize their own chains, and block resets retain the chain.
+
+``normalized=yes`` asserts that the supplied orbitals, after the requested
+``volume_normed`` factor (``1/sqrt(V)`` when true), have unit norm under this
+measurement domain. ``normalized=no`` computes individual finite-cell midpoint
+norms; ``normalization_points`` sets the grid points per axis (default 200).
+Spinors use the normalized spin measure ``ds/(2*pi)``. Numerical normalization
+integrates the spin circle by cancelling up/down interference, rather than using
+one fixed spin angle. A user-supplied normalization assertion must hold over the
+selected cell, including when ``scale<1``.
+
+Output remains ``name/number_matrix/species/value``, with shape
+``[blocks,B_species,B_species]`` and a final real/imaginary axis in complex
+builds. The recorded convention is the adjoint matrix
+``conj(phi(r_i))^T * conj(Psi_i(x)/Psi) * weight(x) * phi(x)``.
+No Hermiticity is imposed on finite-sample mixed-estimator data. Each species
+records its SPO list and normalization factors; the root group records the
+integration measure, proposal, measurement cell and populations. Nexus retains
+different species dimensions and separates this metadata from block arrays.
+
 Energy density estimator
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
