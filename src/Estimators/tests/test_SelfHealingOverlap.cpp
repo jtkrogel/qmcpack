@@ -62,6 +62,13 @@ TEST_CASE("SelfHealingOverlap matches independent two-determinant contractions",
     while (wavefunction_node && !xmlStrEqual(wavefunction_node->name, BAD_CAST "wavefunction"))
       wavefunction_node = wavefunction_node->next;
     REQUIRE(wavefunction_node);
+    // The CI optimizer currently represents only real coefficient parameters.
+    // Preserve the intentionally complex coefficient for this estimator test.
+    for (xmlNodePtr detset = wavefunction_node->children; detset; detset = detset->next)
+      if (xmlStrEqual(detset->name, BAD_CAST "determinantset"))
+        for (xmlNodePtr msd = detset->children; msd; msd = msd->next)
+          if (xmlStrEqual(msd->name, BAD_CAST "multideterminant"))
+            xmlSetProp(msd, BAD_CAST "optimize", BAD_CAST "no");
     if (polarized)
       for (xmlNodePtr detset = wavefunction_node->children; detset; detset = detset->next)
         if (xmlStrEqual(detset->name, BAD_CAST "determinantset"))
@@ -112,6 +119,9 @@ TEST_CASE("SelfHealingOverlap matches independent two-determinant contractions",
     auto& spo = const_cast<SPOSet&>(psi->getSPOSet("rot-spo-up"));
     const auto coefficients = psi->findMSD()[0].get().getLinearExpansionCoefs();
     REQUIRE(coefficients.size() == 2);
+#ifdef QMC_COMPLEX
+    REQUIRE(std::imag(coefficients[1]) == Approx(0.2));
+#endif
     Libxml2Document estimator_doc;
     REQUIRE(estimator_doc.parseFromString("<estimator type='SelfHealingOverlap' name='overlap_first'/>"));
     SelfHealingOverlap first(SelfHealingOverlapInput(estimator_doc.getRoot()), *psi);
