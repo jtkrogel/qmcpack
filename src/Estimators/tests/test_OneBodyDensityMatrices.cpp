@@ -313,7 +313,6 @@ TEST_CASE("OneBodyDensityMatrices::OneBodyDensityMatrices", "[estimators]")
   REQUIRE(doc.parseFromString(Input::getXml(Input::valid::VANILLA)));
   xmlNodePtr node = doc.getRoot();
   OneBodyDensityMatricesInput obdmi(node);
-  auto lattice     = testing::makeTestLattice();
   auto species_set = testing::makeSpeciesSet(SpeciesCases::GOOD);
 
   ProjectData test_project;
@@ -323,6 +322,9 @@ TEST_CASE("OneBodyDensityMatrices::OneBodyDensityMatrices", "[estimators]")
   auto wavefunction_pool =
       MinimalWaveFunctionPool::make_diamondC_1x1x1(test_project.getRuntimeOptions(), comm, particle_pool);
   auto& pset_target = *(particle_pool.getParticleSet("e"));
+  // The helper lattice uses a native Tensor_t, which rounds in mixed builds.
+  // A valid constructor/copy fixture must use this ParticleSet's full-precision cell.
+  const auto& lattice = pset_target.getLattice();
   TrialWaveFunction& psi(wavefunction_pool.getWaveFunction().value());
   auto& spo_map = psi.getSPOMap();
 
