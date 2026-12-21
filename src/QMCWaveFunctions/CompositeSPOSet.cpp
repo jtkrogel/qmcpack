@@ -62,6 +62,12 @@ template<typename T>
 CompositeSPOSet<T>::CompositeSPOSet(const std::string& my_name, std::vector<std::unique_ptr<SPOSet>>&& spos)
     : SPOSet(my_name, countOrbitals(spos)), components(std::move(spos))
 {
+  std::vector<OrbitalProvenanceComponent> construction;
+  construction.reserve(components.size());
+  for (const auto& component : components)
+    construction.push_back({component->getName(), static_cast<std::size_t>(component->size()),
+                            component->getOrbitalProvenance()});
+  this->setOrbitalProvenance(concatenateOrbitalProvenance(construction));
   component_offsets.push_back(0); //add 0
   size_t count = 0;
   for (const std::unique_ptr<SPOSetT<T>>& component : components)

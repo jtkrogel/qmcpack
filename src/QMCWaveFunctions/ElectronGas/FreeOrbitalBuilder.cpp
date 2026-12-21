@@ -21,8 +21,8 @@ std::unique_ptr<SPOSet> FreeOrbitalBuilder::createSPOSetFromXML(xmlNodePtr cur)
   attrib.add(spo_object_name, "name");
   attrib.put(cur);
 
-  if (norb < 0)
-    throw std::runtime_error("free orbital SPO set require the \"size\" input");
+  if (norb <= 0)
+    throw std::runtime_error("free orbital SPO set requires a positive size");
 
   auto lattice = targetPtcl.getLattice();
 
@@ -60,6 +60,8 @@ std::unique_ptr<SPOSet> FreeOrbitalBuilder::createSPOSetFromXML(xmlNodePtr cur)
   // k0 is not in kpts_cart
   kpts[0] = tvec;
 #ifdef QMC_COMPLEX
+  if (static_cast<std::size_t>(npw - 1) > klists.getKptsCart().size())
+    throw std::runtime_error("FreeOrbital: reciprocal cutoff contains too few plane waves for requested size");
   for (int ik = 1; ik < npw; ik++)
   {
     kpts[ik] = klists.getKptsCart()[ik - 1];
@@ -82,7 +84,30 @@ std::unique_ptr<SPOSet> FreeOrbitalBuilder::createSPOSetFromXML(xmlNodePtr cur)
       break;
   }
 #endif
+#ifndef QMC_COMPLEX
+  if (ik < npw)
+    throw std::runtime_error("FreeOrbital: reciprocal cutoff contains too few real plane-wave pairs for requested size");
+#endif
   auto sposet = std::make_unique<FreeOrbital>(spo_object_name, kpts);
+  orbital_provenance::Cell cell;
+  orbital_provenance::Position reduced_twist;
+  bool fully_periodic = true;
+  for (int d = 0; d < 3; ++d)
+  {
+    reduced_twist[d] = twist[d];
+    fully_periodic = fully_periodic && lattice.BoxBConds[d];
+    for (int j = 0; j < 3; ++j) cell[3*d+j] = lattice.R(d,j);
+  }
+  std::vector<orbital_provenance::Position> vectors(kpts.size());
+  for (std::size_t i = 0; i < kpts.size(); ++i)
+    for (int d = 0; d < 3; ++d) vectors[i][d] = kpts[i][d];
+#ifdef QMC_COMPLEX
+  constexpr bool complex_orbitals = true;
+#else
+  constexpr bool complex_orbitals = false;
+#endif
+  sposet->setOrbitalProvenance(makePlaneWaveProvenance(spo_object_name, vectors, cell, reduced_twist,
+                                                     complex_orbitals, fully_periodic));
   sposet->report("  ");
   return sposet;
 }

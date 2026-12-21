@@ -21,6 +21,7 @@
 #define QMCPLUSPLUS_SINGLEPARTICLEORBITALSETBASE_H
 
 #include <array>
+#include "OrbitalProvenance.h"
 #include "OhmmsPETE/OhmmsArray.h"
 #include "Particle/ParticleSet.h"
 #include "Particle/VirtualParticleSet.h"
@@ -109,6 +110,14 @@ public:
   /** return the size of the orbitals
    */
   inline int getOrbitalSetSize() const { return OrbitalSetSize; }
+
+  /// Construction records are shared by clones; evaluation scratch remains private.
+  virtual std::shared_ptr<const OrbitalProvenance> getOrbitalProvenance() const { return orbital_provenance_; }
+  void setOrbitalProvenance(OrbitalProvenance provenance)
+  {
+    provenance.validate(OrbitalSetSize);
+    orbital_provenance_ = std::make_shared<const OrbitalProvenance>(std::move(provenance));
+  }
 
   /// Query if this SPOSet is optimizable
   virtual bool isOptimizable() const { return false; }
@@ -716,6 +725,7 @@ public:
   virtual std::string getClassName() const = 0;
 
 protected:
+  std::shared_ptr<const OrbitalProvenance> orbital_provenance_;
   /// name of the object, unique identifier
   const std::string my_name_;
   ///number of Single-particle orbitals.
