@@ -1594,3 +1594,50 @@ TEST_CASE("1RDM basis-first contraction preserves complex spin ratios", "[estima
 #endif
 
 } // namespace qmcplusplus
+
+namespace qmcplusplus
+{
+TEST_CASE("Shared-basis 1RDM resolves species or stores one total matrix", "[estimators][spin_contract][obdm_analytic]")
+{
+  const auto lattice=densityCell(1);
+  SimulationCell cell(lattice); ParticleSet particles(cell);
+  densityParticles(particles,{1,2},{"u","d"});
+  SPOSet::SPOMap spos;
+  spos.emplace("constant",std::make_unique<DensityAnalyticSPO>("constant",1,0,-1,DensityAnalyticSPO::Kind::constant));
+  RuntimeOptions options; TrialWaveFunction psi(options);
+  OperatorEstBase::MCPWalker walker(3); FakeRandom<QMCTraits::FullPrecRealType> rng;
+  for (const std::string selection : {"", " spin_resolved='yes'", " spin_resolved='no'"})
+  {
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='rdm'"+selection+">"
+      "<parameter name='basis'>constant</parameter><parameter name='integrator'>uniform</parameter>"
+      "<parameter name='samples'>1</parameter></estimator>"));
+    OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),spos,particles);
+    estimator.accumulate({walker},{particles},{psi},{},rng);
+    const bool resolved=selection!=" spin_resolved='no'";
+    constexpr int components=IsComplex_t<QMCTraits::ValueType>::value ? 2 : 1;
+    REQUIRE(estimator.get_data().size()==(resolved ? 2 : 1)*components);
+    CHECK(estimator.get_data()[0]==Approx(resolved ? 1 : 3));
+    if (resolved) CHECK(estimator.get_data()[components]==Approx(2));
+    hdf_archive file;
+    const std::string filename="rdm_spin_selection_rank"+std::to_string(OHMMS::Controller->rank())+".h5";
+    REQUIRE(file.create(filename)); estimator.registerOperatorEstimator(file); estimator.write(file); file.close();
+    REQUIRE(file.open(filename)); std::vector<double> total;
+#ifdef QMC_COMPLEX
+    const std::array<size_t,4> shape{{1,1,1,2}};
+#else
+    const std::array<size_t,3> shape{{1,1,1}};
+#endif
+    REQUIRE_NOTHROW(file.readSlabReshaped(total,shape,"rdm/number_matrix/total/value"));
+    CHECK(total[0]==Approx(3));
+  }
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='rdm' spin_resolved='no'>"
+      "<basis species='u' sposets='constant'/><basis species='d' sposets='constant'/></estimator>"));
+  CHECK_NOTHROW(OneBodyDensityMatrices(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),spos,particles));
+  spos.emplace("other",std::make_unique<DensityAnalyticSPO>("other",1,0,-1,DensityAnalyticSPO::Kind::constant));
+  REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='rdm' spin_resolved='no'>"
+      "<basis species='u' sposets='constant'/><basis species='d' sposets='other'/></estimator>"));
+  CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),spos,particles),UniformCommunicateError);
+}
+}

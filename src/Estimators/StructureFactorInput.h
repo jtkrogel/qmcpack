@@ -12,6 +12,7 @@
 #define QMCPLUSPLUS_STRUCTUREFACTORINPUT_H
 
 #include "InputSection.h"
+#include "SpinResolvedInput.h"
 #include <vector>
 
 namespace qmcplusplus
@@ -24,10 +25,14 @@ class StructureFactorEstimator;
  *  This is used for both "structure factor estimators" which are merged in the port to
  *  the unified driver.
  */
-class StructureFactorInput
+class StructureFactorInput : public SpinResolvedInput
 {
 public:
-  void writeHDF(hdf_archive& file) const { input_section_.writeHDF(file); }
+  void writeHDF(hdf_archive& file) const
+  {
+    input_section_.recordEffective("spin_resolved", get_spin_resolved());
+    input_section_.writeHDF(file);
+  }
 
   using Consumer = StructureFactorEstimator;
   using Real     = QMCTraits::FullPrecRealType;
@@ -69,7 +74,6 @@ private:
   bool write_hdf5_{true};
   bool write_rho_{false};
   bool write_ion_ion_{false};
-  bool spin_resolved_{false};
   bool include_k0_{false};
   bool have_kmax_{false};
   bool have_kpoints_{false};
@@ -83,7 +87,6 @@ public:
   bool get_write_hdf5() const { return write_hdf5_; }
   bool get_write_rho() const { return write_rho_; }
   bool get_write_ion_ion() const { return write_ion_ion_; }
-  bool get_spin_resolved() const { return spin_resolved_; }
   bool get_include_k0() const { return include_k0_; }
   bool has_kmax() const { return have_kmax_; }
   bool has_kpoints() const { return have_kpoints_; }

@@ -179,17 +179,37 @@ void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
     names.insert(estimator->getMyName());
   for (const auto& input : emi.get_estimator_inputs())
   {
-    const auto name = std::visit([](const auto& value) -> std::string {
-      if constexpr (std::is_same_v<std::decay_t<decltype(value)>, std::monostate>)
+    const auto name = std::visit([&](const auto& value) -> std::string {
+      using Input = std::decay_t<decltype(value)>;
+      if constexpr (std::is_same_v<Input, std::monostate>)
         throw UniformCommunicateError("EstimatorManagerNew: uninitialized operator input");
       else
+      {
+        if constexpr (std::is_same_v<Input, EnergyDensityInput> || std::is_same_v<Input, StructureFactorInput>)
+        {
+          const auto target = [&]() {
+            if constexpr (std::is_same_v<Input, EnergyDensityInput>) return value.get_dynamic();
+            else return value.get_target();
+          }();
+          if (target != pset.getName())
+            throw UniformCommunicateError(value.get_name() + ": target must be the measured ParticleSet " + pset.getName());
+          const auto pooled = pset_pool.find(target);
+          if (pooled == pset_pool.end() || pooled->second->isSpinor() != pset.isSpinor() ||
+              pooled->second->groups() != pset.groups() || pooled->second->getTotalNum() != pset.getTotalNum() ||
+              pooled->second->getSpeciesSet().speciesName != pset.getSpeciesSet().speciesName)
+            throw UniformCommunicateError(value.get_name() + ": pool metadata differs from the measured ParticleSet");
+          for (int species = 0; species < pset.groups(); ++species)
+            if (pooled->second->groupsize(species) != pset.groupsize(species))
+              throw UniformCommunicateError(value.get_name() + ": pool species populations differ from the measured ParticleSet");
+        }
         return value.get_name();
+      }
     }, input);
     if (!ordinaryGroupName(name) || !names.insert(name).second)
       throw UniformCommunicateError("EstimatorManagerNew: invalid or duplicate operator name " + name);
   }
   for (auto& est_input : emi.get_estimator_inputs())
-    if (!(createEstimator<SpinDensityInput>(est_input, pset.getLattice(), pset.getSpeciesSet()) ||
+    if (!(createEstimator<SpinDensityInput>(est_input, pset) ||
           createEstimator<MomentumDistributionInput>(est_input, pset) ||
           createEstimator<SelfHealingOverlapInput>(est_input, twf) ||
           createEstimator<OneBodyDensityMatricesInput>(est_input, pset.getLattice(), pset.getSpeciesSet(),

@@ -212,6 +212,8 @@ void SOECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase>& o_l
     auto& vi_samples = O_leader.mw_res_handle_.getResource().vi_samples;
     ve_samples.resize(nw, pset_leader.getTotalNum());
     vi_samples.resize(nw, O_leader.ion_config_.getTotalNum());
+    ve_samples = 0;
+    vi_samples = 0;
   }
 
   auto pp_component = std::find_if(O_leader.ppset_.begin(), O_leader.ppset_.end(), [](auto& ptr) { return bool(ptr); });
@@ -225,6 +227,8 @@ void SOECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase>& o_l
   RefVector<const NLPPJob<RealType>> batch_list;
   RefVector<VirtualParticleSet> vp_list;
   std::vector<RealType> pairpots(nw);
+  std::vector<size_t> listener_walkers;
+  if (listeners) listener_walkers.reserve(nw);
 
   soecp_potential_list.reserve(nw);
   soecp_component_list.reserve(nw);
@@ -250,6 +254,7 @@ void SOECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase>& o_l
       pset_list.clear();
       psi_list.clear();
       batch_list.clear();
+      listener_walkers.clear();
       vp_list.reserve(nw);
       for (size_t iw = 0; iw < nw; iw++)
       {
@@ -264,6 +269,7 @@ void SOECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase>& o_l
             vp_list.push_back(*O.vp_);
           psi_list.push_back(wf_list[iw]);
           batch_list.push_back(job);
+          if (listeners) listener_walkers.push_back(iw);
         }
       }
 
@@ -293,9 +299,11 @@ void SOECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase>& o_l
         {
           auto& ve_samples = O_leader.mw_res_handle_.getResource().ve_samples;
           auto& vi_samples = O_leader.mw_res_handle_.getResource().vi_samples;
-          int iw           = j;
-          ve_samples(iw, batch_list[j].get().electron_id) += pairpots[j];
-          vi_samples(iw, batch_list[j].get().ion_id) += pairpots[j];
+          // Evaluation batches omit walkers without this job. Listener rows
+          // retain the original crowd index and symmetric electron/ion shares.
+          const auto iw = listener_walkers[j];
+          ve_samples(iw, batch_list[j].get().electron_id) += 0.5 * pairpots[j];
+          vi_samples(iw, batch_list[j].get().ion_id) += 0.5 * pairpots[j];
         }
       }
     }

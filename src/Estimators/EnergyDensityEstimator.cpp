@@ -27,11 +27,12 @@ struct NEEnergyDensityEstimator::LegacyBackend
     references = std::make_unique<NEReferencePoints>(input.get_ref_points_input(), dynamic, sources);
     const std::size_t count = dynamic.getTotalNum() + (ions && !input.get_ion_points() ? ions->getTotalNum() : 0);
     positions.resize(count);
-    particle_values.resize(count, 3);
+    const int fields = 3 * (1 + (input.get_spin_resolved() ? dynamic.groups() : 0));
+    particle_values.resize(count, fields);
     outside.resize(count);
     grid_outside.resize(count);
     for (auto& geometry : inputs)
-      grids.push_back(std::make_unique<NESpaceGrid<FullPrecReal>>(geometry, references->get_points(), 3,
+      grids.push_back(std::make_unique<NESpaceGrid<FullPrecReal>>(geometry, references->get_points(), fields,
                                  dynamic.getLattice().SuperCellEnum != SUPERCELL_OPEN));
   }
 };
@@ -58,11 +59,18 @@ NEEnergyDensityEstimator::NEEnergyDensityEstimator(const EnergyDensityInput& inp
     ion_count_ = pset_static_->getTotalNum();
   }
   requires_listener_ = true;
+  input_.resolveSpin(pset_dynamic_.isSpinor(), "EnergyDensity");
+  if (pset_dynamic_.isSpinor() && pset_dynamic_.groups() != 1)
+    throw UniformCommunicateError("EnergyDensity: spinor measurements require one electron species");
+  if (input_.get_spin_resolved() && pset_dynamic_.getSpeciesSet().size() != pset_dynamic_.groups())
+    throw UniformCommunicateError("EnergyDensity: resolved fields require dynamic species metadata");
+  nfields_ = 3 * (1 + (input_.get_spin_resolved() ? pset_dynamic_.groups() : 0));
+  outside_union_.resize(nfields_);
   constructBackend();
 }
 NEEnergyDensityEstimator::NEEnergyDensityEstimator(const NEEnergyDensityEstimator& other, DataLocality locality)
     : OperatorEstBase(other), input_(other.input_), pset_dynamic_(other.pset_dynamic_), pset_static_(other.pset_static_),
-      dynamic_count_(other.dynamic_count_), ion_count_(other.ion_count_), outside_union_(3)
+      nfields_(other.nfields_), dynamic_count_(other.dynamic_count_), ion_count_(other.ion_count_), outside_union_(other.nfields_)
 {
   data_locality_ = locality;
   requires_listener_ = true;
@@ -88,12 +96,15 @@ void NEEnergyDensityEstimator::constructBackend()
     {
       direct_grids_.emplace_back(geometry, pset_dynamic_.getLattice());
       const auto voxels = direct_grids_.back().geometry.parameters().npoints;
-      if (projected > limit - 3 || voxels > (limit - projected - 3) / 3)
+      if (projected > limit - nfields_ || voxels > (limit - projected - nfields_) / nfields_)
         throw UniformCommunicateError("EnergyDensity: grid arrays exceed supported reduction size");
-      projected += 3 * voxels + 3;
+      projected += nfields_ * voxels + nfields_;
     }
     for (auto& grid : direct_grids_)
-      grid.values.resize(grid.geometry.parameters().npoints, 3);
+    {
+      grid.values.resize(grid.geometry.parameters().npoints, nfields_);
+      grid.outside.resize(nfields_);
+    }
   }
   else
     legacy_ = std::make_unique<LegacyBackend>(input_, pset_dynamic_, pset_static_);
@@ -204,7 +215,12 @@ void NEEnergyDensityEstimator::accumulate(const RefVector<MCPWalker>& walkers, c
   {
     if (psets[walker].get().getTotalNum() != dynamic_count_)
       throw std::runtime_error("EnergyDensity: dynamic particle population changed");
-    const auto& current_cell = psets[walker].get().getLattice();
+    const auto& measured = psets[walker].get();
+    if (measured.groups() != pset_dynamic_.groups() || measured.isSpinor() != pset_dynamic_.isSpinor() ||
+        measured.GroupID.size() != pset_dynamic_.GroupID.size() ||
+        !std::equal(measured.GroupID.begin(), measured.GroupID.end(), pset_dynamic_.GroupID.begin()))
+      throw std::runtime_error("EnergyDensity: dynamic species partition or spinor mode changed");
+    const auto& current_cell = measured.getLattice();
     if (current_cell.SuperCellEnum != pset_dynamic_.getLattice().SuperCellEnum)
       throw std::runtime_error("EnergyDensity: walker boundary mode differs from configured dynamic set");
     for (int d = 0; d < 3; ++d)
@@ -234,7 +250,7 @@ void NEEnergyDensityEstimator::accumulate(const RefVector<MCPWalker>& walkers, c
         row.resize(0);
 }
 void NEEnergyDensityEstimator::deposit(const RectilinearGrid::Position& position,
-    const std::array<FullPrecReal, 3>& values, std::optional<int> static_ion)
+    const std::array<FullPrecReal, 3>& values, std::optional<int> static_ion, int species)
 {
   bool inside_any = false;
   for (auto& grid : direct_grids_)
@@ -244,15 +260,27 @@ void NEEnergyDensityEstimator::deposit(const RectilinearGrid::Position& position
     {
       inside_any = true;
       for (int field = 0; field < 3; ++field)
+      {
         grid.values(*point, field) += values[field];
+        if (input_.get_spin_resolved() && species >= 0)
+          grid.values(*point, 3 + 3 * species + field) += values[field];
+      }
     }
     else
       for (int field = 0; field < 3; ++field)
+      {
         grid.outside[field] += values[field];
+        if (input_.get_spin_resolved() && species >= 0)
+          grid.outside[3 + 3 * species + field] += values[field];
+      }
   }
   if (!inside_any)
     for (int field = 0; field < 3; ++field)
+    {
       outside_union_[field] += values[field];
+      if (input_.get_spin_resolved() && species >= 0)
+        outside_union_[3 + 3 * species + field] += values[field];
+    }
 }
 void NEEnergyDensityEstimator::evaluate(ParticleSet& particles, const MCPWalker& walker, int walker_index)
 {
@@ -273,18 +301,21 @@ void NEEnergyDensityEstimator::evaluate(ParticleSet& particles, const MCPWalker&
   if (!legacy_)
   {
     for (std::size_t particle = 0; particle < dynamic_count_; ++particle)
-      deposit(RectilinearGrid::Position(particles.R[particle]), dynamic_values(particle));
+      deposit(RectilinearGrid::Position(particles.R[particle]), dynamic_values(particle), std::nullopt, particles.GroupID[particle]);
     if (!input_.get_ion_points() && pset_static_)
       for (std::size_t ion = 0; ion < ion_count_; ++ion)
         deposit(RectilinearGrid::Position(pset_static_->R[ion]), static_values(ion), ion);
   }
   else
   {
+    legacy_->particle_values = 0;
     for (std::size_t particle = 0; particle < dynamic_count_; ++particle)
     {
       legacy_->positions[particle] = particles.R[particle];
       const auto values = dynamic_values(particle);
       std::copy(values.begin(), values.end(), legacy_->particle_values[particle]);
+      if (input_.get_spin_resolved())
+        std::copy(values.begin(), values.end(), legacy_->particle_values[particle] + 3 + 3 * particles.GroupID[particle]);
     }
     if (!input_.get_ion_points() && pset_static_)
       for (std::size_t ion = 0; ion < ion_count_; ++ion)
@@ -305,7 +336,7 @@ void NEEnergyDensityEstimator::evaluate(ParticleSet& particles, const MCPWalker&
     }
     for (std::size_t particle = 0; particle < legacy_->outside.size(); ++particle)
       if (legacy_->outside[particle])
-        for (int field = 0; field < 3; ++field)
+        for (int field = 0; field < nfields_; ++field)
           outside_union_[field] += legacy_->particle_values(particle, field);
   }
   if (input_.get_ion_points())
@@ -359,7 +390,7 @@ void NEEnergyDensityEstimator::collect(const RefVector<OperatorEstBase>& estimat
   for (const OperatorEstBase& erased : estimators)
   {
     const auto& crowd = dynamic_cast<const NEEnergyDensityEstimator&>(erased);
-    if (bool(legacy_) != bool(crowd.legacy_) || direct_grids_.size() != crowd.direct_grids_.size() ||
+    if (nfields_ != crowd.nfields_ || bool(legacy_) != bool(crowd.legacy_) || direct_grids_.size() != crowd.direct_grids_.size() ||
         ion_values_.rows() != crowd.ion_values_.rows() || ion_values_.cols() != crowd.ion_values_.cols())
       throw std::runtime_error("EnergyDensity: crowd backend or ion shape differs from rank layout");
     for (std::size_t grid = 0; grid < direct_grids_.size(); ++grid)
@@ -451,9 +482,17 @@ void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
   append_positions_.fill(0);
   file.push(my_name_, true);
   writeMetadata(file, input_);
+  auto spin_treatment = input_.get_spin_treatment();
+  file.write(spin_treatment, "spin_treatment");
   std::string backend = legacy_ ? "spacegrid_compatibility" : "rectilinear";
   std::vector<std::string> fields{"W", "T", "V"};
   std::string normalization = "weighted mean per voxel: W=count, T=kinetic Hartree, V=potential Hartree; folded fields remain extensive";
+  if (input_.get_spin_resolved())
+    for (const auto& species : pset_dynamic_.getSpeciesSet().speciesName)
+      for (const auto& field : {"W", "T", "V"})
+        fields.push_back(species + "_" + field);
+  std::string allocation = "electron fields inherit Hamiltonian per-particle listeners: equal electron/ion shares for source-ion pair terms including Coulomb and ECP/SOC, and electronic-only one-body terms on their electron; ionic listener shares remain ionic and are excluded from electron species fields";
+  file.write(allocation, "species_energy_allocation");
   file.write(backend, "backend");
   file.write(fields, "fields");
   file.write(normalization, "normalization");

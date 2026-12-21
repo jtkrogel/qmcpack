@@ -36,7 +36,7 @@ public:
 private:
   static constexpr std::array<std::string_view, 2> xml{
       R"XML(
-<estimator type="EnergyDensity" name="EDcell" dynamic="e" static="ion">
+<estimator spin_resolved="no" type="EnergyDensity" name="EDcell" dynamic="e" static="ion">
    <spacegrid coord="cartesian">
      <origin p1="zero"/>
      <axis p1="a1" scale=".5" label="x" grid="-1 (.05) 1"/>
@@ -46,7 +46,7 @@ private:
 </estimator>
       )XML",
       R"XML(
-<estimator type="EnergyDensity" name="EDatom" dynamic="e" static="ion">
+<estimator spin_resolved="no" type="EnergyDensity" name="EDatom" dynamic="e" static="ion">
   <reference_points coord="cartesian">
     r1 1 0 0
     r2 0 1 0
@@ -83,7 +83,7 @@ public:
 private:
   static constexpr std::array<std::string_view, 1> xml{
       R"XML(
-<estimator type="EnergyDensity" name="EDcell" dynamic="e" static="ion0">
+<estimator spin_resolved="no" type="EnergyDensity" name="EDcell" dynamic="e" static="ion0">
 </estimator>
       )XML"};
 };

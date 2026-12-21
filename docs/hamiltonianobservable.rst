@@ -2724,3 +2724,46 @@ Output is ``name/value``, with ``name="sh_coeff"`` when no name is specified.
 Independent named instances have independent datasets. Type, coefficient indices,
 normalization and packing convention are written as metadata. Analysis commands
 using a configured name can select it with ``check_stats.py -q sh_coeff,name``.
+
+
+Batched estimator spin selection
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For collinear wavefunctions, ``spin_resolved`` defaults to ``yes`` for
+StructureFactor, MomentumDistribution, SpinDensity, PairCorrelation,
+OneBodyDensityMatrices and EnergyDensity. The boolean may be an attribute or a
+parameter. Explicit ``no`` selects the unresolved observable.
+
+For spinor wavefunctions omit ``spin_resolved`` entirely: either explicit value
+is rejected. StructureFactor selects total number-density correlations,
+MomentumDistribution selects total spin-traced occupations, PairCorrelation
+selects spatial pairs, and EnergyDensity selects total W/T/V with one electron
+species. SpinDensity rejects spinor wavefunctions. The shared spinor basis and
+density integrator remain required for OneBodyDensityMatrices.
+MagnetizationDensity and SelfHealingOverlap do not accept this option.
+
+SpinDensity always writes ``total/value``; resolved mode additionally writes
+species occupancy. Unresolved PairCorrelation normalizes distinct electron
+pairs by ``N*(N-1)/2``. Source particle sets and their chemical species retain
+separate channels. Unresolved OneBodyDensityMatrices writes
+``number_matrix/total`` in the common basis. All species must use identical
+ordered SPO lists (shared input or identical species-basis entries); differing
+lists require resolved mode because unrelated matrix entries cannot be summed.
+
+EnergyDensity writes total W/T/V in the first three field columns, followed
+by electron species triples in resolved mode. The ``fields`` dataset labels
+all columns, including outside arrays. The electron interaction allocation is
+the Hamiltonian per-particle listener allocation: symmetric half-pair shares
+for pair interactions and one-body contributions on their electron. Ionic
+listener shares remain in total fields or separate ion-point output and are
+excluded from electron species fields. Spin-orbit listener contributions
+remain part of the total spinor potential energy.
+
+Resolved PairCorrelation also writes the total AA distribution using pair-population
+weights. Resolved 1RDM writes an additional total matrix when all species use
+the same basis; unequal species bases retain their independent matrices. The
+name ``total`` is reserved for aggregate density and shared-basis matrix output.
+
+Electron-ion Coulomb and ECP contributions, including spin-orbit terms, use
+equal electron/ion listener shares. Purely electronic one-body terms stay on
+their electron. Adding electron and ion fields counts each interaction once.

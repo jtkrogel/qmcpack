@@ -647,3 +647,47 @@ TEST_CASE("PairCorrelation corrected row allocation and pair-map benchmark", "[.
 }
 
 } // namespace qmcplusplus
+
+namespace qmcplusplus
+{
+TEST_CASE("Unresolved pair counts use total population and spinors select spatial pairs", "[estimators][spin_contract]")
+{
+  const SimulationCell cell;
+  for (const bool spinor : {false, true})
+  {
+    ParticleSet electrons(cell);
+    electrons.setName("e");
+    electrons.getSpeciesSet().addSpecies("u");
+    electrons.getSpeciesSet().addSpecies("d");
+    electrons.create({1, 2});
+    electrons.setSpinor(spinor);
+    electrons.R = {{.1, 0, 0}, {.4, 0, 0}, {.85, 0, 0}};
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString(std::string("<estimator type='PairCorrelation' num_bin='2' rmax='1'") +
+        (spinor ? "" : " spin_resolved='no'") + "/>"));
+    PairCorrelationEstimator estimator(PairCorrelationInput(doc.getRoot()), {}, electrons);
+    electrons.update();
+    OperatorEstBase::MCPWalker walker(3); walker.Weight = 2;
+    FakeRandom<QMCTraits::FullPrecRealType> rng;
+    estimator.accumulate({walker}, {electrons}, {}, {}, rng);
+    estimator.normalize(.5);
+    REQUIRE(estimator.get_data().size() == 2);
+    CHECK(estimator.get_data()[0] * (4 * M_PI / 3) * .125 == Approx(2.0/3));
+    CHECK(estimator.get_data()[1] * (4 * M_PI / 3) * .875 == Approx(1.0/3));
+    if (!spinor)
+    {
+      REQUIRE(doc.parseFromString("<estimator type='PairCorrelation' num_bin='2' rmax='1'/>"));
+      PairCorrelationEstimator resolved(PairCorrelationInput(doc.getRoot()),{},electrons);
+      electrons.update(); resolved.accumulate({walker},{electrons},{},{},rng); resolved.normalize(.5);
+      hdf_archive file;
+      const auto filename="pair_spin_contract_rank"+std::to_string(OHMMS::Controller->rank())+".h5";
+      REQUIRE(file.create(filename)); resolved.registerOperatorEstimator(file); resolved.write(file); file.close();
+      REQUIRE(file.open(filename)); std::vector<double> total;
+      const std::array<size_t,2> shape{{1,2}};
+      REQUIRE_NOTHROW(file.readSlabReshaped(total,shape,"PairCorrelation/gofr_e_total/values"));
+      REQUIRE(total.size()==2);
+      for (int bin=0;bin<2;++bin) CHECK(total[bin]==Approx(estimator.get_data()[bin]));
+    }
+  }
+}
+}

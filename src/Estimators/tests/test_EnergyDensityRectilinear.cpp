@@ -48,6 +48,7 @@ ParticleSetPool energyPool(const Lattice* custom_cell = nullptr)
   if (custom_cell) pool.createSimulationCellByLattice(*custom_cell);
   auto electrons = std::make_unique<ParticleSet>(pool.getSimulationCell());
   electrons->setName("e");
+  electrons->getSpeciesSet().addSpecies("u");
   electrons->create({2});
   electrons->R = {{0.25, 0.5, 0.5}, {0.75, 0.5, 0.5}};
   pool.addParticleSet(std::move(electrons));
@@ -70,7 +71,7 @@ TEST_CASE("Direct EnergyDensity conserves weighted fields with independent grids
     auto pool = energyPool();
     auto& particles = *pool.getParticleSet("e");
     Libxml2Document doc;
-    const std::string xml = std::string("<estimator type='EnergyDensity' name='ed' dynamic='e' static='ion' ion_points='") +
+    const std::string xml = std::string("<estimator type='EnergyDensity' spin_resolved='no' name='ed' dynamic='e' static='ion' ion_points='") +
       (ion_points ? "yes" : "no") + "'>"
       "<measurement_grid name='left'><parameter name='grid'>2 1 1</parameter>"
       "<parameter name='cell'>0.5 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>0 0 0</parameter></measurement_grid>"
@@ -195,7 +196,7 @@ TEST_CASE("Direct EnergyDensity handles missing categories and changing active p
   auto pool = energyPool();
   auto& particles = *pool.getParticleSet("e");
   Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity'>" + full_grid + "</estimator>"));
+  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' spin_resolved='no'>" + full_grid + "</estimator>"));
   NEEnergyDensityEstimator estimator(EnergyDensityInput(doc.getRoot()), pool.getPool());
   FakeRandom<OHMMS_PRECISION_FULL> rng;
   std::array<OperatorEstBase::MCPWalker, 4> walkers{{OperatorEstBase::MCPWalker(2), OperatorEstBase::MCPWalker(2),
@@ -282,7 +283,7 @@ TEST_CASE("Direct EnergyDensity static counts survive absent ion potentials", "[
   auto pool = energyPool();
   auto& particles = *pool.getParticleSet("e");
   Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' static='ion'>" + full_grid + "</estimator>"));
+  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' spin_resolved='no' static='ion'>" + full_grid + "</estimator>"));
   NEEnergyDensityEstimator estimator(EnergyDensityInput(doc.getRoot()), pool.getPool());
   Access::kinetic(estimator, 0, {1, 2});
   OperatorEstBase::MCPWalker walker(2);
@@ -302,7 +303,7 @@ TEST_CASE("EnergyDensity local counts reject overflow before changing block data
   auto pool = energyPool();
   auto& particles = *pool.getParticleSet("e");
   Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' name='ed' dynamic='e'>" + full_grid + "</estimator>"));
+  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' spin_resolved='no' name='ed' dynamic='e'>" + full_grid + "</estimator>"));
   NEEnergyDensityEstimator rank(EnergyDensityInput(doc.getRoot()), pool.getPool());
   auto clone = rank.spawnCrowdClone();
   auto& crowd = dynamic_cast<NEEnergyDensityEstimator&>(*clone);
@@ -336,7 +337,7 @@ TEST_CASE("Zero-weight energy measurements consume undefined reports and retain 
   auto pool = energyPool();
   auto& particles = *pool.getParticleSet("e");
   Libxml2Document input;
-  REQUIRE(input.parseFromString("<estimator type='EnergyDensity' name='zero_energy' dynamic='e' static='ion'>" + full_grid + "</estimator>"));
+  REQUIRE(input.parseFromString("<estimator type='EnergyDensity' spin_resolved='no' name='zero_energy' dynamic='e' static='ion'>" + full_grid + "</estimator>"));
   NEEnergyDensityEstimator estimator(EnergyDensityInput(input.getRoot()), pool.getPool());
   const auto nan = std::numeric_limits<Access::Real>::quiet_NaN();
   Access::kinetic(estimator, 0, {nan, nan});
@@ -377,7 +378,7 @@ TEST_CASE("EnergyDensity validates complete batches before consuming listener re
     changed.create({2});
     changed.R = particles.R;
     Libxml2Document input;
-    REQUIRE(input.parseFromString("<estimator type='EnergyDensity' name='recover_energy' dynamic='e' static='ion'>" + full_grid + "</estimator>"));
+    REQUIRE(input.parseFromString("<estimator type='EnergyDensity' spin_resolved='no' name='recover_energy' dynamic='e' static='ion'>" + full_grid + "</estimator>"));
     NEEnergyDensityEstimator estimator(EnergyDensityInput(input.getRoot()), pool.getPool());
     for (int walker = 0; walker < 2; ++walker)
     {
@@ -426,10 +427,10 @@ TEST_CASE("Direct EnergyDensity and isolated Cartesian compatibility throughput"
     for (int i = 0; i < ni; ++i)
       ions.R[i] = {((7 * i + 3) % 32 + 0.5) / 32, ((3 * i + 4) % 32 + 0.5) / 32, ((5 * i + 5) % 32 + 0.5) / 32};
     Libxml2Document direct_doc, legacy_doc;
-    REQUIRE(direct_doc.parseFromString("<estimator type='EnergyDensity' name='bench' dynamic='e' static='ion'>"
+    REQUIRE(direct_doc.parseFromString("<estimator type='EnergyDensity' spin_resolved='no' name='bench' dynamic='e' static='ion'>"
       "<parameter name='grid'>8 8 8</parameter><parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter>"
       "<parameter name='corner'>-0.5 -0.5 -0.5</parameter></estimator>"));
-    REQUIRE(legacy_doc.parseFromString("<estimator type='EnergyDensity' name='bench' dynamic='e' static='ion'>"
+    REQUIRE(legacy_doc.parseFromString("<estimator type='EnergyDensity' spin_resolved='no' name='bench' dynamic='e' static='ion'>"
       "<spacegrid coord='cartesian'><origin p1='zero'/><axis p1='a1' scale='1' label='x' grid='-0.5 (.125) 0.5'/>"
       "<axis p1='a2' scale='1' label='y' grid='-0.5 (.125) 0.5'/><axis p1='a3' scale='1' label='z' grid='-0.5 (.125) 0.5'/>"
       "</spacegrid></estimator>"));
@@ -520,7 +521,7 @@ TEST_CASE("EnergyDensity refreshes static-ion bins when only boundary axes chang
   ions->setName("ion"); ions->create({1}); ions->R[0] = {1.25, 0.5, 0.5};
   pool.emplace("ion", std::move(ions));
   Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' dynamic='e' static='ion'>" + full_grid + "</estimator>"));
+  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' spin_resolved='no' dynamic='e' static='ion'>" + full_grid + "</estimator>"));
   NEEnergyDensityEstimator estimator(EnergyDensityInput(doc.getRoot()), pool);
   auto& particles = *pool.at("e");
   OperatorEstBase::MCPWalker walker(2); walker.Weight = 1;
@@ -545,10 +546,10 @@ TEST_CASE("EnergyDensity validates every crowd payload before collection", "[est
 {
   auto pool = energyPool(); auto& particles = *pool.getParticleSet("e");
   Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' dynamic='e'>" + full_grid + "</estimator>"));
+  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' spin_resolved='no' dynamic='e'>" + full_grid + "</estimator>"));
   NEEnergyDensityEstimator rank(EnergyDensityInput(doc.getRoot()), pool.getPool());
   auto good = rank.spawnCrowdClone();
-  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' dynamic='e'><parameter name='grid'>3 1 1</parameter>"
+  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' spin_resolved='no' dynamic='e'><parameter name='grid'>3 1 1</parameter>"
       "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>0 0 0</parameter></estimator>"));
   NEEnergyDensityEstimator bad(EnergyDensityInput(doc.getRoot()), pool.getPool());
   OperatorEstBase::MCPWalker walker(2); walker.Weight = 1;
@@ -561,3 +562,106 @@ TEST_CASE("EnergyDensity validates every crowd payload before collection", "[est
   CHECK(rank.get_walkers_weight() == 1); CHECK(rank.getSampleCount() == 1);
 }
 } // namespace qmcplusplus
+
+namespace qmcplusplus
+{
+TEST_CASE("Resolved electron energy fields exclude the ionic listener share", "[estimators][spin_contract]")
+{
+  auto pool = energyPool();
+  auto& particles = *pool.getParticleSet("e");
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' name='resolved' dynamic='e' static='ion'>" + full_grid + "</estimator>"));
+  NEEnergyDensityEstimator estimator(EnergyDensityInput(doc.getRoot()), pool.getPool());
+  Access::kinetic(estimator, 0, {2,3});
+  Access::potential(estimator, 0, {5,7});
+  Access::ionPotential(estimator, 0, {11});
+  OperatorEstBase::MCPWalker walker(2);
+  FakeRandom<QMCTraits::FullPrecRealType> rng;
+  estimator.accumulate({walker}, {particles}, {}, {}, rng);
+  const auto& grid = Access::grid(estimator, 0);
+  REQUIRE(grid.cols() == 6);
+  CHECK(grid(0, 0) + grid(1, 0) == 3);
+  CHECK(grid(0, 3) + grid(1, 3) == 2);
+  CHECK(grid(0, 1) + grid(1, 1) == grid(0, 4) + grid(1, 4));
+  CHECK(grid(0, 2) + grid(1, 2) == grid(0, 5) + grid(1, 5) + 11);
+}
+}
+
+#include "QMCHamiltonians/CoulombPotential.h"
+#include "Utilities/ResourceCollection.h"
+namespace qmcplusplus
+{
+TEST_CASE("Open Coulomb listener resources preserve scalar and ionic pair shares", "[estimators][spin_contract][energy_direct]")
+{
+  const SimulationCell cell;
+  ParticleSet electrons(cell),ions(cell);
+  electrons.setName("e"); electrons.create({2}); electrons.getSpeciesSet().addSpecies("u");
+  electrons.getSpeciesSet()(electrons.getSpeciesSet().addAttribute("charge"),0)=-1;
+  electrons.getSpeciesSet()(electrons.getSpeciesSet().addAttribute("mass"),0)=1;
+  electrons.resetGroups(); electrons.R={{.2,.2,.2},{.8,.2,.2}};
+  ions.setName("ion"); ions.create({2}); ions.getSpeciesSet().addSpecies("H");
+  ions.getSpeciesSet()(ions.getSpeciesSet().addAttribute("charge"),0)=1;
+  ions.resetGroups(); ions.R={{0,0,0},{1.2,0,0}}; ions.update();
+  CoulombPotential ab(ions,electrons,true),ee(electrons,true,false),ii(ions,false,false);
+  electrons.update();
+  for (int mode=0;mode<3;++mode)
+  {
+    CoulombPotential& potential=mode==0 ? ab : mode==1 ? ee : ii;
+    RefVectorWithLeader<OperatorBase> operators(potential,{potential});
+    RefVectorWithLeader<ParticleSet> particles(electrons,{electrons});
+    ResourceCollection resources("open_coulomb_listener"); potential.createResource(resources);
+    ResourceCollectionTeamLock<OperatorBase> lock(resources,operators);
+    Vector<QMCTraits::RealType> electron_values,ion_values;
+    std::vector<ListenerVector<QMCTraits::RealType>> electron_listeners,ion_listeners;
+    electron_listeners.emplace_back("electrons",[&](int,const std::string&,const auto& values){electron_values=values;});
+    ion_listeners.emplace_back("ions",[&](int,const std::string&,const auto& values){ion_values=values;});
+    for (int move=0;move<2;++move)
+    {
+      electrons.R[0][0]+=.03; electrons.update();
+      double expected=0;
+      auto inverse_distance=[](const auto& a,const auto& b){auto dr=a-b;return 1/std::sqrt(dot(dr,dr));};
+      if (mode==0)
+        for (int i=0;i<2;++i) for (int j=0;j<2;++j) expected-=inverse_distance(electrons.R[i],ions.R[j]);
+      else if (mode==1) expected=inverse_distance(electrons.R[0],electrons.R[1]);
+      else expected=inverse_distance(ions.R[0],ions.R[1]);
+      potential.mw_evaluatePerParticle(operators,particles,electron_listeners,ion_listeners);
+      const double electronic=std::accumulate(electron_values.begin(),electron_values.end(),0.0);
+      const double ionic=std::accumulate(ion_values.begin(),ion_values.end(),0.0);
+      const double tolerance=std::is_same_v<QMCTraits::RealType,float> ? 2e-5 : 1e-10;
+      CHECK(potential.getValue()==Approx(expected).margin(tolerance));
+      CHECK(electronic+ionic==Approx(expected).margin(tolerance));
+      CHECK(electronic==Approx(mode==0 ? expected/2 : mode==1 ? expected : 0).margin(tolerance));
+      CHECK(ionic==Approx(mode==0 ? expected/2 : mode==2 ? expected : 0).margin(tolerance));
+    }
+  }
+}
+}
+
+namespace qmcplusplus
+{
+TEST_CASE("Resolved compatibility energy grids preserve species and outside allocation", "[estimators][spin_contract][energy_direct]")
+{
+  for (const bool point_ions : {false,true})
+  {
+    auto pool=energyPool(); auto& particles=*pool.getParticleSet("e");
+    particles.getSpeciesSet().addSpecies("d"); particles.create({1,1});
+    particles.R={{.25,.2,.2},{.75,.2,.2}};
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString(std::string(testing::EnergyDensityInputs::getXml(testing::EnergyDensityInputs::valid::CELL))));
+    xmlSetProp(doc.getRoot(),BAD_CAST "spin_resolved",BAD_CAST "yes");
+    xmlSetProp(doc.getRoot(),BAD_CAST "ion_points",BAD_CAST (point_ions ? "yes" : "no"));
+    NEEnergyDensityEstimator estimator(EnergyDensityInput(doc.getRoot()),pool.getPool());
+    Access::kinetic(estimator,0,{2,3}); Access::potential(estimator,0,{5,7}); Access::ionPotential(estimator,0,{11});
+    OperatorEstBase::MCPWalker walker(2); FakeRandom<QMCTraits::FullPrecRealType> rng;
+    estimator.accumulate({walker},{particles},{},{},rng);
+    auto grids=estimator.getSpaceGrids(); REQUIRE(grids.size()==1);
+    std::array<double,9> sum{};
+    const auto& values=grids[0].get().getDataVector();
+    for (size_t i=0;i<values.size();++i) sum[i%9]+=values[i];
+    for (int field=0;field<9;++field) sum[field]+=Access::outside(estimator)[field];
+    const std::array<double,9> expected{{point_ions ? 2.0 : 3.0,5,point_ions ? 12.0 : 23.0,1,2,5,1,3,7}};
+    for (int field=0;field<9;++field) CHECK(sum[field]==Approx(expected[field]));
+    if (point_ions) CHECK(Access::ions(estimator)(0,2)==11);
+  }
+}
+}

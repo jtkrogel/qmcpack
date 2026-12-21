@@ -116,3 +116,22 @@ def test_density_matrix_analysis_handles_empty_and_truncated_species(monkeypatch
     np.testing.assert_allclose(analyzer.number_matrix.d.trace,0.)
     np.testing.assert_allclose(analyzer.number_matrix.d.eigval,np.zeros(3))
     assert np.isfinite(analyzer.number_matrix.d.matrix_error_full).all()
+
+
+def test_direct_energy_species_fields_remain_labeled_and_exclude_ions(monkeypatch):
+    blocks = np.array([[[3.,5.,23.,2.,5.,12.]], [[3.,7.,27.,2.,7.,16.]],
+                       [[3.,9.,31.,2.,9.,20.]]])
+    measured = group(value=blocks,outside=np.zeros((3,6)),grid=np.array([1,1,1]),
+                     cell=np.eye(3),corner=np.zeros(3))
+    payload = group(backend='rectilinear',fields=np.array(['W','T','V','u_W','u_T','u_V']),
+                    grids=group(all=measured),outside=group(value=np.zeros((3,6))))
+    analyzer = EnergyDensityAnalyzer('energy')
+    monkeypatch.setattr(QAanalyzer,'method_info',obj(nblocks_exclude=0))
+    analyzer.load_data_local(obj(energy=payload))
+    analyzer.analyze_local()
+    result=analyzer.grids.all.integral
+    assert result.W.mean == 3.
+    assert result.u_W.mean == 2.
+    assert result.T.mean == result.u_T.mean
+    assert result.V.mean == result.u_V.mean+11.
+    assert result.u_E.mean == result.u_T.mean+result.u_V.mean

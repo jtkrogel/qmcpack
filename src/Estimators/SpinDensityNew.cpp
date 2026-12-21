@@ -10,12 +10,23 @@
 
 namespace qmcplusplus
 {
+SpinDensityNew::SpinDensityNew(SpinDensityInput&& input, const ParticleSet& particles, DataLocality locality)
+    : SpinDensityNew(std::move(input), particles.getLattice(), particles.getSpeciesSet(), locality)
+{
+  if (particles.isSpinor())
+    throw UniformCommunicateError("SpinDensity: spinor wavefunctions are unsupported");
+}
+
 SpinDensityNew::SpinDensityNew(SpinDensityInput&& input, const Lattice& simulation,
                                const SpeciesSet& species, DataLocality locality)
     : OperatorEstBase(locality, input.get_name(), std::string(SpinDensityInput::type_tag)),
       input_(std::move(input)), species_(species), species_size_(getSpeciesSize(species)), grid_(input_, simulation),
-      full_data_size_(checkedDataSize(species, grid_)), sparse_limit_(full_data_size_ * sizeof(Real) / sizeof(Entry))
+      full_data_size_(input_.get_spin_resolved() ? checkedDataSize(species, grid_) + grid_.parameters().npoints : grid_.parameters().npoints), sparse_limit_(full_data_size_ * sizeof(Real) / sizeof(Entry))
 {
+  if (full_data_size_ > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+    throw UniformCommunicateError("SpinDensity: total and species data exceed supported output size");
+  if (input_.get_spin_resolved() && std::find(species_.speciesName.begin(), species_.speciesName.end(), "total") != species_.speciesName.end())
+    throw UniformCommunicateError("SpinDensity: species name total conflicts with the total output channel");
   if (input_.get_save_memory() && locality == DataLocality::crowd)
     data_locality_ = DataLocality::rank;
   if (data_locality_ != DataLocality::queue)
@@ -94,6 +105,8 @@ void SpinDensityNew::accumulate(const RefVector<MCPWalker>& walkers, const RefVe
     const auto weight = walkers[iw].get().Weight;
     if (weight == 0)
       continue;
+    if (particles.isSpinor())
+      throw std::runtime_error("SpinDensity: spinor wavefunctions are unsupported");
     if (particles.getTotalNum() != expected_particles)
       throw std::runtime_error("SpinDensity: particle population differs from configured species");
     if (particles.groups() != species_size_.size())
@@ -106,7 +119,11 @@ void SpinDensityNew::accumulate(const RefVector<MCPWalker>& walkers, const RefVe
     for (int species = 0; species < species_size_.size(); ++species)
       for (int i = 0; i < species_size_[species]; ++i, ++particle)
         if (const auto point = grid_.index(RectilinearGrid::Position(particles.R[particle]), bounds))
-          accumulateToData(species * voxels + *point, weight);
+        {
+          if (input_.get_spin_resolved())
+            accumulateToData(species * voxels + *point, weight);
+          accumulateToData((input_.get_spin_resolved() ? species_size_.size() * voxels : 0) + *point, weight);
+        }
   }
 }
 void SpinDensityNew::accumulateToData(std::size_t point, FullPrecRealType weight)
@@ -170,6 +187,8 @@ void SpinDensityNew::registerOperatorEstimator(hdf_archive& file)
   const auto& parameters = grid_.parameters();
   file.push(my_name_, true);
   writeMetadata(file, input_);
+  auto spin_treatment = input_.get_spin_treatment();
+  file.write(spin_treatment, "spin_treatment");
   auto lattice = grid_.lattice();
   auto corner = grid_.corner();
   auto dimensions = parameters.grid;
@@ -184,10 +203,13 @@ void SpinDensityNew::registerOperatorEstimator(hdf_archive& file)
   file.write(geometry_role, "geometry_role");
   file.write(species_size_, "species_populations");
   file.pop();
-  for (int species = 0; species < species_.size(); ++species)
+  for (int species = 0; species < (input_.get_spin_resolved() ? species_.size() : 0); ++species)
   {
     h5desc_.emplace_back(hdf_path(my_name_) / species_.getSpeciesName(species));
     h5desc_.back().set_dimensions({static_cast<int>(parameters.npoints)}, species * parameters.npoints);
   }
+  h5desc_.emplace_back(hdf_path(my_name_) / "total");
+  h5desc_.back().set_dimensions({static_cast<int>(parameters.npoints)},
+                              input_.get_spin_resolved() ? species_.size() * parameters.npoints : 0);
 }
 } // namespace qmcplusplus

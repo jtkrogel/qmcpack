@@ -494,11 +494,20 @@ class EnergyDensityAnalyzer(HDFAnalyzer):
         self.info.nblocks_exclude = nbe
         def summarize(values,shape=None):
             values = np.asarray(values)
-            if values.ndim < 2 or values.shape[-1] != 3 or len(values) <= nbe:
+            if values.ndim < 2 or values.shape[-1] < 3 or values.shape[-1] % 3 or len(values) <= nbe:
                 raise ValueError('invalid or empty rectilinear energy-density blocks')
             result = obj()
             fields = obj(W=values[...,0],T=values[...,1],V=values[...,2],
                          E=values[...,1]+values[...,2])
+            if values.shape[-1] > 3:
+                labels = np.asarray(self.metadata.fields).reshape(-1)
+                if len(labels) != values.shape[-1]:
+                    raise ValueError('energy-density field labels do not match data')
+                labels = [v.decode() if isinstance(v,bytes) else str(v) for v in labels]
+                for offset in range(3,len(labels),3):
+                    for field in range(3):
+                        fields[labels[offset+field]] = values[...,offset+field]
+                    fields[labels[offset].removesuffix('_W')+'_E'] = values[...,offset+1]+values[...,offset+2]
             for name,blocks in fields.items():
                 mean,variance,error,kappa = simstats(blocks[nbe:,...],dim=0)
                 if shape is not None:

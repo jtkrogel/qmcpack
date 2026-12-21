@@ -190,3 +190,30 @@ TEST_CASE("EstimatorManagerNew adhoc addVector operator", "[estimators]")
 }
 
 } // namespace qmcplusplus
+
+namespace qmcplusplus
+{
+TEST_CASE("Pool-based estimators validate measured particle context before construction", "[estimators][spin_contract]")
+{
+  auto& comm=*OHMMS::Controller;
+  auto pool=MinimalParticlePool::make_diamondC_1x1x1(comm);
+  auto& particles=*pool.getParticleSet("e");
+  RuntimeOptions options; TrialWaveFunction psi(options); QMCHamiltonian hamiltonian;
+  for (const bool energy : {false,true})
+  {
+    for (const bool wrong_target : {false,true})
+    {
+      const auto target=wrong_target ? "ion0" : "e";
+      const auto body=energy ? std::string("<estimator type='EnergyDensity' name='energy' dynamic='")+target+"'><parameter name='grid'>2 2 2</parameter></estimator>" :
+          std::string("<estimator type='StructureFactor' name='sk' target='")+target+"'><parameter name='kpoints'>0 0 0</parameter></estimator>";
+      Libxml2Document doc; REQUIRE(doc.parseFromString("<estimators>"+body+"</estimators>"));
+      EstimatorManagerInput input(doc.getRoot());
+      ParticleSet measured(particles); measured.setName("e");
+      if (!wrong_target) measured.setSpinor(true);
+      EstimatorManagerNew manager(hamiltonian,comm);
+      CHECK_THROWS_AS(manager.constructEstimators(std::move(input),measured,psi,hamiltonian,pool.getPool()),UniformCommunicateError);
+      CHECK(manager.getNumEstimators()==0);
+    }
+  }
+}
+}

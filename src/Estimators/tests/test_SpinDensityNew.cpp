@@ -300,7 +300,7 @@ TEST_CASE("SpinDensityNew::accumulate implicit grid follows simulation lattice",
 
   const auto& data = sdn.get_data();
   CHECK(data[0] == 2.0);
-  CHECK(std::accumulate(data.begin(), data.end(), 0.0) == 2.0);
+  CHECK(std::accumulate(data.begin(), data.end(), 0.0) == 4.0);
 }
 
 TEST_CASE("SpinDensityNew::accumulate partial cell", "[estimators]")
@@ -356,10 +356,10 @@ TEST_CASE("SpinDensityNew::accumulate partial cell", "[estimators]")
   const auto& crowd_data = crowd_sdn.get_data();
   CHECK(crowd_data[0] == 2.0);
   CHECK(crowd_data[4] == 2.0);
-  CHECK(std::accumulate(crowd_data.begin(), crowd_data.end(), 0.0) == 4.0);
+  CHECK(std::accumulate(crowd_data.begin(), crowd_data.end(), 0.0) == 8.0);
   CHECK(crowd_sdn.get_walkers_weight() == 5.0);
   crowd_sdn.normalize(1.0 / crowd_sdn.get_walkers_weight());
-  CHECK(std::accumulate(crowd_data.begin(), crowd_data.end(), 0.0) == Approx(0.8));
+  CHECK(std::accumulate(crowd_data.begin(), crowd_data.end(), 0.0) == Approx(1.6));
 }
 
 TEST_CASE("SpinDensityNew::accumulate custom cell remains Cartesian after simulation lattice change", "[estimators]")
@@ -405,7 +405,7 @@ TEST_CASE("SpinDensityNew::accumulate custom cell remains Cartesian after simula
   sdn.accumulate(ref_walkers, ref_psets, ref_wfns, ref_hams, rng);
   const auto& data = sdn.get_data();
   CHECK(data[4] == 1.0);
-  CHECK(std::accumulate(data.begin(), data.end(), 0.0) == 1.0);
+  CHECK(std::accumulate(data.begin(), data.end(), 0.0) == 2.0);
 }
 
 TEST_CASE("SpinDensityNew folds a commensurate supercell", "[estimators]")
@@ -460,7 +460,7 @@ TEST_CASE("SpinDensityNew folds a commensurate supercell", "[estimators]")
   const auto& data = sdn.get_data();
   CHECK(data[3] == Approx(5.0));
   CHECK(data[4] == Approx(5.0));
-  CHECK(std::accumulate(data.begin(), data.end(), 0.0) == Approx(10.0));
+  CHECK(std::accumulate(data.begin(), data.end(), 0.0) == Approx(20.0));
 
   std::vector<QMCT::PosType> reduced_positions;
   for (const ParticleSet& pset : psets)
@@ -475,7 +475,7 @@ TEST_CASE("SpinDensityNew folds a commensurate supercell", "[estimators]")
   sdn.accumulate(ref_walkers, ref_psets, ref_wfns, ref_hams, rng);
   CHECK(data[3] == Approx(10.0));
   CHECK(data[4] == Approx(10.0));
-  CHECK(std::accumulate(data.begin(), data.end(), 0.0) == Approx(20.0));
+  CHECK(std::accumulate(data.begin(), data.end(), 0.0) == Approx(40.0));
 }
 
 TEST_CASE("SpinDensityNew folds custom-cell boundaries", "[estimators]")
@@ -525,7 +525,7 @@ TEST_CASE("SpinDensityNew folds custom-cell boundaries", "[estimators]")
   const double on_or_above = double(psets.back().R[0][0]) >= 0.7 ? 1 : 0;
   CHECK(data[0] == on_or_above);
   CHECK(data[4] == 2 - on_or_above);
-  CHECK(std::accumulate(data.begin(), data.end(), 0.0) == 2.0);
+  CHECK(std::accumulate(data.begin(), data.end(), 0.0) == 4.0);
 }
 
 TEST_CASE("SpinDensityNew rejects invalid folding geometries", "[estimators]")
@@ -614,10 +614,10 @@ TEST_CASE("SpinDensityNew::accumulate open finite cell", "[estimators]")
   sdn.accumulate(ref_walkers, ref_psets, ref_wfns, ref_hams, rng);
   const auto& data = sdn.get_data();
   CHECK(data[7] == 2.0);
-  CHECK(std::accumulate(data.begin(), data.end(), 0.0) == 2.0);
+  CHECK(std::accumulate(data.begin(), data.end(), 0.0) == 4.0);
   CHECK(sdn.get_walkers_weight() == 2.0);
   sdn.normalize(1.0 / sdn.get_walkers_weight());
-  CHECK(std::accumulate(data.begin(), data.end(), 0.0) == 1.0);
+  CHECK(std::accumulate(data.begin(), data.end(), 0.0) == 2.0);
 }
 
 TEST_CASE("SpinDensityNew::collect(DataLocality::crowd)", "[estimators]")
@@ -791,7 +791,7 @@ TEST_CASE("SpinDensity sparse crowds preserve walker normalization and bound que
       rank.zero(refs);
       CHECK(rank.get_walkers_weight() == Approx(19));
       rank.normalize(1.0 / rank.get_walkers_weight());
-      CHECK(std::accumulate(rank.get_data().begin(), rank.get_data().end(), 0.0) == Approx(32.0 / 19));
+      CHECK(std::accumulate(rank.get_data().begin(), rank.get_data().end(), 0.0) == Approx(64.0 / 19));
       CHECK(crowd->get_walkers_weight() == 0);
       rank.zero();
     }
@@ -858,13 +858,17 @@ TEST_CASE("SpinDensity dense and bounded queues first growth and steady state", 
     particles.create({np / 2, np - np / 2});
     auto& species = particles.getSpeciesSet();
     species.addSpecies("u"); species.addSpecies("d");
-    std::vector<double> reference(2 * grid * grid * grid);
+    std::vector<double> reference(3 * grid * grid * grid);
     for (int p = 0; p < np; ++p)
     {
       const int ix = (7 * p + 1) % grid, iy = (3 * p + 2) % grid, iz = (5 * p + 3) % grid;
       particles.R[p] = {(ix + 0.5) / grid, (iy + 0.5) / grid, (iz + 0.5) / grid};
       if (p % 13 == 0) particles.R[p][0] = -0.25;
-      else reference[(p >= np / 2 ? grid * grid * grid : 0) + ix * grid * grid + iy * grid + iz] += 1;
+      else
+      {
+        reference[(p >= np / 2 ? grid * grid * grid : 0) + ix * grid * grid + iy * grid + iz] += 1;
+        reference[2 * grid * grid * grid + ix * grid * grid + iy * grid + iz] += 1;
+      }
     }
     particles.resetGroups();
     particles.update();
@@ -1332,3 +1336,36 @@ TEST_CASE("Exact diagonal fallback supports directed rounding modes", "[estimato
 }
 
 } // namespace qmcplusplus
+
+namespace qmcplusplus
+{
+TEST_CASE("SpinDensity total equals species sum and rejects spinor context", "[estimators][spin_contract]")
+{
+  const SimulationCell cell;
+  ParticleSet particles(cell);
+  particles.create({1, 2});
+  auto& species = particles.getSpeciesSet();
+  species.addSpecies("u"); species.addSpecies("d");
+  const int members = species.addAttribute("membersize");
+  species(members, 0) = 1; species(members, 1) = 2;
+  particles.R = {{.2,.2,.2},{.3,.3,.3},{.7,.7,.7}};
+  Libxml2Document doc;
+  for (const std::string mode : {"", " spin_resolved='yes'", " spin_resolved='no'"})
+  {
+    REQUIRE(doc.parseFromString("<estimator type='SpinDensity'" + mode + "><parameter name='grid'>1 1 1</parameter>"
+        "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>0 0 0</parameter></estimator>"));
+    SpinDensityNew estimator(SpinDensityInput(doc.getRoot()), particles);
+    OperatorEstBase::MCPWalker walker(3); walker.Weight = 2;
+    FakeRandom<QMCTraits::FullPrecRealType> rng;
+    estimator.accumulate({walker}, {particles}, {}, {}, rng);
+    estimator.normalize(.5);
+    const auto& values = estimator.get_data();
+    REQUIRE(values.size() == (mode == " spin_resolved='no'" ? 1 : 3));
+    CHECK(values.back() == 3);
+    if (values.size() == 3) CHECK(values[0] + values[1] == values[2]);
+    particles.setSpinor(true);
+    CHECK_THROWS_AS(SpinDensityNew(SpinDensityInput(doc.getRoot()), particles), UniformCommunicateError);
+    particles.setSpinor(false);
+  }
+}
+}

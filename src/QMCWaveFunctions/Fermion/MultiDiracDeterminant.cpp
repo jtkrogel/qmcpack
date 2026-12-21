@@ -317,11 +317,21 @@ void MultiDiracDeterminant::evaluateForWalkerMoveWithSpin(const ParticleSet& P, 
       it       = confgList[ReferenceDeterminant].occup.begin();
       for (size_t i = 0; i < NumPtcls; i++)
         psiV_temp[i] = dpsiM(iat, *(it++))[idim];
-      InverseUpdateByColumn(dpsiMinv, psiV_temp, workV1, workV2, iat, gradRatio[idim]);
+      // A derivative reference determinant can vanish while other CI derivatives
+      // remain finite. Linearity: det(drow + row) - det(row) = det(drow).
+      const bool zero_pivot = gradRatio[idim] == ValueType(0);
+      if (zero_pivot)
+        for (size_t i = 0; i < NumPtcls; ++i)
+          psiV_temp[i] += psiM(iat, confgList[ReferenceDeterminant].occup[i]);
+      const ValueType pivot = zero_pivot ? ValueType(1) : gradRatio[idim];
+      InverseUpdateByColumn(dpsiMinv, psiV_temp, workV1, workV2, iat, pivot);
       for (size_t i = 0; i < NumOrbitals; i++)
-        TpsiM(i, iat) = dpsiM(iat, i)[idim];
+        TpsiM(i, iat) = dpsiM(iat, i)[idim] + (zero_pivot ? psiM(iat, i) : ValueType(0));
       buildTableMatrix_calculateGradRatios(ReferenceDeterminant, dpsiMinv, TpsiM, *detData, *uniquePairs, *DetSigns,
-                                           gradRatio[idim], table_matrix, idim, iat, grads);
+                                           pivot, table_matrix, idim, iat, grads);
+      if (zero_pivot)
+        for (size_t det = 0; det < getNumDets(); ++det)
+          grads(det, iat)[idim] -= ratios_to_ref_[det];
     }
     dpsiMinv = psiMinv;
     it       = confgList[ReferenceDeterminant].occup.begin();
@@ -338,11 +348,21 @@ void MultiDiracDeterminant::evaluateForWalkerMoveWithSpin(const ParticleSet& P, 
     it       = confgList[ReferenceDeterminant].occup.begin();
     for (size_t i = 0; i < NumPtcls; i++)
       psiV_temp[i] = dspin_psiM(iat, *(it++));
-    InverseUpdateByColumn(dpsiMinv, psiV_temp, workV1, workV2, iat, spingradRatio);
+    const bool zero_spin_pivot = spingradRatio == ValueType(0);
+    if (zero_spin_pivot)
+    {
+      for (size_t i = 0; i < NumPtcls; ++i)
+        psiV_temp[i] += psiM(iat, confgList[ReferenceDeterminant].occup[i]);
+      spingrads(ReferenceDeterminant, iat) = ValueType(1);
+    }
+    InverseUpdateByColumn(dpsiMinv, psiV_temp, workV1, workV2, iat, zero_spin_pivot ? ValueType(1) : spingradRatio);
     for (size_t i = 0; i < NumOrbitals; i++)
-      TpsiM(i, iat) = dspin_psiM(iat, i);
+      TpsiM(i, iat) = dspin_psiM(iat, i) + (zero_spin_pivot ? psiM(iat, i) : ValueType(0));
     buildTableMatrix_calculateRatiosValueMatrixOneParticle(ReferenceDeterminant, dpsiMinv, TpsiM, *detData,
                                                            *uniquePairs, *DetSigns, table_matrix, iat, spingrads);
+    if (zero_spin_pivot)
+      for (size_t det = 0; det < getNumDets(); ++det)
+        spingrads(det, iat) -= ratios_to_ref_[det];
 
     // restore matrix
     for (size_t i = 0; i < NumOrbitals; i++)

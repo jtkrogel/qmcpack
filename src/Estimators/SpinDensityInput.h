@@ -13,6 +13,7 @@
 
 #include "Configuration.h"
 #include "InputSection.h"
+#include "SpinResolvedInput.h"
 #include "Containers/OhmmsPETE/TinyVector.h"
 
 namespace qmcplusplus
@@ -29,10 +30,14 @@ class SpinDensityNew;
  *  3. Hold the logic of calculating derived parameters.
  *
  */
-class SpinDensityInput
+class SpinDensityInput : public SpinResolvedInput
 {
 public:
-  void writeHDF(hdf_archive& file) const { input_section_.writeHDF(file); }
+  void writeHDF(hdf_archive& file) const
+  {
+    input_section_.recordEffective("spin_resolved", get_spin_resolved());
+    input_section_.writeHDF(file);
+  }
 
   static constexpr std::string_view type_tag{"SpinDensity"};
   using Real               = QMCTraits::FullPrecRealType;
@@ -48,10 +53,10 @@ public:
       // clang-format off
       section_name = type_tag;
       section_name_alternates = {"measurement_grid"};
-      attributes   = {"name", "report", "save_memory"};
-      parameters   = {"dr", "grid", "corner", "center", "cell", "folding"};
+      attributes   = {"spin_resolved", "name", "report", "save_memory"};
+      parameters   = {"spin_resolved", "dr", "grid", "corner", "center", "cell", "folding"};
       strings      = {"name"};
-      bools        = {"report", "save_memory", "folding"};
+      bools        = {"spin_resolved", "report", "save_memory", "folding"};
       positions    = {"dr", "grid", "corner", "center"};
       multi_reals  = {"cell"};
       // clang-format on

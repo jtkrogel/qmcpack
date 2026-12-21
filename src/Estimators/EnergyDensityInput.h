@@ -13,6 +13,7 @@
 #define QMCPLUSPLUS_ENERGY_DENSITY_INPUT_H
 
 #include "InputSection.h"
+#include "SpinResolvedInput.h"
 #include "ReferencePointsInput.h"
 #include "SpaceGridInput.h"
 #include "SpinDensityInput.h"
@@ -34,7 +35,7 @@ class NESpaceGrid;
 
 /** Native representation for DensityMatrices1B Estimator's inputs
  */
-class EnergyDensityInput
+class EnergyDensityInput : public SpinResolvedInput
 {
 public:
   void writeHDF(hdf_archive& file) const
@@ -42,6 +43,7 @@ public:
     if (input_section_.has("grid") && !measurement_grids_.empty())
       input_section_.recordEffective("grid", measurement_grids_.front().get_grid());
     if (!usesDirectGrids()) input_section_.recordEffective("reference_points", ref_points_input_);
+    input_section_.recordEffective("spin_resolved", get_spin_resolved());
     input_section_.writeHDF(file);
   }
 
@@ -54,10 +56,10 @@ public:
     EnergyDensityInputSection()
     {
       section_name = type_tag;
-      attributes   = {"name", "dynamic", "static", "ion_points"};
-      parameters   = {"reference_points", "spacegrid", "measurement_grid", "grid", "dr", "cell", "corner", "center", "folding"};
+      attributes   = {"spin_resolved", "name", "dynamic", "static", "ion_points"};
+      parameters   = {"spin_resolved", "reference_points", "spacegrid", "measurement_grid", "grid", "dr", "cell", "corner", "center", "folding"};
       strings      = {"name", "dynamic", "static"};
-      bools        = {"ion_points", "folding"};
+      bools        = {"spin_resolved", "ion_points", "folding"};
       positions    = {"grid", "dr", "corner", "center"};
       multi_reals  = {"cell"};
       delegates    = {"reference_points", "spacegrid", "measurement_grid"};

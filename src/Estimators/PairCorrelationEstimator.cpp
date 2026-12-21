@@ -60,6 +60,8 @@ void PairCorrelationEstimator::validateLayout(const ParticleSet& particles, cons
 void PairCorrelationEstimator::validateParticles(const ParticleSet& particles) const
 {
   validateLayout(particles, target_layout_);
+  if (particles.isSpinor() != input_.is_automatic_spinor())
+    throw std::runtime_error("PairCorrelation: measured spinor context changed");
   for (int d = 0; d < OHMMS_DIM; ++d)
   {
     if (particles.getLattice().BoxBConds[d] != lattice_.BoxBConds[d])
@@ -93,6 +95,7 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
       target_layout_(layout(elecs)), lattice_(elecs.getLattice())
 {
   setParticleContext(elecs.isSpinor());
+  input_.resolveSpin(elecs.isSpinor(), "PairCorrelation");
   num_species_ = elecs.groups();
   n_vec_.resize(num_species_, 0);
   for (int i = 0; i < num_species_; i++)
@@ -157,15 +160,24 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
   for (int i = 0; i < num_species_; ++i)
     for (int j = 0; j < num_species_; ++j)
       pair_ids_[i * num_species_ + j] = gen_pair_id(i, j, num_species_);
+  if (input_.get_spin_resolved())
   for (int i = 0; i < num_species_; ++i)
     for (int j = i; j < num_species_; ++j)
     {
       gof_r_prefix_.push_back("gofr_" + elecs.getName() + "_" + std::to_string(i) + "_" + std::to_string(j));
-      pair_counts_.push_back(i == j ? n_vec_[i] * (n_vec_[i] - 1) / 2 : n_vec_[i] * n_vec_[j]);
+      pair_counts_.push_back(i == j ? Real(n_vec_[i]) * (n_vec_[i] - 1) / 2 : Real(n_vec_[i]) * n_vec_[j]);
       channels_.push_back({target_layout_.name, target_layout_.name,
           target_layout_.species[i], target_layout_.species[j],
           target_layout_.populations[i], target_layout_.populations[j]});
     }
+
+  else
+  {
+    std::fill(pair_ids_.begin(), pair_ids_.end(), 0);
+    gof_r_prefix_.push_back("gofr_" + elecs.getName() + "_total");
+    pair_counts_.push_back(Real(n_e_) * (n_e_ - 1) / 2);
+    channels_.push_back({target_layout_.name, target_layout_.name, "all", "all", n_e_, n_e_});
+  }
 
   // Preserve actual distance-table IDs, including when the AA table is not table zero.
   std::set<int> others_sorted;
@@ -201,10 +213,18 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
                            n_e_, source.groupsize(group)});
     }
   }
+  // A resolved total is a population-weighted aggregate of normalized AA
+  // channels; it needs no duplicate per-pair accumulation or reduction data.
+  if (input_.get_spin_resolved())
+  {
+    gof_r_prefix_.push_back("gofr_" + elecs.getName() + "_total");
+    pair_counts_.push_back(Real(n_e_) * (n_e_ - 1) / 2);
+    channels_.push_back({target_layout_.name, target_layout_.name, "all", "all", n_e_, n_e_});
+  }
   const std::size_t channels = gof_r_prefix_.size();
   if (channels > static_cast<size_t>(std::numeric_limits<int>::max()) / num_bins_)
     throw UniformCommunicateError("PairCorrelation: requested histogram is too large");
-  data_.resize(num_bins_ * channels);
+  data_.resize(num_bins_ * (channels - (input_.get_spin_resolved() ? 1 : 0)));
   output_buffer_.resize(num_bins_);
   append_positions_.resize(channels, 0);
   // Set normalization based on updated parameters & report status
@@ -305,6 +325,8 @@ void PairCorrelationEstimator::registerOperatorEstimator(hdf_archive& file)
   std::fill(append_positions_.begin(), append_positions_.end(), 0);
   file.push(hdf_path{my_name_});
   writeMetadata(file, input_);
+  auto spin_treatment = input_.get_spin_treatment();
+  file.write(spin_treatment, "spin_treatment");
   std::vector<Real> edges(num_bins_ + 1);
   for (int i = 0; i <= num_bins_; ++i)
     edges[i] = i == num_bins_ ? rmax_ : i * delta_;
@@ -342,7 +364,16 @@ void PairCorrelationEstimator::write(hdf_archive& file)
   for (std::size_t channel = 0; channel < gof_r_prefix_.size(); ++channel)
   {
     file.push(gof_r_prefix_[channel]);
-    std::copy_n(data_.begin() + channel * num_bins_, num_bins_, output_buffer_.begin());
+    if (input_.get_spin_resolved() && channel + 1 == gof_r_prefix_.size())
+    {
+      std::fill(output_buffer_.begin(), output_buffer_.end(), 0);
+      if (pair_counts_[channel] > 0)
+        for (int pair = 0; pair < num_species_ * (num_species_ + 1) / 2; ++pair)
+          for (int bin = 0; bin < num_bins_; ++bin)
+            output_buffer_[bin] += data_[pair * num_bins_ + bin] * pair_counts_[pair] / pair_counts_[channel];
+    }
+    else
+      std::copy_n(data_.begin() + channel * num_bins_, num_bins_, output_buffer_.begin());
     append_positions_[channel] = file.append(output_buffer_, "values", append_positions_[channel]);
     file.pop();
   }

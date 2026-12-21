@@ -18,11 +18,11 @@ MomentumDistributionInput::MomentumDistributionInput(xmlNodePtr cur)
 {
   // This results in checkParticularValidity being called on MomentumDistributionInput
   input_section_.readXML(cur);
+  readSpinResolved(input_section_);
 
   auto setIfInInput = [&](auto& var, const std::string& tag) -> bool { return input_section_.setIfInInput(var, tag); };
   setIfInInput(name_, "name");
   setIfInInput(samples_, "samples");
-  setIfInInput(spin_resolved_, "spin_resolved");
   setIfInInput(kmax_, "kmax");
   setIfInInput(kmax0_, "kmax0");
   setIfInInput(kmax1_, "kmax1");

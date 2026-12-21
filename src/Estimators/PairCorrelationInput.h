@@ -12,16 +12,21 @@
 #define QMCPLUSPLUS_PAIRCORRELATIONINPUT_H
 
 #include "InputSection.h"
+#include "SpinResolvedInput.h"
 
 namespace qmcplusplus
 {
 
 class PairCorrelationEstimator;
 
-class PairCorrelationInput
+class PairCorrelationInput : public SpinResolvedInput
 {
 public:
-  void writeHDF(hdf_archive& file) const { input_section_.writeHDF(file); }
+  void writeHDF(hdf_archive& file) const
+  {
+    input_section_.recordEffective("spin_resolved", get_spin_resolved());
+    input_section_.writeHDF(file);
+  }
 
   using Consumer = PairCorrelationEstimator;
   using Real     = QMCTraits::FullPrecRealType;
@@ -34,7 +39,9 @@ public:
     {
       section_name            = type_tag;
       section_name_alternates = {"gofr"};
-      attributes              = {"name", "num_bin", "rmax", "dr", "sources"};
+      attributes              = {"spin_resolved", "name", "num_bin", "rmax", "dr", "sources"};
+      parameters = {"spin_resolved"};
+      bools = {"spin_resolved"};
       strings                 = {"name"};
       multi_strings           = {"sources"};
       reals                   = {"dr", "rmax"};

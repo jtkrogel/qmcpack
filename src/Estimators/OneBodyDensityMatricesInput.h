@@ -14,6 +14,7 @@
 
 #include "Configuration.h"
 #include "InputSection.h"
+#include "SpinResolvedInput.h"
 #include <map>
 
 namespace qmcplusplus
@@ -29,10 +30,14 @@ std::any makeDensityMatrixBasisInput(xmlNodePtr node, std::string& value_label);
 
 /** Native representation for DensityMatrices1B Estimator's inputs
  */
-class OneBodyDensityMatricesInput
+class OneBodyDensityMatricesInput : public SpinResolvedInput
 {
 public:
-  void writeHDF(hdf_archive& file) const { input_section_.writeHDF(file); }
+  void writeHDF(hdf_archive& file) const
+  {
+    input_section_.recordEffective("spin_resolved", get_spin_resolved());
+    input_section_.writeHDF(file);
+  }
 
   static constexpr std::string_view type_tag{"OneBodyDensityMatrices"};
   using Consumer = OneBodyDensityMatrices;
@@ -76,11 +81,11 @@ public:
     {
       // clang-format off
       section_name  = "OneBodyDensityMatrices";
-      attributes    = {"name"};
-      parameters    = {"basis", "integrator", "evaluator", "scale",
+      attributes    = {"spin_resolved", "name"};
+      parameters    = {"spin_resolved", "basis", "integrator", "evaluator", "scale",
                        "corner", "center", "points", "samples", "warmup", "timestep",
                        "use_drift", "acceptance_ratio", "rstats", "normalized", "volume_normed", "normalization_points"};
-      bools         = {"use_drift", "normalized", "volume_normed", "rstats", "acceptance_ratio"};
+      bools         = {"spin_resolved", "use_drift", "normalized", "volume_normed", "rstats", "acceptance_ratio"};
       enums         = {"integrator", "evaluator"};
       strings       = {"name"};
       multi_strings = {"basis"};
