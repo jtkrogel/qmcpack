@@ -85,3 +85,32 @@ legacy total `D/T/V/E/P` quantities and exposes the labeled electron-species
 three native columns. Grid means and standard errors both divide by the domain
 volume. Use `integrate_data` when summing cells so block covariance is retained;
 `integrate` combines cell errors under its independence approximation.
+
+The matrix now runs `make_legacy_collinear.py`, `analyze_legacy_energy.py` and
+`check_legacy_energy_reader.py` for both seeds in every configuration. This is
+an actual open Coulomb calculation with two collinear electron species, eight
+spherical cells, separate ions and nonzero outside contributions. The direct
+collinear reader check covers all omitted/yes/no instances. Setup negatives use
+the same rank and thread configuration as that profile's positive runs.
+MPI application and mode-test ranks explicitly receive the inherited CPU mask
+through `taskset`; the launch records retain that command and the build flags.
+
+The 0.01 Ha exact harmonic-shell **block** guard remains strict. The CI analyzer
+records every block history, mean/error, arithmetic precision and guard result
+before returning failure. `run_ci_matrix.py --record-mixed-conditioning` can
+finish the other cases after a mixed-precision block-guard failure only when
+all overlap/pair references and the unchanged mean-energy guard pass. Such a
+case is retained as a failed diagnostic, not a strict pass. The configuration
+matrix records completion separately from strict success and exits nonzero after
+all profiles if any conditioning limit remains.
+
+An observed two-electron mixed/OMP case has one VMC block at 25.012791081 Ha,
+versus the exact 25 Ha. Its mean is 25.000101481 +/- 0.000099919 Ha; all four
+overlap/pair histories pass. An unchanged-input reproduction and an independent
+analytic state trace identify a reference condition number about 1.006e7 while
+the full CI amplitude stays finite. This reaches float matrix precision's
+conditioning limit. Fresh evaluations reproduce accuracy loss, so it is not an
+accumulated-update defect. The native algorithms and the block guard are retained;
+this limitation is reported explicitly rather than introducing another algorithm
+or derivative mode. Full-precision table/precomputed state checks are much more
+accurate; adjoint gradients also lose accuracy at the same extreme reference.
