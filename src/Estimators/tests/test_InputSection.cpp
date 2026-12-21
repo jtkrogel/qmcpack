@@ -824,7 +824,7 @@ TEST_CASE("All public batched estimator inputs produce typed snapshots", "[estim
   const std::vector<std::string> inputs{
     R"(<estimator type="SpinDensity" name="density"><parameter name="grid">2 3 4</parameter></estimator>)",
     R"(<estimator type="MagnetizationDensity" name="mag"><parameter name="grid">2 3 4</parameter></estimator>)",
-    R"(<estimator type="StructureFactor" name="structure"/>)",
+    R"(<estimator type="StructureFactor" name="structure"><parameter name="kpoints">0 0 0 1 0 0</parameter></estimator>)",
     R"(<estimator type="MomentumDistribution" name="momentum"/>)",
     R"(<estimator type="PairCorrelation" name="pairs"/>)",
     R"(<estimator type="OneBodyDensityMatrices" name="rdm"><parameter name="basis">a</parameter></estimator>)",
@@ -863,6 +863,11 @@ TEST_CASE("All public batched estimator inputs produce typed snapshots", "[estim
         {
           archive.read(flag, "spin_resolved");
           CHECK(flag == input.get_spin_resolved());
+          Matrix<int> points;
+          REQUIRE(archive.readEntry(points, "kpoints"));
+          CHECK(points.rows() == 2);
+          CHECK(points.cols() == OHMMS_DIM);
+          CHECK(points(1, 0) == 1);
         }
         else if constexpr (std::is_same_v<T, PairCorrelationInput>)
         {
