@@ -23,7 +23,7 @@ def replace(f, name, value):
     f[name] = value
 
 
-def generate(source, out, real=False, polarized=False, spinor=False, different_species=False):
+def generate(source, out, real=False, polarized=False, spinor=False, different_species=False, mixed=False):
     out.mkdir(parents=True, exist_ok=True)
     L = 6.0
     alpha = 0.35
@@ -89,6 +89,8 @@ def generate(source, out, real=False, polarized=False, spinor=False, different_s
                 replace(f, b + 'basisGroup0/radfunctions/DataRad0/exponent', [alpha])
                 replace(f, b + 'basisGroup0/radfunctions/DataRad0/contraction', [1.])
             collection = f'''<sposet_collection type="MolecularOrbital" source="ion0" href="orbitals.h5" twist="{' '.join(map(str, cart_twist))}" PBCimages="2 2 2" transform="yes"><sposet name="spo" size="1"><occupation mode="ground"/><coefficient size="1" spindataset="0"/></sposet></sposet_collection>'''
+        if mixed:
+            collection = collection.replace('precision="double"', 'precision="float"')
         xml = f'''<simulation>
 <project id="phase" series="0"><parameter name="driver_version">batch</parameter></project>
 <random seed="{seed}"/>
@@ -110,7 +112,7 @@ def generate(source, out, real=False, polarized=False, spinor=False, different_s
             xml = xml.replace('<particleset name="e" random="yes">', '<particleset name="e" random="yes" spinor="yes">')
             xml = xml.replace(' spin_resolved="yes"', '')
         (dest / 'input.xml').write_text(xml)
-        (dest / 'reference.json').write_text(json.dumps(dict(family=family, twist=twist.tolist(), L=L, alpha=alpha, seed=seed, real=real, spinor=spinor, different_species=different_species, populations=[1] if polarized or spinor else [1, 1]),indent=2))
+        (dest / 'reference.json').write_text(json.dumps(dict(family=family, twist=twist.tolist(), L=L, alpha=alpha, seed=seed, real=real, spinor=spinor, different_species=different_species, spline_precision="float" if mixed else "double", populations=[1] if polarized or spinor else [1, 1]),indent=2))
 
 
 def block_stats(x):
@@ -217,8 +219,8 @@ def analyze(out):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest='action', required=True)
-    g = sub.add_parser('generate'); g.add_argument('source',type=Path); g.add_argument('out',type=Path); g.add_argument('--real',action='store_true'); g.add_argument('--polarized',action='store_true'); g.add_argument('--spinor',action='store_true'); g.add_argument('--different-species',action='store_true')
+    g = sub.add_parser('generate'); g.add_argument('source',type=Path); g.add_argument('out',type=Path); g.add_argument('--real',action='store_true'); g.add_argument('--polarized',action='store_true'); g.add_argument('--spinor',action='store_true'); g.add_argument('--different-species',action='store_true'); g.add_argument('--mixed',action='store_true')
     a = sub.add_parser('analyze'); a.add_argument('out',type=Path)
     args = p.parse_args()
-    if args.action == 'generate': generate(args.source,args.out,args.real,args.polarized,args.spinor,args.different_species)
+    if args.action == 'generate': generate(args.source,args.out,args.real,args.polarized,args.spinor,args.different_species,args.mixed)
     else: analyze(args.out)
