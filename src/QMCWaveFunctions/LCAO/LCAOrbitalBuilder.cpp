@@ -142,6 +142,21 @@ LCAOrbitalBuilder::LCAOrbitalBuilder(ParticleSet& els, ParticleSet& ions, Commun
   //Evaluate the Phase factor. Equals 1 for OBC.
   EvalPeriodicImagePhaseFactors(SuperTwist, PeriodicImagePhaseFactors, PeriodicImageDisplacements);
 
+  // The periodic basis uses exp(+i SuperTwist.T), with SuperTwist in
+  // Cartesian inverse-Bohr units. Estimators consume the corresponding
+  // reduced boundary twist from ParticleSet (k = G + twist).
+  if (targetPtcl.getLattice().SuperCellEnum != SUPERCELL_OPEN)
+  {
+    PosType reduced_twist;
+    for (int d = 0; d < OHMMS_DIM; ++d)
+    {
+      reduced_twist[d] = 0;
+      for (int j = 0; j < OHMMS_DIM; ++j)
+        reduced_twist[d] += targetPtcl.getLattice().R(d, j) * SuperTwist[j] / (2 * M_PI);
+    }
+    targetPtcl.setTwist(reduced_twist);
+  }
+
 
   // no need to wait but load the basis set
   processChildren(cur, [&](const std::string& cname, const xmlNodePtr element) {

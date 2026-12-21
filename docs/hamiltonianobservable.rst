@@ -1609,6 +1609,16 @@ loading. Multiple instances require an explicit name. Species blocks are loaded
 with their names (``up/down`` map to ``u/d``); ``pol`` is formed from the blockwise
 ``u-d`` difference so its error retains covariance.
 
+Production-orbital phase validation is available in
+``tests/estimator/momentum_phase_validation.py``. Its generated CPU inputs use
+known HEG and spline plane-wave occupations and the analytic Fourier transform
+of a periodic Gaussian. Nonzero asymmetric twists, independent seeds, block
+errors, empty momentum channels, physical labels, and Nexus reader output are
+checked independently of the estimator's contraction kernels. The script also
+supports real Gamma states, full polarization, and complex spline spinors.
+A finite momentum cutoff need not contain all occupation weight; its sum must
+not be identified with particle number without a complete reference.
+
 Batched magnetization density
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
