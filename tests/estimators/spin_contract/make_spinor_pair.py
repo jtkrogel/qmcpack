@@ -7,7 +7,7 @@ import numpy as np,h5py
 from scipy.special import erf
 from make_spinor_ci import *
 # Invoke as make_spinor_pair.py DIR --blocks N --seed S (same CLI as CI generator).
-r=E.parse(a.directory/'input.xml').getroot();sysnode=r.find('qmcsystem');electron=sysnode.find("particleset[@name='e']/group");electron.set('size','2');electron.find("attrib[@name='position']").text='0.2 0.1 -0.1 -0.2 -0.1 0.3';electron.find("attrib[@name='spins']").text='.37 1.8'
+r=E.parse(a.directory/'input.xml').getroot();sysnode=r.find('qmcsystem');electron=sysnode.find("particleset[@name='e']/group");electron.set('size','2');electron.find("attrib[@name='position']").text='4.2 4.1 3.9 3.8 3.9 4.3';electron.find("attrib[@name='spins']").text='.37 1.8'
 w=sysnode.find('wavefunction');ds=w.find('determinantset');ds.remove(ds.find('multideterminant'));sl=E.SubElement(ds,'slaterdeterminant');E.SubElement(sl,'determinant',sposet='myspo')
 es=sysnode.find('estimators');es.remove(es.find("estimator[@type='SelfHealingOverlap']"));pair=es.find("estimator[@type='PairCorrelation']");pair.set('num_bin','16');pair.set('rmax','2');h=sysnode.find('hamiltonian');E.SubElement(h,'pairpot',type='coulomb',name='ElecElec',source='e',target='e')
 # VMC reference is trial-density exact; DMC changes the spatial state and is excluded.

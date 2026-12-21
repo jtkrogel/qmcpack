@@ -636,3 +636,32 @@ TEST_CASE("Open Coulomb listener resources preserve scalar and ionic pair shares
   }
 }
 }
+
+namespace qmcplusplus
+{
+TEST_CASE("Resolved compatibility energy grids preserve species and outside allocation", "[estimators][spin_contract][energy_direct]")
+{
+  for (const bool point_ions : {false,true})
+  {
+    auto pool=energyPool(); auto& particles=*pool.getParticleSet("e");
+    particles.getSpeciesSet().addSpecies("d"); particles.create({1,1});
+    particles.R={{.25,.2,.2},{.75,.2,.2}};
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString(std::string(testing::EnergyDensityInputs::getXml(testing::EnergyDensityInputs::valid::CELL))));
+    xmlSetProp(doc.getRoot(),BAD_CAST "spin_resolved",BAD_CAST "yes");
+    xmlSetProp(doc.getRoot(),BAD_CAST "ion_points",BAD_CAST (point_ions ? "yes" : "no"));
+    NEEnergyDensityEstimator estimator(EnergyDensityInput(doc.getRoot()),pool.getPool());
+    Access::kinetic(estimator,0,{2,3}); Access::potential(estimator,0,{5,7}); Access::ionPotential(estimator,0,{11});
+    OperatorEstBase::MCPWalker walker(2); FakeRandom<QMCTraits::FullPrecRealType> rng;
+    estimator.accumulate({walker},{particles},{},{},rng);
+    auto grids=estimator.getSpaceGrids(); REQUIRE(grids.size()==1);
+    std::array<double,9> sum{};
+    const auto& values=grids[0].get().getDataVector();
+    for (size_t i=0;i<values.size();++i) sum[i%9]+=values[i];
+    for (int field=0;field<9;++field) sum[field]+=Access::outside(estimator)[field];
+    const std::array<double,9> expected{{point_ions ? 2.0 : 3.0,5,point_ions ? 12.0 : 23.0,1,2,5,1,3,7}};
+    for (int field=0;field<9;++field) CHECK(sum[field]==Approx(expected[field]));
+    if (point_ions) CHECK(Access::ions(estimator)(0,2)==11);
+  }
+}
+}

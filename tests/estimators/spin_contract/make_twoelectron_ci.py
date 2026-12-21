@@ -3,11 +3,11 @@
 import json,math
 import h5py,numpy as np
 from make_spinor_ci import *
-r=E.parse(a.directory/'input.xml').getroot();system=r.find('qmcsystem');g=system.find("particleset[@name='e']/group");g.set('size','2');g.find("attrib[@name='position']").text='.2 .1 -.1 -.2 .3 .2';g.find("attrib[@name='spins']").text='.37 1.8';system.find('.//sposet').set('size','4');detlist=system.find('.//detlist');detlist.set('ne0','2');detlist.set('nstates','4')
+r=E.parse(a.directory/'input.xml').getroot();system=r.find('qmcsystem');g=system.find("particleset[@name='e']/group");g.set('size','2');g.find("attrib[@name='position']").text='4.2 4.1 3.9 3.8 4.3 4.2';g.find("attrib[@name='spins']").text='.37 1.8';system.find('.//sposet').set('size','4');detlist=system.find('.//detlist');detlist.set('ne0','2');detlist.set('nstates','4')
 for ci,occupation in zip(detlist,['1100','0011']):ci.set('occ0',occupation)
 h=system.find('hamiltonian')
 for term in list(h):h.remove(term)
-E.SubElement(h,'extpot',type='harmonic_ext',mass='1',frequency='5',center='0 0 0')
+E.SubElement(h,'extpot',type='harmonic_ext',mass='1',frequency='5',center='4 4 4')
 es=system.find('estimators')
 for estimator in list(es):
  if estimator.get('type')!='SelfHealingOverlap':es.remove(estimator)

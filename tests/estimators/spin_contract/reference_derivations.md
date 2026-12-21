@@ -55,3 +55,15 @@ scalar block energies against 25 as well as the measured overlap histories.
 EnergyDensity is excluded from this fixture because the existing harmonic
 operator does not supply its batched per-particle listener; no new Hamiltonian
 listener or wavefunction mode is introduced for this validation.
+
+Coordinates and open-cell execution check
+----------------------------------------
+All production Gaussian fixtures place the orbital/ionic center at (4,4,4) in
+an explicit [0,8]^3 simulation cell; formulas above use coordinates relative
+to that center. ParticleSet's checked moves enforce explicitly defined open
+cell bounds. Putting a Gaussian p shell at the cell corner therefore samples
+an octant and invalidates full-space orbital orthogonality, even while its
+local oscillator energy remains 25 everywhere. The retained corner/no-drift
+diagnostics demonstrate this failure; the centered runs restore the independent
+references. The centered Gaussian density has exp(-80) suppression at cell
+faces, negligible for the recorded statistical uncertainties.
