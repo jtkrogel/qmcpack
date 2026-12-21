@@ -669,3 +669,165 @@ TEST_CASE("MomentumDistribution selects per-particle ratios for CI components", 
       CHECK(estimator.get_data()[k] == Approx(1.25));
 }
 } // namespace qmcplusplus
+
+namespace qmcplusplus
+{
+// Uses production builders and Slater determinants. An optional generated fixture
+// also exercises spline/LCAO orbital files (see tests/estimator/momentum_phase_validation.py).
+TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][momentum_production]")
+{
+  Communicate& comm(*OHMMS::Controller);
+  ProjectData project;
+  Libxml2Document doc;
+  const char* fixture = std::getenv("QMC_MOMENTUM_PHASE_FIXTURE");
+  if (fixture)
+    REQUIRE(doc.parse(fixture));
+  else
+    REQUIRE(doc.parseFromString(R"(<simulation><qmcsystem>
+      <simulationcell><parameter name="lattice">6 0 0 0 6 0 0 0 6</parameter>
+      <parameter name="bconds">p p p</parameter></simulationcell>
+      <particleset name="e"><group name="u" size="1"><parameter name="mass">1</parameter></group>
+      <group name="d" size="1"><parameter name="mass">1</parameter></group></particleset>
+      <wavefunction name="psi0" target="e"><sposet_collection type="heg">
+      <sposet name="spo" size="1"/></sposet_collection><determinantset><slaterdeterminant>
+      <determinant group="u" sposet="spo"/><determinant group="d" sposet="spo"/>
+      </slaterdeterminant></determinantset></wavefunction></qmcsystem></simulation>)"));
+  auto* system = xmlFirstElementChild(doc.getRoot());
+  while (system && std::string(reinterpret_cast<const char*>(system->name)) != "qmcsystem")
+    system = xmlNextElementSibling(system);
+  REQUIRE(system);
+  ParticleSetPool particles_pool(comm);
+  WaveFunctionPool wavefunctions(project.getRuntimeOptions(), particles_pool, comm);
+  for (auto* node = xmlFirstElementChild(system); node; node = xmlNextElementSibling(node))
+  {
+    const std::string tag(reinterpret_cast<const char*>(node->name));
+    if (tag == "simulationcell") particles_pool.readSimulationCellXML(node);
+    if (tag == "particleset") REQUIRE(particles_pool.put(node));
+    if (tag == "wavefunction")
+    {
+#ifdef QMC_COMPLEX
+      if (!fixture)
+        xmlSetProp(xmlFirstElementChild(xmlFirstElementChild(node)), BAD_CAST "twist", BAD_CAST "0.19 -0.27 0.11");
+#endif
+      REQUIRE(wavefunctions.put(node));
+    }
+  }
+  auto& particles = *particles_pool.getParticleSet("e");
+  auto& psi = wavefunctions.getWaveFunction("psi0").value().get();
+  auto& spo = const_cast<SPOSet&>(psi.getSPOSet("spo"));
+  REQUIRE(spo.getOrbitalSetSize() == 1);
+  particles.R[0] = {RealType(0.37), RealType(0.61), RealType(0.93)};
+  particles.R[1] = {RealType(1.17), RealType(2.31), RealType(3.13)};
+  particles.update();
+  psi.evaluateLog(particles);
+  SPOSet::ValueVector old(1), moved(1), translated(1);
+  spo.evaluateValue(particles, 0, old);
+  const auto shift = particles.getLattice().toCart(PosType{1, -1, 0});
+  const PosType target = particles.R[0] + shift;
+  particles.makeMove(0, shift);
+  spo.evaluateValue(particles, 0, translated);
+  const auto boundary_ratio = translated[0] / old[0];
+  const char* family_env = std::getenv("QMC_MOMENTUM_PHASE_REFERENCE");
+  const std::string family = family_env ? family_env : "heg";
+  PosType reference_twist{};
+#ifdef QMC_COMPLEX
+  reference_twist = {RealType(0.19), RealType(-0.27), RealType(0.11)};
+  if (fixture)
+  {
+    const char* sign_env = std::getenv("QMC_MOMENTUM_PHASE_TWIST_SIGN");
+    REQUIRE(sign_env);
+    const double sign = std::stod(sign_env);
+    reference_twist = {RealType(sign * 0.19), RealType(sign * -0.27), RealType(sign * 0.11)};
+  }
+#endif
+  for (int d = 0; d < 3; ++d)
+    CHECK(particles.getTwist()[d] == Approx(reference_twist[d]).margin(2e-6));
+  const auto reference_orbital = [&](const PosType& r) {
+    const auto t = particles.getLattice().k_cart(reference_twist);
+    if (family == "gaussian")
+    {
+      std::complex<double> value{};
+      for (int x = -4; x <= 4; ++x)
+        for (int y = -4; y <= 4; ++y)
+          for (int z = -4; z <= 4; ++z)
+          {
+            const PosType image{RealType(6*x), RealType(6*y), RealType(6*z)};
+            const auto delta = r - image;
+            value += std::polar(std::exp(-0.35 * double(dot(delta, delta))), double(dot(t, image)));
+          }
+      return value;
+    }
+    PosType q = t;
+    if (family == "spline") q += PosType{RealType(2*M_PI/6), 0, RealType(-2*M_PI/6)};
+#ifdef QMC_COMPLEX
+    return std::polar(1.0, double(dot(q, r)));
+#else
+    return std::complex<double>(std::cos(double(dot(q, r))), 0);
+#endif
+  };
+  const auto phase = dot(particles.getLattice().k_cart(reference_twist), shift);
+  const auto expected_boundary = std::polar(1.0, double(phase));
+  const double tolerance = std::is_same_v<RealType, float> ? 3e-4 : 2e-6;
+  CHECK(std::abs(std::complex<double>(boundary_ratio) - expected_boundary) < tolerance);
+  particles.rejectMove(0);
+  std::cout << std::setprecision(15) << "PRODUCTION_PHASE," << spo.getClassName() << ",twist," << particles.getTwist()
+            << ",r," << particles.R[0] << ",phi," << old[0] << ",translated_phi," << translated[0]
+            << ",ratio," << boundary_ratio << ",expected," << expected_boundary << '\n';
+  const PosType sample{RealType(4.91), RealType(0.27), RealType(5.73)}; // deliberately crosses periodic faces
+  std::vector<QMCTraits::ValueType> all_ratios(2);
+  particles.makeVirtualMoves(sample);
+  psi.evaluateRatiosAlltoOne(particles, all_ratios);
+  for (int p = 0; p < 2; ++p)
+  {
+    psi.prepareGroup(particles, particles.GroupID[p]);
+    spo.evaluateValue(particles, p, old);
+    particles.makeMove(p, sample - particles.R[p]);
+    spo.evaluateValue(particles, p, moved);
+    const auto individual = psi.calcRatio(particles, p);
+    const auto analytic_ratio = reference_orbital(sample) / reference_orbital(particles.R[p]);
+    CHECK(std::abs(std::complex<double>(individual) - analytic_ratio) < tolerance);
+    CHECK(std::abs(std::complex<double>(individual) - std::complex<double>(all_ratios[p])) < tolerance);
+    CHECK(std::abs(std::complex<double>(individual) - std::complex<double>(moved[0] / old[0])) < tolerance);
+    std::cout << "PRODUCTION_RATIO," << p << ",old," << old[0] << ",new," << moved[0]
+              << ",individual," << individual << ",all_to_one," << all_ratios[p] << '\n';
+    psi.rejectMove(p);
+    particles.rejectMove(p);
+  }
+  Libxml2Document input;
+  REQUIRE(input.parseFromString("<estimator type='MomentumDistribution' name='phase' samples='512' kmax='3.2' spin_resolved='yes'/>"));
+  std::vector<double> reference;
+  for (bool resolved : {false, true})
+  for (bool blas : {false, true})
+    for (bool direct_phases : {false, true})
+    {
+      xmlSetProp(input.getRoot(), BAD_CAST "spin_resolved", BAD_CAST (resolved ? "yes" : "no"));
+      MomentumDistribution md(MomentumDistributionInput(input.getRoot()), particles);
+      testing::MomentumDistributionTests::kernel(md, blas);
+      if (direct_phases) testing::MomentumDistributionTests::directPhases(md);
+      OperatorEstBase::MCPWalker walker(2);
+      walker.Weight = 1;
+      MomentumQuadrature rng;
+      md.accumulate({walker}, {particles}, {psi}, {}, rng);
+      if (reference.empty()) reference.assign(md.get_data().begin(), md.get_data().begin() + md.kPoints.size());
+      else
+        for (size_t k = 0; k < reference.size(); ++k)
+          CHECK(md.get_data()[k] == Approx(reference[k]).margin(tolerance));
+      // For the default HEG fixture every particle occupies precisely k=0.
+      if (family != "gaussian")
+        for (size_t k = 0; k < md.kPoints.size(); ++k)
+        {
+          const auto n = md.getGrid().integers[k];
+          const bool zero = n[0] == 0 && n[1] == 0 && n[2] == 0;
+          const bool plus = n[0] == 1 && n[1] == 0 && n[2] == -1;
+          const bool minus = n[0] == -1 && n[1] == 0 && n[2] == 1;
+#ifdef QMC_COMPLEX
+          const double expected = (family == "spline" ? plus : zero) ? 2. : 0.;
+#else
+          const double expected = family == "spline" ? (plus || minus ? 1. : 0.) : (zero ? 2. : 0.);
+#endif
+          CHECK(md.get_data()[k] == Approx(expected).margin(tolerance));
+        }
+    }
+}
+
+} // namespace qmcplusplus

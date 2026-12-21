@@ -104,6 +104,16 @@ if(USE_OBJECT_TARGET)
     utilities_for_test)
 endif()
 
+# Optional focused executable for production-orbital momentum validation across
+# CPU build configurations, without compiling unrelated estimator tests.
+add_executable(test_momentum_phase EXCLUDE_FROM_ALL test_MomentumDistribution.cpp EstimatorTesting.cpp)
+target_link_libraries(test_momentum_phase catch_main qmcutil qmcestimators utilities_for_test
+                      sposets_for_testing minimal_test_pools)
+if(USE_OBJECT_TARGET)
+  target_link_libraries(test_momentum_phase qmcham qmcwfs qmcwfs_omptarget spline2 spline2_omptarget
+                        qmcparticle qmcparticle_omptarget qmcutil platform_omptarget_LA)
+endif()
+
 add_unit_test(BASENAME ${UTEST_NAME} TEST_BINARY $<TARGET_FILE:${UTEST_EXE}> INPUT_FILES ${UTEST_INPUT_FILES})
 
 if(QMC_OMP)

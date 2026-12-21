@@ -68,7 +68,7 @@ std::unique_ptr<SPOSet> FreeOrbitalBuilder::createSPOSetFromXML(xmlNodePtr cur)
   const int nktot = klists.getKpts().size();
   std::vector<int> mkidx(npw, 0);
   int ik = 1;
-  for (int jk = 0; jk < nktot; jk++)
+  for (int jk = 0; jk < nktot && ik < npw; jk++)
   {
     // check if -k is already chosen
     const int jmk = klists.getMinusK(jk);

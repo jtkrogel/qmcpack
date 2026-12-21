@@ -540,6 +540,13 @@ void test_LCAO_DiamondC_2x1x1_cplx(const bool useOffload)
   LCAOrbitalBuilder lcaoSet(elec_, ions_, c, root);
   auto spo = lcaoSet.createSPOSetFromXML(sposet_xml);
   REQUIRE(spo);
+  // LCAO XML twists are Cartesian; consumers such as MomentumDistribution
+  // require the physical reduced twist in the target ParticleSet.
+  const TinyVector<double, 3> cartesian_twist{0.07761248, 0.07761248, -0.07761248};
+  const auto published_twist = elec_.getLattice().k_cart(elec_.getTwist());
+  for (int d = 0; d < 3; ++d)
+    CHECK(published_twist[d] == Approx(cartesian_twist[d]).margin(2e-6));
+
   auto& lcao_spos = dynamic_cast<const LCAOrbitalSet&>(*spo);
   CHECK(!lcao_spos.isIdentity());
 

@@ -267,3 +267,9 @@ This file contains information related to the trial wavefunction. It is identica
   +---------------+--------------+-------------+--------------------------------------------------------------------+
 
 Other files containing QMC methods (such as optimization, VMC, and DMC blocks) will be generated and will behave in a similar fashion regardless of the type of SPO in the trial wavefunction.
+
+Periodic LCAO ``twist`` coordinates are Cartesian wavevectors in inverse Bohr.
+The basis image phases use ``exp(+i*twist.T)``. The builder publishes the
+corresponding reduced boundary twist to the electron ParticleSet, so reciprocal
+observables such as MomentumDistribution label physical momenta as G+twist.
+This publication does not change orbital values or wavefunction ratios.
