@@ -29,3 +29,7 @@ Resolved PairCorrelation also writes the total AA distribution using pair-popula
 weights. Resolved 1RDM writes an additional total matrix when all species use
 the same basis; unequal species bases retain their independent matrices. The
 name ``total`` is reserved for aggregate density and shared-basis matrix output.
+
+Electron-ion Coulomb and ECP contributions, including spin-orbit terms, use
+equal electron/ion listener shares. Purely electronic one-body terms stay on
+their electron. Adding electron and ion fields counts each interaction once.

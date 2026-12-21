@@ -58,7 +58,7 @@ public:
 };
 } // namespace testing
 
-void doSOECPotentialTest(bool use_VPs, bool ragged_jobs = false)
+void doSOECPotentialTest(bool use_VPs, bool ragged_jobs = false, bool exact_ragged = false)
 {
   using Real         = QMCTraits::RealType;
   using FullPrecReal = QMCTraits::FullPrecRealType;
@@ -178,15 +178,15 @@ void doSOECPotentialTest(bool use_VPs, bool ragged_jobs = false)
   ResourceCollectionTeamLock<TrialWaveFunction> mw_twf_lock(twf_res, twf_list);
 
   //Now we set up the SO ECP component.
-  SOECPotential so_ecp(ions, elec, false, use_VPs);
-  ECPComponentBuilder ecp_comp_builder("test_read_soecp", c);
+  SOECPotential so_ecp(ions, elec, exact_ragged, use_VPs);
+  ECPComponentBuilder ecp_comp_builder("test_read_soecp", c, -1, -1, exact_ragged ? 0 : 8);
   REQUIRE(ecp_comp_builder.read_pp_file("so_ecp_test.xml"));
   UPtr<SOECPComponent> so_ecp_comp = std::move(ecp_comp_builder.pp_so);
   if (ragged_jobs)
   {
     const Real outside_cutoff = so_ecp_comp->getRmax() + 1;
-    elec2.R[0]                = {outside_cutoff, 0, 0};
-    elec2.R[1]                = {0, outside_cutoff, 0};
+    elec.R[0]                 = {outside_cutoff, 0, 0};
+    elec.R[1]                 = {0, outside_cutoff, 0};
   }
   so_ecp.addComponent(0, std::move(so_ecp_comp));
   UPtr<OperatorBase> so_ecp2_ptr = so_ecp.makeClone(elec2, *psi_clone);
@@ -228,13 +228,19 @@ void doSOECPotentialTest(bool use_VPs, bool ragged_jobs = false)
 
   if (ragged_jobs)
   {
-    // Only the first walker contributes jobs to the no-VP batch.
-    const auto value = so_ecp.evaluateDeterministic(psi, elec);
+    // The leader has no job: compacted slot zero belongs to crowd walker one.
+    REQUIRE(so_ecp.evaluateDeterministic(psi, elec) == Approx(0.0));
+    const auto value = so_ecp2.evaluateDeterministic(*psi_clone, elec2);
     REQUIRE(value == Approx(-3.530511241));
-    REQUIRE(so_ecp2.evaluateDeterministic(*psi_clone, elec2) == Approx(0.0));
     testing::TestSOECPotential::mw_evaluateImpl(o_list, twf_list, p_list, std::nullopt, true);
-    CHECK(so_ecp.getValue() == Approx(value));
-    CHECK(so_ecp2.getValue() == Approx(0.0));
+    CHECK(so_ecp.getValue() == Approx(0.0));
+    CHECK(so_ecp2.getValue() == Approx(value));
+    ListenerOption<Real> options{listeners, ion_listeners};
+    testing::TestSOECPotential::mw_evaluateImpl(o_list, twf_list, p_list, options, true);
+    CHECK(std::accumulate(local_pots[0], local_pots[0]+local_pots.cols(),0.0) == Approx(0.0));
+    CHECK(std::accumulate(ion_pots[0], ion_pots[0]+ion_pots.cols(),0.0) == Approx(0.0));
+    CHECK(std::accumulate(local_pots[1], local_pots[1]+local_pots.cols(),0.0) == Approx(value/2));
+    CHECK(std::accumulate(ion_pots[1], ion_pots[1]+ion_pots.cols(),0.0) == Approx(value/2));
     return;
   }
 
@@ -248,10 +254,10 @@ void doSOECPotentialTest(bool use_VPs, bool ragged_jobs = false)
   //this value comes directly from the reference code soecp_eval_reference.cpp
   CHECK(value == Approx(-3.530511241));
 
-  CHECK(std::accumulate(local_pots.begin(), local_pots.begin() + local_pots.cols(), 0.0) == Approx(value));
-  CHECK(std::accumulate(local_pots2.begin(), local_pots2.begin() + local_pots2.cols(), 0.0) == Approx(value));
-  CHECK(std::accumulate(ion_pots.begin(), ion_pots.begin() + ion_pots.cols(), 0.0) == Approx(value));
-  CHECK(std::accumulate(ion_pots2.begin(), ion_pots2.begin() + ion_pots2.cols(), 0.0) == Approx(value));
+  CHECK(std::accumulate(local_pots.begin(), local_pots.begin() + local_pots.cols(), 0.0) == Approx(value/2));
+  CHECK(std::accumulate(local_pots2.begin(), local_pots2.begin() + local_pots2.cols(), 0.0) == Approx(value/2));
+  CHECK(std::accumulate(ion_pots.begin(), ion_pots.begin() + ion_pots.cols(), 0.0) == Approx(value/2));
+  CHECK(std::accumulate(ion_pots2.begin(), ion_pots2.begin() + ion_pots2.cols(), 0.0) == Approx(value/2));
 
   //Now lets try out the fast implementation
   if (use_VPs)
@@ -284,10 +290,10 @@ void doSOECPotentialTest(bool use_VPs, bool ragged_jobs = false)
 
     // check mw_ exact spin integration
     testing::TestSOECPotential::mw_evaluateImpl(o_exact_list, twf_list, p_list, listener_opt, true);
-    CHECK(std::accumulate(local_pots.begin(), local_pots.begin() + local_pots.cols(), 0.0) == Approx(value));
-    CHECK(std::accumulate(local_pots2.begin(), local_pots2.begin() + local_pots2.cols(), 0.0) == Approx(value));
-    CHECK(std::accumulate(ion_pots.begin(), ion_pots.begin() + ion_pots.cols(), 0.0) == Approx(value));
-    CHECK(std::accumulate(ion_pots2.begin(), ion_pots2.begin() + ion_pots2.cols(), 0.0) == Approx(value));
+    CHECK(std::accumulate(local_pots.begin(), local_pots.begin() + local_pots.cols(), 0.0) == Approx(value/2));
+    CHECK(std::accumulate(local_pots2.begin(), local_pots2.begin() + local_pots2.cols(), 0.0) == Approx(value/2));
+    CHECK(std::accumulate(ion_pots.begin(), ion_pots.begin() + ion_pots.cols(), 0.0) == Approx(value/2));
+    CHECK(std::accumulate(ion_pots2.begin(), ion_pots2.begin() + ion_pots2.cols(), 0.0) == Approx(value/2));
   }
 
 
@@ -302,9 +308,9 @@ void doSOECPotentialTest(bool use_VPs, bool ragged_jobs = false)
   CHECK(!testing::TestSOECPotential::didGridChange(so_ecp2));
   auto value2 = o_list[0].evaluateDeterministic(psi, elec);
 
-  CHECK(std::accumulate(local_pots.begin(), local_pots.begin() + local_pots.cols(), 0.0) == Approx(value2));
+  CHECK(std::accumulate(local_pots.begin(), local_pots.begin() + local_pots.cols(), 0.0) == Approx(value2/2));
   // check the second walker which will be unchanged.
-  CHECK(std::accumulate(local_pots2[1], local_pots2[1] + local_pots2.cols(), 0.0) == Approx(value));
+  CHECK(std::accumulate(local_pots2[1], local_pots2[1] + local_pots2.cols(), 0.0) == Approx(value/2));
 }
 
 TEST_CASE("SOECPotential", "[hamiltonian]")
@@ -316,5 +322,14 @@ TEST_CASE("SOECPotential", "[hamiltonian]")
 }
 
 TEST_CASE("SOECPotential no-VP fallback with ragged job counts", "[hamiltonian]") { doSOECPotentialTest(false, true); }
+
+} // namespace qmcplusplus
+
+namespace qmcplusplus
+{
+TEST_CASE("SOECPotential VP sparse jobs retain listener walker indexes", "[hamiltonian][spin_contract]")
+{ doSOECPotentialTest(true,true); }
+TEST_CASE("SOECPotential exact spin sparse jobs retain listener walker indexes", "[hamiltonian][spin_contract]")
+{ doSOECPotentialTest(true,true,true); }
 
 } // namespace qmcplusplus

@@ -489,7 +489,7 @@ void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
     for (const auto& species : pset_dynamic_.getSpeciesSet().speciesName)
       for (const auto& field : {"W", "T", "V"})
         fields.push_back(species + "_" + field);
-  std::string allocation = "electron fields inherit Hamiltonian per-particle listeners: symmetric half-pair allocation for pair interactions, one-body terms on their electron; ionic listener shares remain ionic and are excluded from electron species fields";
+  std::string allocation = "electron fields inherit Hamiltonian per-particle listeners: equal electron/ion shares for source-ion pair terms including Coulomb and ECP/SOC, and electronic-only one-body terms on their electron; ionic listener shares remain ionic and are excluded from electron species fields";
   file.write(allocation, "species_energy_allocation");
   file.write(backend, "backend");
   file.write(fields, "fields");
