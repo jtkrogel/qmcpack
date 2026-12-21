@@ -100,7 +100,6 @@ public:
       integers      = {"samples"};
       reals         = {};
       positions     = {"center", "corner", "grid", "dr"};
-      required      = {"name"};
       // I'd much rather see the default defined in simple native c++ as below
       // clang-format on
     }

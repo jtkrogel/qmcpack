@@ -87,7 +87,6 @@ public:
       integers      = {"points", "samples", "warmup", "normalization_points"};
       reals         = {"scale", "timestep"};
       positions     = {"center", "corner"};
-      required      = {"name"};
       delegates     = {"basis"};
       multiple      = {"species_basis"};
       registerDelegate("basis", makeDensityMatrixBasisInput);

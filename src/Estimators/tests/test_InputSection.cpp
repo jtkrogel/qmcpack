@@ -823,11 +823,11 @@ TEST_CASE("All public batched estimator inputs produce typed snapshots", "[estim
     return;
   const std::vector<std::string> inputs{
     R"(<estimator type="SpinDensity" name="density"><parameter name="grid">2 3 4</parameter></estimator>)",
-    R"(<estimator type="MagnetizationDensity" name="mag"><parameter name="grid">2 3 4</parameter></estimator>)",
+    R"(<estimator type="MagnetizationDensity"><parameter name="grid">2 3 4</parameter></estimator>)",
     R"(<estimator type="StructureFactor" name="structure"><parameter name="kpoints">0 0 0 1 0 0</parameter></estimator>)",
     R"(<estimator type="MomentumDistribution" name="momentum"/>)",
     R"(<estimator type="PairCorrelation" name="pairs"/>)",
-    R"(<estimator type="OneBodyDensityMatrices" name="rdm"><parameter name="basis">a</parameter></estimator>)",
+    R"(<estimator type="OneBodyDensityMatrices"><parameter name="basis">a</parameter></estimator>)",
     R"(<estimator type="EnergyDensity" name="energy" dynamic="e"><measurement_grid name="small"><parameter name="grid">2 3 4</parameter></measurement_grid></estimator>)",
     R"(<estimator type="SelfHealingOverlap" name="coefficients"/>)"};
   hdf_archive archive;
@@ -846,6 +846,14 @@ TEST_CASE("All public batched estimator inputs produce typed snapshots", "[estim
         REQUIRE_NOTHROW(input.writeHDF(archive));
         int count = 0;
         bool flag = false;
+        if constexpr (std::is_same_v<T, MagnetizationDensityInput> || std::is_same_v<T, OneBodyDensityMatricesInput>)
+        {
+          std::string resolved_name;
+          archive.read(resolved_name, "name");
+          CHECK(resolved_name == input.get_name());
+          archive.read(flag, "_provenance/name");
+          CHECK_FALSE(flag);
+        }
         if constexpr (std::is_same_v<T, SpinDensityInput>)
         {
           archive.read(flag, "report");
