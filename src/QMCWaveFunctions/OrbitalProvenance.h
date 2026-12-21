@@ -65,14 +65,15 @@ struct Normalization
   void validate() const
   {
     if (!squared_norm) return;
-    if (!finite(*squared_norm) || *squared_norm <= 0 || domain == NormDomain::unknown || derivation.empty())
-      throw std::invalid_argument("Orbital provenance: established norm needs a positive finite value, domain and derivation");
+    if (!finite(*squared_norm) || *squared_norm < 0 || domain == NormDomain::unknown || derivation.empty())
+      throw std::invalid_argument("Orbital provenance: established norm needs a nonnegative finite value, domain and derivation");
     if (domain == NormDomain::simulation_cell) volume(cell);
   }
   double factor() const
   {
     validate();
     if (!squared_norm) throw std::runtime_error("Orbital provenance: source normalization is unavailable");
+    if (*squared_norm == 0) throw std::invalid_argument("Orbital provenance: cannot normalize an identically zero function");
     return 1 / std::sqrt(*squared_norm);
   }
 };
@@ -94,6 +95,12 @@ struct SourceOrbital
   bool conjugated = false;
   std::optional<Position> cartesian_k; // inverse Bohr, when meaningful
   std::string phase_convention;
+  std::string representation; // construction applied to the referenced source data
+  std::string storage_type;   // precision of interpolation coefficients, when relevant
+  std::optional<Cell> defining_cell;
+  std::optional<Position> reduced_k;
+  // The source spectrum is restricted by this native FFT mesh, when present.
+  std::optional<std::array<int, 3>> fourier_mesh;
 };
 struct SourceTerm
 {
@@ -107,6 +114,7 @@ struct Function
   Normalization normalization;
   TranslationSector sector;
   bool complex_valued = false;
+  int storage_index = -1; // optional computational band index, not a source-file row
   // phi_selected(r) = sum_t coefficient_t * phi_source_t(r).
   // These are function-construction records, not a second rotation of matrix data.
   std::vector<SourceTerm> expansion;
@@ -126,8 +134,16 @@ struct OrbitalProvenance
     if (functions.size() != count)
       throw std::invalid_argument("Orbital provenance: function count differs from SPO size");
     for (const auto& source : sources)
+    {
       if (source.cartesian_k && !finite(*source.cartesian_k))
         throw std::invalid_argument("Orbital provenance: nonfinite source wave vector");
+      if (source.reduced_k && !finite(*source.reduced_k))
+        throw std::invalid_argument("Orbital provenance: nonfinite source reduced wave vector");
+      if (source.defining_cell) orbital_provenance::volume(*source.defining_cell);
+      if (source.fourier_mesh)
+        for (int n : *source.fourier_mesh)
+          if (n <= 0) throw std::invalid_argument("Orbital provenance: invalid Fourier mesh");
+    }
     for (const auto& function : functions)
     {
       function.normalization.validate();

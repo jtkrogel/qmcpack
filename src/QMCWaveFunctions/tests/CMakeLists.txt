@@ -81,7 +81,7 @@ else()
   set(MO_SRCS test_pyscf_complex_MO.cpp test_MO_spinor.cpp test_LCAOSpinorBuilder.cpp)
 endif()
 
-set(COMMON_SRC test_SplinePhaseNormalization.cpp test_OrbitalProvenance.cpp test_OrbitalProvenanceNative.cpp test_FourierOrbitalNorms.cpp test_variable_set.cpp test_OptimizableObject.cpp test_NaNguard.cpp)
+set(COMMON_SRC test_CubicSplineMetric.cpp test_SplineOrbitalProvenance.cpp test_SplinePhaseNormalization.cpp test_OrbitalProvenance.cpp test_OrbitalProvenanceNative.cpp test_FourierOrbitalNorms.cpp test_variable_set.cpp test_OptimizableObject.cpp test_NaNguard.cpp)
 set(TRIALWF_SRC
     test_TrialWaveFunction.cpp
     test_wavefunction_factory.cpp
@@ -98,6 +98,7 @@ if(ENABLE_DEEPQMC_INFERENCE)
 endif()
 
 set(SPOSET_SRC
+    test_SplineProvenanceReader.cpp
     test_spo_collection_input_spline.cpp
     test_spo_collection_input_LCAO_xml.cpp
     test_spo_collection_input_MSD_LCAO_h5.cpp

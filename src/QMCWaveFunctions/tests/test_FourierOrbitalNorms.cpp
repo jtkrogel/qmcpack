@@ -72,3 +72,13 @@ TEST_CASE("Folded non-TRIM norms and unsupported metrics are explicit", "[orbita
   CHECK_THROWS_AS(folded.evaluate(std::vector<Complex>{{0,0}}),std::invalid_argument);
   CHECK_THROWS_AS(folded.evaluate(std::vector<Complex>{{std::numeric_limits<double>::infinity(),0}}),std::invalid_argument);
 }
+
+TEST_CASE("Zero spinor component metrics are representable without normalizing the component", "[wavefunction][orbital_provenance]")
+{
+  FourierOrbitalMetric metric(std::vector<Index>{{0,0,0}},{0,0,0},false);
+  const auto zero=metric.evaluate(std::vector<Complex>{{0,0}},true);
+  CHECK(zero.norm_per_volume==0);
+  qmcplusplus::orbital_provenance::Normalization norm{0,qmcplusplus::orbital_provenance::NormDomain::simulation_cell,{1,0,0,0,1,0,0,0,1},"zero component"};
+  CHECK_NOTHROW(norm.validate());
+  CHECK_THROWS_AS(norm.factor(),std::invalid_argument);
+}

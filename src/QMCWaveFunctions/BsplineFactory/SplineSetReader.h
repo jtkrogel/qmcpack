@@ -27,6 +27,7 @@
 #define QMCPLUSPLUS_SPLINESET_READER_H
 
 #include "BsplineReader.h"
+#include "SplineOrbitalProvenance.h"
 
 namespace qmcplusplus
 {
@@ -40,6 +41,7 @@ class MultiBsplineBase;
 template<typename ST>
 class SplineSetReader : public BsplineReader
 {
+  bool last_cache_restored_ = false;
   std::unique_ptr<SPOSet> create_spline_set(const std::string& my_name,
                                             int spin,
                                             const SplineMemDistribution& mem_dist,
@@ -47,6 +49,7 @@ class SplineSetReader : public BsplineReader
 
 public:
   SplineSetReader(EinsplineSetBuilder* e, bool use_duplex_splines);
+  bool wasCacheRestored() const { return last_cache_restored_; }
 
   /** transforming planewave orbitals to 3D B-spline orbitals in real space.
    * @param spin orbital dataset spin index
@@ -60,7 +63,8 @@ public:
                                     const TinyVector<int, 3>& half_g,
                                     const aligned_vector<int>& band_index_map,
                                     MultiBsplineBase<ST>& multi_splines,
-                                    Communicate& dist_comm) const;
+                                    Communicate& dist_comm,
+                                    SplineConstructionData* construction = nullptr) const;
 };
 
 extern template class SplineSetReader<float>;
