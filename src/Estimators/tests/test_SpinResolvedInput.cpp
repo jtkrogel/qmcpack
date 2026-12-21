@@ -1,4 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
+#include "Message/Communicate.h"
+#include "hdf/hdf_archive.h"
 #include "OhmmsData/Libxml2Doc.h"
 #include "SpinDensityInput.h"
 #include "PairCorrelationInput.h"
@@ -44,7 +46,6 @@ TEST_CASE("Six estimator spin defaults and explicit provenance", "[estimators][s
 }
 }
 
-#include "hdf/hdf_archive.h"
 
 namespace qmcplusplus
 {
