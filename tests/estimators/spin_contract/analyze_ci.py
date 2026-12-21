@@ -20,8 +20,15 @@ if __name__ == '__main__':
          with h5py.File(filename) as f:
              x=f['overlap/value'][()].reshape(-1,2,2);mean,error,tau=statistics(x)
              z=(mean-expected)/np.maximum(error,1e-10)
-             pair=f['pairs/gofr_e_total/values'][()]
-             if np.any(pair):raise AssertionError('one-electron self-pair contribution')
+             if 'expected_energy' in ref:
+                 scalar=filename.parent/(filename.name.removesuffix('.stat.h5')+'.scalar.dat')
+                 header=scalar.read_text().splitlines()[0].lstrip('#').split()
+                 energy=np.atleast_2d(np.loadtxt(scalar))[:,header.index('LocalEnergy')]
+                 if np.max(abs(energy-ref['expected_energy']))>1e-2:
+                     raise AssertionError('harmonic-shell CI is not the expected exact eigenstate')
+             if ref.get('particles',1)==1:
+                 pair=f['pairs/gofr_e_total/values'][()]
+                 if np.any(pair):raise AssertionError('one-electron self-pair contribution')
              results.append(dict(path=str(filename),blocks=len(x),mean=mean.tolist(),error=error.tolist(),tau_blocks=tau.tolist(),reference=expected.tolist(),z=z.tolist(),pass_6sigma=bool(np.all(abs(z)<6))))
  print(json.dumps(results,indent=2))
  if not all(r['pass_6sigma'] for r in results):sys.exit(1)

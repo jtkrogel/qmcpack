@@ -24,6 +24,8 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& i
       phase_lattice_(input.has_kmax() || input.has_kpoints() ? electrons.getLattice() : electrons.getLRBox())
 {
   input_.resolveSpin(electrons.isSpinor(), "StructureFactor");
+  if (electrons.getSpeciesSet().size() != electrons.groups())
+    throw UniformCommunicateError("StructureFactor: species metadata must match the measured ParticleSet");
   EstimatorKSpaceGrid grid;
   if (input.has_kmax() || input.has_kpoints())
   {

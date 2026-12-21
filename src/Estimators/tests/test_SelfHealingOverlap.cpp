@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 
 namespace qmcplusplus
@@ -459,6 +460,8 @@ TEST_CASE("SelfHealingOverlap actual spinor CI survives accepted spatial and spi
   for (const std::string algorithm : {"table_method", "precomputed_table_method", "adjoint"})
   {
     CAPTURE(algorithm);
+    std::ofstream trace("selfhealing_spinor_" + algorithm + "_rank" + std::to_string(OHMMS::Controller->rank()) + "_trace.dat");
+    trace << std::setprecision(17) << "# move spin expected_ratio_real expected_ratio_imag measured_ratio_real measured_ratio_imag overlap0_real overlap0_imag overlap1_real overlap1_imag\n";
     ParticleSetPool pool(*OHMMS::Controller);
     auto ions = std::make_unique<ParticleSet>(pool.getSimulationCell());
     ions->setName("ion"); ions->create({1}); ions->getSpeciesSet().addSpecies("H"); ions->R[0]={0,0,0};
@@ -503,6 +506,10 @@ TEST_CASE("SelfHealingOverlap actual spinor CI survives accepted spatial and spi
       CHECK(ratio.imag()==Approx(expected_ratio.imag()).margin(tolerance));
       psi->acceptMove(particles,0); particles.acceptMove(0); psi->completeUpdates();
       estimator.zero(); estimator.accumulate({walker},{particles},{*psi},{},rng);
+      trace << move << ' ' << particles.spins[0] << ' ' << expected_ratio.real() << ' ' << expected_ratio.imag()
+            << ' ' << ratio.real() << ' ' << ratio.imag();
+      for (const auto value : estimator.get_data()) trace << ' ' << value;
+      trace << '\n';
       const Complex phi=coefficients[0]*after[0]+coefficients[1]*after[1];
       for (int i=0;i<2;++i)
       {

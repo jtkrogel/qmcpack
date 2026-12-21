@@ -35,3 +35,23 @@ Sampling: intended 128-256 production VMC blocks with 32 steps, 16 walkers,
 128 warmup steps and independent seeds 71 and 109; CI includes intermediate
 DMC sections and subsequent VMC state transitions. Report block errors with
 an estimated integrated autocorrelation and retain full HDF block histories.
+
+Genuine two-electron CI and DMC reference
+---------------------------------------
+make_twoelectron_ci.py uses four orthonormal spin orbitals in the Cartesian p
+shell of a normalized a=2.5 Gaussian. Two spin orbitals share px but have
+orthogonal coherent spinors (1,+i)/sqrt(2) and (1,-i)/sqrt(2); the other two
+use py and pz. The expansion combines determinants occupying orbitals (0,1)
+and (2,3), with complex coefficients c=(.8+.1i,-.25+.35i). The disjoint
+occupations make this a genuine CI superposition. Gaussian parity and the spin
+inner products give the orbital Gram matrix exactly I. Hence the determinant
+Gram matrix is a common 2! times I and the overlap reference is c/(c^dagger c).
+
+The spin-independent harmonic potential has frequency omega=5 and mass=1.
+Every p orbital has energy (1+3/2)*omega, so both determinants and their CI
+superposition have exact energy 25 Hartree. VMC and DMC therefore retain the
+same independent coefficient-overlap reference. The harness checks the actual
+scalar block energies against 25 as well as the measured overlap histories.
+EnergyDensity is excluded from this fixture because the existing harmonic
+operator does not supply its batched per-particle listener; no new Hamiltonian
+listener or wavefunction mode is introduced for this validation.

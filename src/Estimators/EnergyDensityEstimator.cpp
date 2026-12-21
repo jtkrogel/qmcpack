@@ -61,6 +61,8 @@ NEEnergyDensityEstimator::NEEnergyDensityEstimator(const EnergyDensityInput& inp
   input_.resolveSpin(pset_dynamic_.isSpinor(), "EnergyDensity");
   if (pset_dynamic_.isSpinor() && pset_dynamic_.groups() != 1)
     throw UniformCommunicateError("EnergyDensity: spinor measurements require one electron species");
+  if (input_.get_spin_resolved() && pset_dynamic_.getSpeciesSet().size() != pset_dynamic_.groups())
+    throw UniformCommunicateError("EnergyDensity: resolved fields require dynamic species metadata");
   nfields_ = 3 * (1 + (input_.get_spin_resolved() ? pset_dynamic_.groups() : 0));
   outside_union_.resize(nfields_);
   constructBackend();

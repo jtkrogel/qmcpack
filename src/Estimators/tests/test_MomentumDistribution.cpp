@@ -156,7 +156,7 @@ TEST_CASE("MomentumDistribution::MomentumDistribution", "[estimators]")
 {
   // clang-format: off
   const char* xml = R"(
-<estimator type="MomentumDistribution" name="nofk" samples="5" kmax="3"/>
+<estimator type="MomentumDistribution" spin_resolved="no" name="nofk" samples="5" kmax="3"/>
 )";
   // clang-format: on
 
@@ -201,7 +201,7 @@ TEST_CASE("MomentumDistribution::accumulate", "[estimators]")
 
   // clang-format: off
   const char* xml = R"(
-<estimator type="MomentumDistribution" name="nofk" samples="5" kmax="3"/>
+<estimator type="MomentumDistribution" spin_resolved="no" name="nofk" samples="5" kmax="3"/>
 )";
   // clang-format: on
 
@@ -308,7 +308,7 @@ TEST_CASE("MomentumDistribution::spawnCrowdClone", "[estimators]")
 {
   // clang-format: off
   const char* xml = R"(
-<estimator type="MomentumDistribution" name="nofk" samples="5" kmax="3"/>
+<estimator type="MomentumDistribution" spin_resolved="no" name="nofk" samples="5" kmax="3"/>
 )";
   // clang-format: on
 

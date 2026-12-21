@@ -2736,8 +2736,9 @@ SpinDensity always writes ``total/value``; resolved mode additionally writes
 species occupancy. Unresolved PairCorrelation normalizes distinct electron
 pairs by ``N*(N-1)/2``. Source particle sets and their chemical species retain
 separate channels. Unresolved OneBodyDensityMatrices writes
-``number_matrix/total`` in the shared basis; species-specific bases require
-resolved mode because unrelated matrix entries cannot be summed.
+``number_matrix/total`` in the common basis. All species must use identical
+ordered SPO lists (shared input or identical species-basis entries); differing
+lists require resolved mode because unrelated matrix entries cannot be summed.
 
 EnergyDensity writes total W/T/V in the first three field columns, followed
 by electron species triples in resolved mode. The ``fields`` dataset labels

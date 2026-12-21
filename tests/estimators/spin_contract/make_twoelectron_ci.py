@@ -1,0 +1,23 @@
+#!/usr/bin/python3
+"""Genuine two-electron spinor CI in a degenerate harmonic-oscillator shell."""
+import json,math
+import h5py,numpy as np
+from make_spinor_ci import *
+r=E.parse(a.directory/'input.xml').getroot();system=r.find('qmcsystem');g=system.find("particleset[@name='e']/group");g.set('size','2');g.find("attrib[@name='position']").text='.2 .1 -.1 -.2 .3 .2';g.find("attrib[@name='spins']").text='.37 1.8';system.find('.//sposet').set('size','4');detlist=system.find('.//detlist');detlist.set('ne0','2');detlist.set('nstates','4')
+for ci,occupation in zip(detlist,['1100','0011']):ci.set('occ0',occupation)
+h=system.find('hamiltonian')
+for term in list(h):h.remove(term)
+E.SubElement(h,'extpot',type='harmonic_ext',mass='1',frequency='5',center='0 0 0')
+es=system.find('estimators')
+for estimator in list(es):
+ if estimator.get('type')!='SelfHealingOverlap':es.remove(estimator)
+E.indent(r);E.ElementTree(r).write(a.directory/'input.xml')
+up=np.array([[1,0,0],[0,1,0],[0,0,1],[1,0,0]],complex)/math.sqrt(2)
+down=np.array([[1j,0,0],[0,-1j,0],[0,0,1],[-1j,0,0]],complex)/math.sqrt(2)
+with h5py.File(a.directory/'orbitals.h5','r+') as f:
+ f['basisset/atomicBasisSet0/basisGroup0/l'][...]=[1]
+ f['basisset/atomicBasisSet0/basisGroup0/n'][...]=[1]
+ for name,matrix in [('eigenset_0',up.real),('eigenset_0_imag',up.imag),('eigenset_1',down.real),('eigenset_1_imag',down.imag)]:
+  del f['Super_Twist/'+name];f['Super_Twist'].create_dataset(name,data=matrix)
+ref=json.loads((a.directory/'reference.json').read_text());coeff=np.array([complex(*z) for z in ref['coefficients']]);expected=coeff/np.vdot(coeff,coeff).real;ref.update(particles=2,orbital_gram='identity: orthogonal Cartesian p orbitals and orthogonal spinors for repeated px',gram=[[[1,0],[0,0]],[[0,0],[1,0]]],overlap=[[z.real,z.imag] for z in expected],expected_energy=25)
+(a.directory/'reference.json').write_text(json.dumps(ref,indent=2))

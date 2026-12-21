@@ -107,8 +107,6 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
   // while another rank is entering a reference broadcast.
   validateReferenceDefinition(particles, comm);
   input_.resolveSpin(is_spinor_, "OneBodyDensityMatrices");
-  if (!input_.get_spin_resolved() && !input_.get_species_basis_sets().empty())
-    throw UniformCommunicateError("OneBodyDensityMatrices: unresolved output requires a shared basis; omit species_basis");
   if (particles.getTotalNum() <= 0 || species.size() != particles.groups() || !species.hasAttribute("membersize"))
     throw UniformCommunicateError("OneBodyDensityMatrices: inconsistent or empty particle species");
   lattice_.reset();
@@ -183,6 +181,8 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
     if (species_sizes_[s])
       proposal_weights_[index] += Real(1) / active_species;
   }
+  if (!input_.get_spin_resolved() && bases_.size() != 1)
+    throw UniformCommunicateError("OneBodyDensityMatrices: unresolved output requires identical ordered SPO basis lists; differing bases need an explicit common representation");
   if (input_.get_spin_resolved() && bases_.size() == 1 &&
       std::find(species_names_.begin(), species_names_.end(), "total") != species_names_.end())
     throw UniformCommunicateError("OneBodyDensityMatrices: species name total conflicts with the shared-basis total output");
@@ -465,7 +465,9 @@ void OneBodyDensityMatrices::allocate()
     }
     number_matrix_.emplace_back(size, size);
   }
-  data_.assign(data_offsets_.back(), 0);
+  const size_t output_entries = input_.get_spin_resolved() ? data_offsets_.back() :
+      checkedProduct(checkedProduct(bases_.front().size(), bases_.front().size()), IsComplex_t<Value>::value ? 2 : 1);
+  data_.assign(output_entries, 0);
   psi_ratios_.resize(std::accumulate(species_sizes_.begin(), species_sizes_.end(), 0));
   rsamples_.resize(samples_);
   samples_weights_.resize(samples_);

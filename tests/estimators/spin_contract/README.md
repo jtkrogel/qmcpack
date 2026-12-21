@@ -11,8 +11,9 @@ SpinDensity writes total occupancy, and species occupancy when resolved.
 PairCorrelation unresolved AA pairs use N*(N-1)/2, not a sum of normalized
 species histograms; source sets retain physical chemical species separately.
 1RDM unresolved output is number_matrix/total in the shared input basis.
-Species-specific bases remain supported in resolved mode; unresolved input
-with species_basis is diagnosed rather than summing unrelated matrix entries.
+Species-specific bases remain supported in resolved mode. Unresolved output
+requires identical ordered SPO lists for all species, either shared input or
+identical species-basis entries; differing lists require a common representation.
 
 EnergyDensity preserves W,T,V as the first three columns. In resolved mode,
 subsequent triples are electron species W,T,V in ParticleSet species order.
