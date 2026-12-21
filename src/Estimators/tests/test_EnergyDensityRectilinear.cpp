@@ -586,3 +586,53 @@ TEST_CASE("Resolved electron energy fields exclude the ionic listener share", "[
   CHECK(grid(0, 2) + grid(1, 2) == grid(0, 5) + grid(1, 5) + 11);
 }
 }
+
+#include "QMCHamiltonians/CoulombPotential.h"
+#include "Utilities/ResourceCollection.h"
+namespace qmcplusplus
+{
+TEST_CASE("Open Coulomb listener resources preserve scalar and ionic pair shares", "[estimators][spin_contract][energy_direct]")
+{
+  const SimulationCell cell;
+  ParticleSet electrons(cell),ions(cell);
+  electrons.setName("e"); electrons.create({2}); electrons.getSpeciesSet().addSpecies("u");
+  electrons.getSpeciesSet()(electrons.getSpeciesSet().addAttribute("charge"),0)=-1;
+  electrons.getSpeciesSet()(electrons.getSpeciesSet().addAttribute("mass"),0)=1;
+  electrons.resetGroups(); electrons.R={{.2,.2,.2},{.8,.2,.2}};
+  ions.setName("ion"); ions.create({2}); ions.getSpeciesSet().addSpecies("H");
+  ions.getSpeciesSet()(ions.getSpeciesSet().addAttribute("charge"),0)=1;
+  ions.resetGroups(); ions.R={{0,0,0},{1.2,0,0}}; ions.update();
+  CoulombPotential ab(ions,electrons,true),ee(electrons,true,false),ii(ions,false,false);
+  electrons.update();
+  for (int mode=0;mode<3;++mode)
+  {
+    CoulombPotential& potential=mode==0 ? ab : mode==1 ? ee : ii;
+    RefVectorWithLeader<OperatorBase> operators(potential,{potential});
+    RefVectorWithLeader<ParticleSet> particles(electrons,{electrons});
+    ResourceCollection resources("open_coulomb_listener"); potential.createResource(resources);
+    ResourceCollectionTeamLock<OperatorBase> lock(resources,operators);
+    Vector<QMCTraits::RealType> electron_values,ion_values;
+    std::vector<ListenerVector<QMCTraits::RealType>> electron_listeners,ion_listeners;
+    electron_listeners.emplace_back("electrons",[&](int,const std::string&,const auto& values){electron_values=values;});
+    ion_listeners.emplace_back("ions",[&](int,const std::string&,const auto& values){ion_values=values;});
+    for (int move=0;move<2;++move)
+    {
+      electrons.R[0][0]+=.03; electrons.update();
+      double expected=0;
+      auto inverse_distance=[](const auto& a,const auto& b){auto dr=a-b;return 1/std::sqrt(dot(dr,dr));};
+      if (mode==0)
+        for (int i=0;i<2;++i) for (int j=0;j<2;++j) expected-=inverse_distance(electrons.R[i],ions.R[j]);
+      else if (mode==1) expected=inverse_distance(electrons.R[0],electrons.R[1]);
+      else expected=inverse_distance(ions.R[0],ions.R[1]);
+      potential.mw_evaluatePerParticle(operators,particles,electron_listeners,ion_listeners);
+      const double electronic=std::accumulate(electron_values.begin(),electron_values.end(),0.0);
+      const double ionic=std::accumulate(ion_values.begin(),ion_values.end(),0.0);
+      const double tolerance=std::is_same_v<QMCTraits::RealType,float> ? 2e-5 : 1e-10;
+      CHECK(potential.getValue()==Approx(expected).margin(tolerance));
+      CHECK(electronic+ionic==Approx(expected).margin(tolerance));
+      CHECK(electronic==Approx(mode==0 ? expected/2 : mode==1 ? expected : 0).margin(tolerance));
+      CHECK(ionic==Approx(mode==0 ? expected/2 : mode==2 ? expected : 0).margin(tolerance));
+    }
+  }
+}
+}

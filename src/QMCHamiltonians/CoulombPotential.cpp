@@ -18,6 +18,7 @@
 #include "CoulombPotential.h"
 #include <numeric>
 #include <Resource.h>
+#include <ResourceCollection.h>
 
 namespace qmcplusplus
 {
@@ -403,10 +404,11 @@ void CoulombPotential::mw_evaluatePerParticle(const RefVectorWithLeader<Operator
                                      const std::vector<ListenerVector<RealType>>& ion_listeners) -> Return_t {
     Return_t value = 0;
     if (is_AA)
-      if (is_active)
-        value = evaluate_spAA(pset.getDistTableAA(myTableIndex), pset.Z.first_address(), va_sample, listeners);
-      else
-        value = evaluate_spAA(pset.getDistTableAA(myTableIndex), pset.Z.first_address(), va_sample, ion_listeners);
+    {
+      const auto& measured = is_active ? pset : pset_ions;
+      value = evaluate_spAA(measured.getDistTableAA(myTableIndex), measured.Z.first_address(), va_sample,
+                            is_active ? listeners : ion_listeners);
+    }
     else
       value = evaluate_spAB(pset.getDistTableAB(myTableIndex), pset_ions.Z.first_address(), pset.Z.first_address(),
                             va_sample, vb_sample, listeners, ion_listeners);
@@ -417,13 +419,9 @@ void CoulombPotential::mw_evaluatePerParticle(const RefVectorWithLeader<Operator
   for (int iw = 0; iw < o_list.size(); ++iw)
   {
     auto& coulomb_pot = o_list.getCastedElement<CoulombPotential>(iw);
-    if (coulomb_pot.is_active)
-    {
-      if (is_AA)
-        evaluate_walker(iw, p_list[iw], coulomb_pot.Pa, listeners, ion_listeners);
-      else
-        evaluate_walker(iw, p_list[iw], coulomb_pot.Pa, listeners, ion_listeners);
-    }
+    // Per-particle evaluation must update the scalar operator value too.
+    // Inactive AA operators use their static source rather than the electrons.
+    coulomb_pot.value_ = evaluate_walker(iw, p_list[iw], coulomb_pot.Pa, listeners, ion_listeners);
     if (coulomb_pot.is_active)
     {
       if (is_AA)
@@ -440,6 +438,27 @@ void CoulombPotential::mw_evaluatePerParticle(const RefVectorWithLeader<Operator
       for (const ListenerVector<RealType>& ion_listener : ion_listeners)
         ion_listener.report(iw, name, va_sample);
   }
+}
+
+void CoulombPotential::createResource(ResourceCollection& collection) const
+{
+  auto resource = std::make_unique<CoulombPotentialMultiWalkerResource>();
+  resource->va_samples.resize(Pa.getTotalNum());
+  if (!is_AA) resource->vb_samples.resize(Pb.getTotalNum());
+  collection.addResource(std::move(resource));
+}
+
+void CoulombPotential::acquireResource(ResourceCollection& collection,
+                                       const RefVectorWithLeader<OperatorBase>& operators) const
+{
+  operators.getCastedLeader<CoulombPotential>().mw_res_handle_ =
+      collection.lendResource<CoulombPotentialMultiWalkerResource>();
+}
+
+void CoulombPotential::releaseResource(ResourceCollection& collection,
+                                       const RefVectorWithLeader<OperatorBase>& operators) const
+{
+  collection.takebackResource(operators.getCastedLeader<CoulombPotential>().mw_res_handle_);
 }
 
 void CoulombPotential::evaluateIonDerivs(ParticleSet& P,
