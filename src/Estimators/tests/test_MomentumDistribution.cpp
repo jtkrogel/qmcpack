@@ -796,6 +796,15 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
   Libxml2Document input;
   REQUIRE(input.parseFromString("<estimator type='MomentumDistribution' name='phase' samples='512' kmax='3.2' spin_resolved='yes'/>"));
   std::vector<double> reference;
+  for (bool translated_walker : {false, true})
+  {
+    if (translated_walker)
+    {
+      for (auto& position : particles.R) position += shift;
+      particles.update();
+      psi.evaluateLog(particles);
+      std::cout << "PRODUCTION_ESTIMATOR_TRANSLATION," << family << ",shift," << shift << '\n';
+    }
   for (bool resolved : {false, true})
   for (bool blas : {false, true})
     for (bool direct_phases : {false, true})
@@ -812,7 +821,7 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
       else
         for (size_t k = 0; k < reference.size(); ++k)
           CHECK(md.get_data()[k] == Approx(reference[k]).margin(tolerance));
-      // For the default HEG fixture every particle occupies precisely k=0.
+      // Known plane-wave occupations also hold after translating the walker.
       if (family != "gaussian")
         for (size_t k = 0; k < md.kPoints.size(); ++k)
         {
@@ -828,6 +837,7 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
           CHECK(md.get_data()[k] == Approx(expected).margin(tolerance));
         }
     }
+  }
 }
 
 } // namespace qmcplusplus

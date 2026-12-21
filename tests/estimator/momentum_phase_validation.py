@@ -194,13 +194,19 @@ def analyze(out):
                 assert np.allclose(reader.raw.u.nk, g['species/0/value'][()].mean(axis=0))
                 if len(ref['populations']) == 2:
                     assert np.allclose(reader.raw.d.nk, g['species/1/value'][()].mean(axis=0))
+            polarization_z = None
+            if not ref.get('spinor') and len(ref['populations']) == 2:
+                difference = g['species/0/value'][()] - g['species/1/value'][()]
+                pm, pe, _ = block_stats(difference)
+                assert np.allclose(reader.raw.pol.nk, pm)
+                polarization_z = float(np.max(np.abs(pm - (expected_species[0] - expected_species[1])) / np.maximum(pe, 1e-7)))
             peak = int(np.argmax(expected_total))
             result = dict(case=dest.name, blocks=len(x), label_error=label_error,
-                max_z=float(z.max()), channel_max_z=channel_z, nexus_reader_max_error=reader_error, peak_k=k[peak].tolist(),
+                max_z=float(z.max()), channel_max_z=channel_z, nexus_reader_max_error=reader_error, polarization_max_z=polarization_z, peak_k=k[peak].tolist(),
                 peak_expected=float(expected_total[peak]), peak_mean=float(mean[peak]), peak_sem=float(sem[peak]),
                 peak_lag1=float(rho[peak]), species_reconstruction_error=species_error,
                 covered_reference_weight=float(expected.sum()),
-                passed=bool(label_error < 2e-6 and z.max() < 7 and max(channel_z, default=0) < 7 and species_error < 1e-10))
+                passed=bool(label_error < 2e-6 and z.max() < 7 and max(channel_z, default=0) < 7 and species_error < 1e-10 and (polarization_z is None or polarization_z < 7)))
             results.append(result)
     (out / 'analysis.json').write_text(json.dumps(results, indent=2))
     print(json.dumps(results, indent=2))
