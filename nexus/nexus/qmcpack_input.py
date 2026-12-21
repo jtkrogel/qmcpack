@@ -2769,8 +2769,12 @@ class gofr(QIxml):
 
 class paircorrelation(QIxml):
     tag = 'estimator'
-    attributes = ('type','name','num_bin','rmax','dr','sources')
+    attributes = ('spin_resolved','type','name','num_bin','rmax','dr','sources','source')
     identifier = 'name'
+    write_types = obj(spin_resolved=yesno)
+
+    def init_from_xml(self,xml):
+        QIxml.init_from_xml(self,_canonical_attribute_parameters(xml,{'spin_resolved'}))
 #end class paircorrelation
 
 class selfhealingoverlap(QIxml):

@@ -1,11 +1,11 @@
 """Keep absence distinct from explicit false for native spinor preflight."""
 import pytest
 from ..qmcpack_input import (
-    spindensity, gofr, energydensity, onebodydensitymatrices,
+    spindensity, gofr, paircorrelation, energydensity, onebodydensitymatrices,
     momentumdistribution, structurefactor,
 )
 
-@pytest.mark.parametrize('estimator', [spindensity, gofr, energydensity,
+@pytest.mark.parametrize('estimator', [spindensity, gofr, paircorrelation, energydensity,
                                       onebodydensitymatrices, momentumdistribution,
                                       structurefactor])
 @pytest.mark.parametrize('selection', [None, True, False])
@@ -18,7 +18,7 @@ def test_spin_selection_provenance(estimator, selection):
     if selection is not None:
         assert 'spin_resolved="{}"'.format('yes' if selection else 'no') in xml
 
-@pytest.mark.parametrize('estimator', [spindensity, gofr, energydensity,
+@pytest.mark.parametrize('estimator', [spindensity, gofr, paircorrelation, energydensity,
                                       onebodydensitymatrices, momentumdistribution,
                                       structurefactor])
 @pytest.mark.parametrize('selection', ['yes', 'no'])
