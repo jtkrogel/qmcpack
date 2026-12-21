@@ -4,7 +4,7 @@ import argparse,json,shutil
 from pathlib import Path
 import xml.etree.ElementTree as E
 import numpy as np
-p=argparse.ArgumentParser();p.add_argument('directory',type=Path);p.add_argument('--algorithm',default='table_method');p.add_argument('--seed',type=int,default=71);p.add_argument('--blocks',type=int,default=128);p.add_argument('--threads',type=int,default=1);a=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('directory',type=Path);p.add_argument('--algorithm',default='table_method');p.add_argument('--seed',type=int,default=71);p.add_argument('--blocks',type=int,default=128);p.add_argument('--threads',type=int,default=1);p.add_argument('--periodic-boundary',action='store_true');a=p.parse_args()
 source=next((parent for parent in Path(__file__).resolve().parents if (parent/'src/Estimators').is_dir()), Path(__file__).resolve().parents[1]/'qmcpack');a.directory.mkdir(parents=True,exist_ok=True)
 shutil.copy(source/'src/QMCWaveFunctions/tests/lcao_spinor.h5',a.directory/'orbitals.h5')
 r=E.Element('simulation');project=E.SubElement(r,'project',id='spinor_ci',series='0');E.SubElement(project,'parameter',name='driver_version').text='batched';E.SubElement(r,'random',seed=str(a.seed));sys=E.SubElement(r,'qmcsystem')

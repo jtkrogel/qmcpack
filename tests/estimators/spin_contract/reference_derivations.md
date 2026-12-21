@@ -81,3 +81,31 @@ Incomplete gamma functions give exact radial-bin probabilities. For the chosen
 coefficients, A=.37125, B=1.545833333333333, C=.61875, and the integrated weight
 is exactly 2!*sum(abs(c)^2)=1.67. This supplies an independent nontrivial CI
 spatial-pair reference in VMC, DMC and restarts, without a spin projection.
+
+Precision and periodic-move validation
+-------------------------------------
+The full-precision p-shell CI fixture completed drifted VMC. In the first actual
+mixed-precision true-serial run, drifted VMC failed at block 92 in the production
+wavefunction's proposed-move gradient path (NaNguard, TWF::mw_calcRatioGrad), before
+estimator accumulation. The failed state is retained in the lane evidence.
+The same wavefunction and mixed executable complete nondrift VMC and ordinary
+DMC with the same independent coefficient/energy/pair references. The matrix
+therefore uses supported nondrift VMC for the two-electron estimator fixture;
+this does not claim the original mixed drift path is fixed. DMC uses 32-step
+blocks and 128 warmup steps to resolve diffusion correlations more effectively;
+checkpoint restarts preserve that block length.
+
+The periodic generator's --periodic-boundary option moves the ionic/orbital
+center to a cell face and initializes electrons on both sides of its periodic
+image. It retains every translationally invariant reference above. Checkpoints
+must show accepted lower- and upper-face crossings and finite unrestricted
+spin coordinates. ParticleSet retains unwrapped coordinates; periodic distance
+tables apply minimum images. The analysis verifies these crossings separately
+from statistical observable comparisons.
+A temporary diagnostic reproduced the failed proposed move at z=4 exactly,
+with finite ratio 1.298035877+.860393402i. For the reference px/py determinant,
+its z-gradient pivot is zero on that center plane. The existing table-gradient
+construction applies an inverse update using that pivot; the full CI derivative
+need not vanish because the other determinant contains pz. This is retained as
+an uncorrected multideterminant gradient-construction limitation. No changes
+to those algorithms or suppression of NaNguard are included in this lane.

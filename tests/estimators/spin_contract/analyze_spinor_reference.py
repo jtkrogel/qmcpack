@@ -24,3 +24,13 @@ for path in map(Path,sys.argv[1:]):
    matrix=f['rdm/number_matrix/total/value'][()];expected=np.zeros((2,2,2));expected[0,0,0]=expected[1,1,0]=1;compare('rdm',matrix,expected)
  (path/'statistics.json').write_text(json.dumps(results,indent=2));print(path,{key:result['pass_6sigma'] for key,result in results.items()})
  if not all(x['pass_6sigma'] for x in results.values()):raise AssertionError(path)
+ if 'periodic_center' in ref:
+  with h5py.File(path/'spinor_ci.s000.config.h5') as f:
+   positions=f['state_0/walkers'][()];spins=f['state_0/walker_spins'][()]
+   initial=np.array([[.2,.1,7.9],[7.8,7.9,.3]])
+   lower=int(np.count_nonzero((positions<0)&(initial<1)))
+   upper=int(np.count_nonzero((positions>8)&(initial>7)))
+   if not lower or not upper:raise AssertionError('No accepted crossings of both periodic faces')
+   if not np.all(np.isfinite(spins)):raise AssertionError('Nonfinite arbitrary spin coordinates')
+   crossings=dict(lower_face_crossings=lower,upper_face_crossings=upper,min_spin=float(spins.min()),max_spin=float(spins.max()),note='Positions are unwrapped; distance tables use periodic minimum images.')
+   (path/'boundary_crossings.json').write_text(json.dumps(crossings,indent=2));print(crossings)

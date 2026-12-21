@@ -61,3 +61,10 @@ actual linked libraries, cases, statistics and completion status are retained.
 A profile is marked passed only after all its listed commands succeed. MPI
 initialization requires local runtime sockets; execute it in an environment
 that permits those sockets.
+
+The matrix periodic fixtures additionally use --periodic-boundary: their Gaussian
+center lies on a cell face, so accepted moves cross both faces. Checkpoint-based
+boundary_crossings.json records those events and the unrestricted spin range.
+The genuine two-electron CI uses nondrift VMC and ordinary drifted DMC; a retained
+mixed-precision drifted-VMC gradient failure is documented in reference_derivations.md.
+The matrix does not relabel this uncorrected wavefunction path as passing.

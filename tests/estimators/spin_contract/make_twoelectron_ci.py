@@ -8,6 +8,14 @@ for ci,occupation in zip(detlist,['1100','0011']):ci.set('occ0',occupation)
 h=system.find('hamiltonian')
 for term in list(h):h.remove(term)
 E.SubElement(h,'extpot',type='harmonic_ext',mass='1',frequency='5',center='4 4 4')
+# Keep this estimator fixture away from the existing mixed-precision proposed-
+# gradient failure seen with drifted VMC. DMC still uses its usual drift path,
+# with longer blocks so diffusion correlations are resolved in block errors.
+for q in r.findall('qmc'):
+ if q.get('method')=='vmc':E.SubElement(q,'parameter',name='usedrift').text='no'
+ else:
+  q.find("parameter[@name='steps']").text='32'
+  q.find("parameter[@name='warmupsteps']").text='128'
 es=system.find('estimators')
 for estimator in list(es):
  if estimator.get('type') not in ['SelfHealingOverlap','PairCorrelation']:es.remove(estimator)

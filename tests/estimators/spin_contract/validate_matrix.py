@@ -73,7 +73,7 @@ for profile in a.profile or DEFAULT:
         for seed in [71,109]:
             directory=outputs/f'{label}-{seed}'
             if list(directory.glob('*.stat.h5')):raise RuntimeError('Refusing to overwrite measurements: '+str(directory))
-            helper(profile,generator,[directory,'--seed',seed,'--blocks',128 if label=='collinear' else 256,'--threads',threads],logs/f'{label}-{seed}-prepare.log')
+            helper(profile,generator,[directory,'--seed',seed,'--blocks',128 if label=='collinear' else 256,'--threads',threads]+(['--periodic-boundary'] if label=='periodic' else []),logs/f'{label}-{seed}-prepare.log')
             helper(profile,'execute.py',[binary,directory,'--ranks',ranks,'--threads',threads],logs/f'{label}-{seed}.log')
             helper(profile,'analyze_collinear.py' if label=='collinear' else 'analyze_spinor_reference.py',[directory],logs/f'{label}-{seed}-analysis.log')
             nexus_environment=dict(environment,PYTHONPATH=str(source/'nexus'))
