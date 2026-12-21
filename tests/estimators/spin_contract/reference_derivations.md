@@ -67,3 +67,17 @@ local oscillator energy remains 25 everywhere. The retained corner/no-drift
 diagnostics demonstrate this failure; the centered runs restore the independent
 references. The centered Gaussian density has exp(-80) suppression at cell
 faces, negligible for the recorded statistical uncertainties.
+
+Nontrivial CI spatial-pair reference
+-----------------------------------
+p_shell_pair_reference.py traces over the four physical two-electron spin
+configurations in the analytic disjoint-determinant p-shell state. Factoring
+out the independent s-Gaussian position density leaves a quartic polynomial.
+The center coordinate is Gaussian with variance 1/(8a), independent of the
+relative coordinate with variance 1/(2a). Three-point Gaussian quadrature in
+each center coordinate and the 14-point degree-five spherical rule integrate
+that quartic exactly. Its conditional angular average is A+B*r^2+C*r^4.
+Incomplete gamma functions give exact radial-bin probabilities. For the chosen
+coefficients, A=.37125, B=1.545833333333333, C=.61875, and the integrated weight
+is exactly 2!*sum(abs(c)^2)=1.67. This supplies an independent nontrivial CI
+spatial-pair reference in VMC, DMC and restarts, without a spin projection.

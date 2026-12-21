@@ -33,3 +33,31 @@ name ``total`` is reserved for aggregate density and shared-basis matrix output.
 Electron-ion Coulomb and ECP contributions, including spin-orbit terms, use
 equal electron/ion listener shares. Purely electronic one-body terms stay on
 their electron. Adding electron and ion fields counts each interaction once.
+
+Reproduction
+------------
+Use a Python with numpy, scipy and h5py for the fixture/analysis scripts. Nexus
+reader checks additionally need the repository's supported Python and dependencies.
+For example, from the lane workspace:
+
+    taskset -c 4,6,14,15 env OPENBLAS_NUM_THREADS=1 /usr/bin/python3 \
+      qmcpack/tests/estimators/spin_contract/run_ci_matrix.py \
+      builds/complex/bin/qmcpack_complex runs/reproduce_ci
+
+This runs actual one-/two-electron CI with table, precomputed-table and adjoint
+algorithms, independent seeds, VMC/DMC transitions and checkpoint restarts.
+The two-electron eigenstate includes the independent nontrivial spatial-pair
+reference. Every run retains input/binary identities and full block histories.
+
+The complete CPU configuration sweep is sequential and enforces the lane mask,
+build -j2 and at most four rank-times-thread workers:
+
+    taskset -c 4,5,6,7,14,15 env OPENBLAS_NUM_THREADS=1 /usr/bin/python3 \
+      qmcpack/tests/estimators/spin_contract/validate_matrix.py "$PWD" --resume
+
+It distinguishes MPI=OFF/OMP=OFF true serial, MPI-only, OpenMP-only and hybrid
+builds, in real/complex and full/mixed precision. Logs, binary/cache hashes,
+actual linked libraries, cases, statistics and completion status are retained.
+A profile is marked passed only after all its listed commands succeed. MPI
+initialization requires local runtime sockets; execute it in an environment
+that permits those sockets.

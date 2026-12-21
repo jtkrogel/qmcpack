@@ -10,7 +10,9 @@ for term in list(h):h.remove(term)
 E.SubElement(h,'extpot',type='harmonic_ext',mass='1',frequency='5',center='4 4 4')
 es=system.find('estimators')
 for estimator in list(es):
- if estimator.get('type')!='SelfHealingOverlap':es.remove(estimator)
+ if estimator.get('type') not in ['SelfHealingOverlap','PairCorrelation']:es.remove(estimator)
+ else:
+  if estimator.get('type')=='PairCorrelation':estimator.set('num_bin','8');estimator.set('rmax','2')
 E.indent(r);E.ElementTree(r).write(a.directory/'input.xml')
 up=np.array([[1,0,0],[0,1,0],[0,0,1],[1,0,0]],complex)/math.sqrt(2)
 down=np.array([[1j,0,0],[0,-1j,0],[0,0,1],[-1j,0,0]],complex)/math.sqrt(2)
@@ -20,4 +22,6 @@ with h5py.File(a.directory/'orbitals.h5','r+') as f:
  for name,matrix in [('eigenset_0',up.real),('eigenset_0_imag',up.imag),('eigenset_1',down.real),('eigenset_1_imag',down.imag)]:
   del f['Super_Twist/'+name];f['Super_Twist'].create_dataset(name,data=matrix)
 ref=json.loads((a.directory/'reference.json').read_text());coeff=np.array([complex(*z) for z in ref['coefficients']]);expected=coeff/np.vdot(coeff,coeff).real;ref.update(particles=2,orbital_gram='identity: orthogonal Cartesian p orbitals and orthogonal spinors for repeated px',gram=[[[1,0],[0,0]],[[0,0],[1,0]]],overlap=[[z.real,z.imag] for z in expected],expected_energy=25)
+from p_shell_pair_reference import pair_reference
+ref.update(pair_reference(coeff))
 (a.directory/'reference.json').write_text(json.dumps(ref,indent=2))

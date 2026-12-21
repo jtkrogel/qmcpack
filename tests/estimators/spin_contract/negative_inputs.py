@@ -14,6 +14,9 @@ for type in ['SpinDensity','PairCorrelation','OneBodyDensityMatrices','EnergyDen
   for form in ['attribute','parameter'] if option!='omitted' else ['absent']:
    directory=a.output/(type+'-'+option+'-'+form);directory.mkdir(exist_ok=True)
    r=copy.deepcopy(root);es=r.find('qmcsystem/estimators')
+   for q in r.findall('qmc'):
+    count=q.find("parameter[@name='crowds']")
+    if count is not None:count.text='1'
    target=es.find("estimator[@type='"+type+"']")
    if target is None:
     target=E.SubElement(es,'estimator',type=type,name='negative');E.SubElement(target,'parameter',name='grid').text='2 2 2'

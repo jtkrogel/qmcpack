@@ -29,6 +29,12 @@ if __name__ == '__main__':
              if ref.get('particles',1)==1:
                  pair=f['pairs/gofr_e_total/values'][()]
                  if np.any(pair):raise AssertionError('one-electron self-pair contribution')
-             results.append(dict(path=str(filename),blocks=len(x),mean=mean.tolist(),error=error.tolist(),tau_blocks=tau.tolist(),reference=expected.tolist(),z=z.tolist(),pass_6sigma=bool(np.all(abs(z)<6))))
+             entry=dict(path=str(filename),blocks=len(x),mean=mean.tolist(),error=error.tolist(),tau_blocks=tau.tolist(),reference=expected.tolist(),z=z.tolist(),pass_6sigma=bool(np.all(abs(z)<6)))
+             if 'pair' in ref:
+                 pair=f['pairs/gofr_e_total/values'][()]
+                 pm,pe,pt=statistics(pair);pz=(pm-np.array(ref['pair']))/np.maximum(pe,1e-10)
+                 entry.update(pair_mean=pm.tolist(),pair_error=pe.tolist(),pair_tau_blocks=pt.tolist(),pair_z=pz.tolist())
+                 entry['pass_6sigma']=entry['pass_6sigma'] and bool(np.all(abs(pz)<6))
+             results.append(entry)
  print(json.dumps(results,indent=2))
  if not all(r['pass_6sigma'] for r in results):sys.exit(1)
