@@ -635,12 +635,22 @@ void MultiDiracDeterminant::evaluateDetsAndGradsForPtclMoveWithSpin(const Partic
       auto it(confgList[ReferenceDeterminant].occup.begin());
       for (size_t i = 0; i < NumPtcls; i++)
         psiV_temp[i] = dpsiV[*(it++)][idim];
-      InverseUpdateByColumn(dpsiMinv, psiV_temp, workV1, workV2, WorkingIndex, ratioGradRef[idim]);
+      const bool zero_pivot = ratioGradRef[idim] == ValueType(0);
+      if (zero_pivot)
+        for (size_t i = 0; i < NumPtcls; ++i)
+          psiV_temp[i] += psiV[confgList[ReferenceDeterminant].occup[i]];
+      InverseUpdateByColumn(dpsiMinv, psiV_temp, workV1, workV2, WorkingIndex,
+                            zero_pivot ? curRatio : ratioGradRef[idim]);
       for (size_t i = 0; i < NumOrbitals; i++)
-        TpsiM(i, WorkingIndex) = dpsiV[i][idim];
+        TpsiM(i, WorkingIndex) = dpsiV[i][idim] + (zero_pivot ? psiV[i] : ValueType(0));
     }
+    const bool zero_pivot = ratioGradRef[idim] == ValueType(0);
     buildTableMatrix_calculateGradRatios(ReferenceDeterminant, dpsiMinv, TpsiM, *detData, *uniquePairs, *DetSigns,
-                                         ratioGradRef[idim] / curRatio, table_matrix, idim, WorkingIndex, new_grads);
+                                         zero_pivot ? ValueType(1) : ratioGradRef[idim] / curRatio,
+                                         table_matrix, idim, WorkingIndex, new_grads);
+    if (zero_pivot)
+      for (size_t det = 0; det < getNumDets(); ++det)
+        new_grads(det, WorkingIndex)[idim] -= new_ratios_to_ref_[det];
   }
 
   //Now compute the spin gradient, same procedure as normal gradient components above
@@ -942,11 +952,18 @@ void MultiDiracDeterminant::evaluateGradsWithSpin(ParticleSet& P, int iat)
       ratioG += psiMinv(i, WorkingIndex) * dpsiM(WorkingIndex, *it)[idim];
       it++;
     }
-    InverseUpdateByColumn(dpsiMinv, psiV_temp, workV1, workV2, WorkingIndex, ratioG);
+    const bool zero_pivot = ratioG == ValueType(0);
+    if (zero_pivot)
+      for (size_t i = 0; i < NumPtcls; ++i)
+        psiV_temp[i] += psiM(WorkingIndex, confgList[ReferenceDeterminant].occup[i]);
+    InverseUpdateByColumn(dpsiMinv, psiV_temp, workV1, workV2, WorkingIndex, zero_pivot ? ValueType(1) : ratioG);
     for (size_t i = 0; i < NumOrbitals; i++)
-      TpsiM(i, WorkingIndex) = dpsiM(WorkingIndex, i)[idim];
+      TpsiM(i, WorkingIndex) = dpsiM(WorkingIndex, i)[idim] + (zero_pivot ? psiM(WorkingIndex, i) : ValueType(0));
     buildTableMatrix_calculateGradRatios(ReferenceDeterminant, dpsiMinv, TpsiM, *detData, *uniquePairs, *DetSigns,
-                                         ratioG, table_matrix, idim, WorkingIndex, grads);
+                                         zero_pivot ? ValueType(1) : ratioG, table_matrix, idim, WorkingIndex, grads);
+    if (zero_pivot)
+      for (size_t det = 0; det < getNumDets(); ++det)
+        grads(det, WorkingIndex)[idim] -= ratios_to_ref_[det];
   }
 
   //Now compute the spin gradient, same procedure as normal gradient components above

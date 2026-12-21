@@ -37,6 +37,7 @@ make_file_alias(${qmcpack_SOURCE_DIR}/tests/solids/diamondC_1x1x1_pp/pwscf.pwscf
 
 set(UTEST_INPUT_FILES ${ALIASED_FILES}
     ${qmcpack_SOURCE_DIR}/src/QMCWaveFunctions/tests/lcao_spinor.h5
+    ${CMAKE_CURRENT_SOURCE_DIR}/lcao_spinor_p_shell.h5
     ${qmcpack_SOURCE_DIR}/tests/solids/monoO_noncollinear_1x1x1_pp/o2_45deg_spins.pwscf.h5
     ${qmcpack_SOURCE_DIR}/tests/pseudopotentials_for_tests/C.BFD.xml
     ${qmcpack_SOURCE_DIR}/src/QMCWaveFunctions/tests/rot_multi_2det_Be_STO.wfnoj.xml)

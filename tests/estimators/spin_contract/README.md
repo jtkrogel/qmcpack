@@ -65,6 +65,8 @@ that permits those sockets.
 The matrix periodic fixtures additionally use --periodic-boundary: their Gaussian
 center lies on a cell face, so accepted moves cross both faces. Checkpoint-based
 boundary_crossings.json records those events and the unrestricted spin range.
-The genuine two-electron CI uses nondrift VMC and ordinary drifted DMC; a retained
-mixed-precision drifted-VMC gradient failure is documented in reference_derivations.md.
-The matrix does not relabel this uncorrected wavefunction path as passing.
+The genuine two-electron CI uses drifted VMC and ordinary DMC. An exact-zero
+reference-gradient pivot found by the mixed-precision physical runs is covered by
+a CPU spinor correctness fallback and a native analytic regression; the original
+failed XML now completes unchanged. See reference_derivations.md for the retained
+failure diagnosis and the determinant-linearity argument.
