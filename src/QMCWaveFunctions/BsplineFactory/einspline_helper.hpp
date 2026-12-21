@@ -105,11 +105,21 @@ inline void fix_phase_rotate_c2r(Array<std::complex<T>, 3>& in,
     }
   }
 
-  const T x   = (rNorm - iNorm) / riNorm;
-  const T y   = 1.0 / std::sqrt(x * x + 4.0);
-  const T phs = std::sqrt(0.5 - y);
-  phase_r     = phs;
-  phase_i     = (x < 0) ? std::sqrt(1.0 - phs * phs) : -std::sqrt(1.0 - phs * phs);
+  // Equal component norms with zero overlap already have balanced components.
+  // The ratio below would be 0/0; a unit phase preserves this valid function.
+  if (rNorm == iNorm && riNorm == T(0))
+  {
+    phase_r = T(1);
+    phase_i = T(0);
+  }
+  else
+  {
+    const T x   = (rNorm - iNorm) / riNorm;
+    const T y   = 1.0 / std::sqrt(x * x + 4.0);
+    const T phs = std::sqrt(0.5 - y);
+    phase_r     = phs;
+    phase_i     = (x < 0) ? std::sqrt(1.0 - phs * phs) : -std::sqrt(1.0 - phs * phs);
+  }
 
 #pragma omp parallel for
   for (int ix = 0; ix < nx; ix++)
@@ -271,11 +281,21 @@ inline void compute_phase(const Array<std::complex<T>, 3>& in, const TinyVector<
     }
   }
 
-  const T x   = (rNorm - iNorm) / riNorm;
-  const T y   = 1.0 / std::sqrt(x * x + 4.0);
-  const T phs = std::sqrt(0.5 - y);
-  phase_r     = phs;
-  phase_i     = (x < 0) ? std::sqrt(1.0 - phs * phs) : -std::sqrt(1.0 - phs * phs);
+  // Equal component norms with zero overlap already have balanced components.
+  // The ratio below would be 0/0; a unit phase preserves this valid function.
+  if (rNorm == iNorm && riNorm == T(0))
+  {
+    phase_r = T(1);
+    phase_i = T(0);
+  }
+  else
+  {
+    const T x   = (rNorm - iNorm) / riNorm;
+    const T y   = 1.0 / std::sqrt(x * x + 4.0);
+    const T phs = std::sqrt(0.5 - y);
+    phase_r     = phs;
+    phase_i     = (x < 0) ? std::sqrt(1.0 - phs * phs) : -std::sqrt(1.0 - phs * phs);
+  }
 }
 
 /** rotate the state after 3dfft
