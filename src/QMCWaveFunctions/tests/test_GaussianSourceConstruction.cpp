@@ -10,6 +10,10 @@
 #include "QMCWaveFunctions/LCAO/GaussianOrbitalMetric.h"
 #include "OhmmsData/Libxml2Doc.h"
 #include "Message/Communicate.h"
+#include "Message/CommOperators.h"
+#include "io/hdf/hdf_archive.h"
+#include <filesystem>
+#include <cstdlib>
 
 namespace qmcplusplus
 {
@@ -90,4 +94,64 @@ TEST_CASE("Gaussian builders retain actual radial factors angular conventions an
     CHECK((*functions)[0].center[0]==Catch::Approx(.23));
   }
 }
+TEST_CASE("HDF Gaussian radial cutoff is invariant under basis group order", "[wavefunction][gaussian_cutoff]")
+{
+  auto& world=*OHMMS::Controller;
+  std::filesystem::path directory;
+  struct Cleanup
+  {
+    const std::filesystem::path& directory;
+    ~Cleanup(){if(!directory.empty()){std::error_code error;std::filesystem::remove_all(directory,error);}}
+  } cleanup{directory};
+  int failures=0;
+  try
+  {
+    auto pattern=(std::filesystem::temp_directory_path()/"qmcpack-gaussian-cutoff-XXXXXX").string();
+    if(!::mkdtemp(pattern.data()))throw std::runtime_error("Cannot create Gaussian cutoff fixture");
+    directory=pattern;
+    for(int order=0;order<2;++order)
+    {
+      hdf_archive output;
+      if(!output.create(directory/("basis"+std::to_string(order)+".h5")))throw std::runtime_error("Cannot create Gaussian basis HDF");
+      output.push("basisset");
+      int elements=1;output.write(elements,"NbElements");
+      output.push("atomicBasisSet0");
+      std::string name="He-basis",element="He",angular="spherical",normalized="no",expansion="natural",grid="log";
+      output.write(name,"name");output.write(element,"elementType");output.write(angular,"angular");
+      output.write(normalized,"normalized");output.write(expansion,"expandYlm");output.write(grid,"grid_type");
+      double ri=1e-6,rf=100;int nodes=1001,groups=3;
+      output.write(ri,"grid_ri");output.write(rf,"grid_rf");output.write(nodes,"grid_npts");output.write(groups,"NbBasisGroups");
+      const std::array<double,3> exponents=order==0 ? std::array<double,3>{.18,.7,.4} : std::array<double,3>{.7,.4,.18};
+      for(int group=0;group<3;++group)
+      {
+        output.push("basisGroup"+std::to_string(group));
+        int n=group+1,l=0,radial=1;std::string rid="radial"+std::to_string(group),type="Gaussian";
+        output.write(n,"n");output.write(l,"l");output.write(rid,"rid");output.write(type,"type");output.write(radial,"NbRadFunc");
+        output.push("radfunctions");output.push("DataRad0");
+        double exponent=exponents[group],contraction=1;
+        output.write(exponent,"exponent");output.write(contraction,"contraction");
+        output.pop();output.pop();output.pop();
+      }
+    }
+  }
+  catch(const std::exception& error){failures=1;WARN(error.what());}
+  world.allreduce(failures);REQUIRE(failures==0);
+  Lattice lattice;lattice.R.diagonal(20.);lattice.BoxBConds=0;lattice.reset();
+  SimulationCell cell(lattice);ParticleSet ions(cell),electrons(cell);
+  ions.setName("ion0");electrons.setName("e");
+  ions.getSpeciesSet().addSpecies("He");ions.create({1});electrons.create({1});ions.update();
+  std::array<double,2> cutoffs{};
+  for(int order=0;order<2;++order)
+  {
+    const std::string xml="<tmp href='"+(directory/("basis"+std::to_string(order)+".h5")).string()+
+        "'><basisset name='LCAOBSet' keyword='GTO' transform='yes'/></tmp>";
+    Libxml2Document document;REQUIRE(document.parseFromString(xml));
+    LCAOrbitalBuilder builder(electrons,ions,world,document.getRoot());
+    const auto functions=builder.getBasissetMap().at("LCAOBSet")->getSourceGaussianFunctions();
+    REQUIRE(functions);REQUIRE(functions->size()==3);REQUIRE((*functions)[0].radial_cutoff);
+    cutoffs[order]=*(*functions)[0].radial_cutoff;
+  }
+  CHECK(cutoffs[0]==Catch::Approx(cutoffs[1]).epsilon(1e-14));
+}
+
 }

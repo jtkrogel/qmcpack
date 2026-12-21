@@ -303,7 +303,9 @@ void RadialOrbitalSetBuilder<COT>::addGaussianH5(hdf_archive& hin)
   //a class global variable even though it should apply here and
   //similar locations on a function by function basis.
   RealType r0 = find_cutoff(*gset, 100.);
-  m_rcut_safe = 6 * std::max(m_rcut_safe, r0);
+  // Apply the safety margin to this function, without repeatedly enlarging
+  // the previously accumulated maximum as more basis groups are read.
+  m_rcut_safe = std::max(m_rcut_safe, 6 * r0);
   radTemp.push_back(std::make_unique<A2NTransformer<RealType, gto_type>>(std::move(gset)));
   m_orbitals.RnlID.push_back(m_nlms);
 }
