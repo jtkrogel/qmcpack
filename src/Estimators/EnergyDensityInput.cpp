@@ -17,7 +17,10 @@ std::any makeMeasurementGridInput(xmlNodePtr node, std::string& value_label)
   if (name.empty() || name == "." || name == ".." || name.find('/') != std::string::npos)
     throw UniformCommunicateError("EnergyDensity: measurement_grid requires a nonempty ordinary HDF group name without slashes");
   value_label = "measurement_grid";
-  return SpinDensityInput(node);
+  SpinDensityInput geometry(node);
+  if (geometry.has_spin_resolved())
+    throw UniformCommunicateError("EnergyDensity: spin_resolved belongs on the estimator, not measurement_grid");
+  return geometry;
 }
 
 void EnergyDensityInput::EnergyDensityInputSection::checkParticularValidity()
@@ -42,6 +45,7 @@ void EnergyDensityInput::EnergyDensityInputSection::checkParticularValidity()
 EnergyDensityInput::EnergyDensityInput(xmlNodePtr node)
 {
   input_section_.readXML(node);
+  readSpinResolved(input_section_);
   auto setIfInInput = LAMBDA_setIfInInput;
   setIfInInput(name_, "name");
   setIfInInput(dynamic_, "dynamic");

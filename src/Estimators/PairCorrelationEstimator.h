@@ -114,7 +114,7 @@ private:
   const ParticleSet& getParticleSet(const PSPool& psetpool, const std::string& psname) const;
 
 private:
-  const PairCorrelationInput input_;
+  PairCorrelationInput input_;
   ParticleLayout target_layout_;
   std::vector<ParticleLayout> source_layouts_;
   std::vector<Channel> channels_;

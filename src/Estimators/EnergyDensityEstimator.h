@@ -67,19 +67,20 @@ private:
     DirectGrid(const SpinDensityInput& input, const Lattice& simulation)
         : name(input.get_name()), geometry(input, simulation), outside(3) {}
     DirectGrid(const DirectGrid& other)
-        : name(other.name), geometry(other.geometry), values(other.values.rows(), 3), outside(3) {}
+        : name(other.name), geometry(other.geometry), values(other.values.rows(), other.values.cols()), outside(other.outside.size()) {}
   };
   static const ParticleSet& getParticleSet(const PSPool& pool, const std::string& name);
   void constructBackend();
   void prepareGrids();
   void deposit(const RectilinearGrid::Position& position, const std::array<FullPrecReal, 3>& values,
-               std::optional<int> static_ion = std::nullopt);
+               std::optional<int> static_ion = std::nullopt, int species = -1);
   static void combineActiveReports(const CrowdEnergyValues<Real>& reports,
                                   std::vector<Vector<FullPrecReal>>& result,
                                   const RefVector<MCPWalker>& walkers, std::size_t particles);
   EnergyDensityInput input_;
   ParticleSet pset_dynamic_;
   std::optional<ParticleSet> pset_static_;
+  int nfields_ = 3;
   std::size_t dynamic_count_;
   std::size_t ion_count_ = 0;
   std::unique_ptr<LegacyBackend> legacy_;

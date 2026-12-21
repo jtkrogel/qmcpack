@@ -70,7 +70,8 @@ MomentumDistribution::MomentumDistribution(MomentumDistributionInput&& input, si
   for (int d = 0; d < 3; ++d)
     if (!lattice.BoxBConds[d])
       throw UniformCommunicateError("MomentumDistribution: reciprocal occupations require a fully periodic cell");
-  if (input_.get_spin_resolved() && (!particles || particles->isSpinor()))
+  input_.resolveSpin(particles && particles->isSpinor(), "MomentumDistribution");
+  if (input_.get_spin_resolved() && !particles)
     throw UniformCommunicateError("MomentumDistribution: species channels require a collinear ParticleSet");
   if (particles)
   {
@@ -155,8 +156,8 @@ std::unique_ptr<OperatorEstBase> MomentumDistribution::spawnCrowdClone() const
 }
 void MomentumDistribution::validateParticles(const ParticleSet& particles) const
 {
-  if (input_.get_spin_resolved() && particles.isSpinor())
-    throw std::runtime_error("MomentumDistribution: species channels require a collinear ParticleSet");
+  if (particles.isSpinor() != input_.is_automatic_spinor())
+    throw std::runtime_error("MomentumDistribution: spinor context changed or was absent at construction");
   if (particles.getTotalNum() != num_particles_)
     throw std::runtime_error("MomentumDistribution: particle count changed");
   for (size_t species = 0; species < populations_.size(); ++species)
@@ -357,6 +358,8 @@ void MomentumDistribution::registerOperatorEstimator(hdf_archive& file)
   total.addProperty(kPoints, "kpoints", file);
   total.addProperty(kWeights, "kweights", file);
   file.push(my_name_, true);
+  auto spin_treatment = input_.get_spin_treatment();
+  file.write(spin_treatment, "spin_treatment");
   std::string type = "MomentumDistribution";
   std::string units = "inverse Bohr";
   std::string normalization = "occupation per k; total=sum_species; no particle or volume division";

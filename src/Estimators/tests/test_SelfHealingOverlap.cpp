@@ -448,3 +448,70 @@ TEST_CASE("SelfHealingOverlap finite guards cover SIMD blocks and tails", "[esti
   for (const double value : estimator.get_data()) CHECK(value == 0);
 }
 } // namespace qmcplusplus
+
+#ifdef QMC_COMPLEX
+namespace qmcplusplus
+{
+TEST_CASE("SelfHealingOverlap actual spinor CI survives accepted spatial and spin moves", "[estimators][selfhealing][spin_contract]")
+{
+  using Complex = std::complex<double>;
+  const std::array<Complex,2> up{{{.25,.75},{.75,.25}}}, down{{{-.2,.8},{.8,-.2}}}, coefficients{{{.8,.1},{-.25,.35}}};
+  for (const std::string algorithm : {"table_method", "precomputed_table_method", "adjoint"})
+  {
+    CAPTURE(algorithm);
+    ParticleSetPool pool(*OHMMS::Controller);
+    auto ions = std::make_unique<ParticleSet>(pool.getSimulationCell());
+    ions->setName("ion"); ions->create({1}); ions->getSpeciesSet().addSpecies("H"); ions->R[0]={0,0,0};
+    ions->update(); pool.addParticleSet(std::move(ions));
+    auto owner = std::make_unique<ParticleSet>(pool.getSimulationCell());
+    auto& particles = *owner;
+    particles.setName("e"); particles.create({1}); particles.setSpinor(true);
+    auto& species = particles.getSpeciesSet(); species.addSpecies("u");
+    species(species.addAttribute("mass"),0)=1; species(species.addAttribute("charge"),0)=-1;
+    particles.resetGroups(); particles.R[0]={.2,.1,-.1}; particles.spins[0]=.37;
+    pool.addParticleSet(std::move(owner));
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<wavefunction name='psi0' target='e'>"
+      "<sposet_builder name='spinorb' type='molecularorbital' source='ion' href='lcao_spinor.h5' precision='double'>"
+      "<basisset transform='yes'/><sposet name='spinors' size='2'/></sposet_builder><determinantset>"
+      "<multideterminant optimize='no' spo_0='spinors' algorithm='"+algorithm+"'>"
+      "<detlist size='2' type='DETS' nc0='0' ne0='1' nstates='2' cutoff='1e-20'>"
+      "<ci coeff_real='.8' coeff_imag='.1' occ0='10'/><ci coeff_real='-.25' coeff_imag='.35' occ0='01'/>"
+      "</detlist></multideterminant></determinantset></wavefunction>"));
+    WaveFunctionFactory factory(particles,pool.getPool(),*OHMMS::Controller);
+    RuntimeOptions runtime; auto psi=factory.buildTWF(doc.getRoot(),runtime);
+    particles.update(); psi->evaluateLog(particles);
+    REQUIRE(doc.parseFromString("<estimator type='SelfHealingOverlap' name='actual_spinor'/>"));
+    SelfHealingOverlap estimator(SelfHealingOverlapInput(doc.getRoot()),*psi);
+    OperatorEstBase::MCPWalker walker(1); FakeRandom<QMCTraits::FullPrecRealType> rng;
+    auto orbitals = [&](double spin) {
+      return std::array<Complex,2>{{up[0]*std::polar(1.0,spin)+down[0]*std::polar(1.0,-spin),
+                                   up[1]*std::polar(1.0,spin)+down[1]*std::polar(1.0,-spin)}};
+    };
+    const double tolerance = std::is_same_v<QMCTraits::RealType,float> ? 2e-4 : 2e-10;
+    for (int move=0;move<6;++move)
+    {
+      const double ds=move%2 ? -.43 : .61;
+      const ParticleSet::PosType displacement(.04,-.03,.02);
+      const auto before=orbitals(particles.spins[0]),after=orbitals(particles.spins[0]+ds);
+      const auto old_position=particles.R[0]; const auto new_position=old_position+displacement;
+      const Complex expected_ratio=std::exp(-2.5*(dot(new_position,new_position)-dot(old_position,old_position)))*
+          (coefficients[0]*after[0]+coefficients[1]*after[1])/(coefficients[0]*before[0]+coefficients[1]*before[1]);
+      psi->prepareGroup(particles,0); particles.makeMoveWithSpin(0,displacement,ds);
+      const Complex ratio=psi->calcRatio(particles,0);
+      CHECK(ratio.real()==Approx(expected_ratio.real()).margin(tolerance));
+      CHECK(ratio.imag()==Approx(expected_ratio.imag()).margin(tolerance));
+      psi->acceptMove(particles,0); particles.acceptMove(0); psi->completeUpdates();
+      estimator.zero(); estimator.accumulate({walker},{particles},{*psi},{},rng);
+      const Complex phi=coefficients[0]*after[0]+coefficients[1]*after[1];
+      for (int i=0;i<2;++i)
+      {
+        const auto expected=std::conj(after[i]/phi);
+        CHECK(estimator.get_data()[2*i]==Approx(expected.real()).margin(tolerance));
+        CHECK(estimator.get_data()[2*i+1]==Approx(expected.imag()).margin(tolerance));
+      }
+    }
+  }
+}
+}
+#endif

@@ -791,7 +791,7 @@ TEST_CASE("SpinDensity sparse crowds preserve walker normalization and bound que
       rank.zero(refs);
       CHECK(rank.get_walkers_weight() == Approx(19));
       rank.normalize(1.0 / rank.get_walkers_weight());
-      CHECK(std::accumulate(rank.get_data().begin(), rank.get_data().end(), 0.0) == Approx(32.0 / 19));
+      CHECK(std::accumulate(rank.get_data().begin(), rank.get_data().end(), 0.0) == Approx(64.0 / 19));
       CHECK(crowd->get_walkers_weight() == 0);
       rank.zero();
     }
@@ -1332,3 +1332,36 @@ TEST_CASE("Exact diagonal fallback supports directed rounding modes", "[estimato
 }
 
 } // namespace qmcplusplus
+
+namespace qmcplusplus
+{
+TEST_CASE("SpinDensity total equals species sum and rejects spinor context", "[estimators][spin_contract]")
+{
+  const SimulationCell cell;
+  ParticleSet particles(cell);
+  particles.create({1, 2});
+  auto& species = particles.getSpeciesSet();
+  species.addSpecies("u"); species.addSpecies("d");
+  const int members = species.addAttribute("membersize");
+  species(members, 0) = 1; species(members, 1) = 2;
+  particles.R = {{.2,.2,.2},{.3,.3,.3},{.7,.7,.7}};
+  Libxml2Document doc;
+  for (const std::string mode : {"", " spin_resolved='yes'", " spin_resolved='no'"})
+  {
+    REQUIRE(doc.parseFromString("<estimator type='SpinDensity'" + mode + "><parameter name='grid'>1 1 1</parameter>"
+        "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>0 0 0</parameter></estimator>"));
+    SpinDensityNew estimator(SpinDensityInput(doc.getRoot()), particles);
+    OperatorEstBase::MCPWalker walker(3); walker.Weight = 2;
+    FakeRandom<QMCTraits::FullPrecRealType> rng;
+    estimator.accumulate({walker}, {particles}, {}, {}, rng);
+    estimator.normalize(.5);
+    const auto& values = estimator.get_data();
+    REQUIRE(values.size() == (mode == " spin_resolved='no'" ? 1 : 3));
+    CHECK(values.back() == 3);
+    if (values.size() == 3) CHECK(values[0] + values[1] == values[2]);
+    particles.setSpinor(true);
+    CHECK_THROWS_AS(SpinDensityNew(SpinDensityInput(doc.getRoot()), particles), UniformCommunicateError);
+    particles.setSpinor(false);
+  }
+}
+}

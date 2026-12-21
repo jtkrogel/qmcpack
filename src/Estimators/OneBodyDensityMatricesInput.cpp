@@ -58,6 +58,7 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
 {
   // This results in checkParticularValidity being called on OneBodyDensityMatrixInputSection
   input_section_.readXML(cur);
+  readSpinResolved(input_section_);
   auto setIfInInput = LAMBDA_setIfInInput;
   setIfInInput(name_, "name");
   setIfInInput(use_drift_, "use_drift");

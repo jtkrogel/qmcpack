@@ -12,6 +12,7 @@
 #define QMCPLUSPLUS_MOMENTUMDISTRIBUTIONINPUT_H
 
 #include "InputSection.h"
+#include "SpinResolvedInput.h"
 
 namespace qmcplusplus
 {
@@ -20,7 +21,7 @@ class MomentumDistribution;
 
 /** Native representation for Momentum Distribution Estimators inputs
  */
-class MomentumDistributionInput
+class MomentumDistributionInput : public SpinResolvedInput
 {
 public:
   static constexpr std::string_view type_tag{"MomentumDistribution"};
@@ -57,7 +58,6 @@ private:
   MomentumDistributionInputSection input_section_;
 
   std::string name_{"nofk"};
-  bool spin_resolved_ = false;
   ///number of samples
   int samples_ = 40;
   //maximum k-value in the k-grid in cartesian coordinates
@@ -69,7 +69,6 @@ private:
 
 public:
   const std::string& get_name() const { return name_; }
-  bool get_spin_resolved() const { return spin_resolved_; }
   const int& get_samples() const { return samples_; }
   const Real& get_kmax() const { return kmax_; }
   const Real& get_kmax0() const { return kmax0_; }

@@ -29,7 +29,7 @@ public:
   using Value = QMCTraits::FullPrecValueType;
   using Complex = std::complex<Real>;
 
-  const MomentumDistributionInput input_;
+  MomentumDistributionInput input_;
   const PosType twist;
   const Lattice lattice;
   const Real norm_nofK;

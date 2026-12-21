@@ -13,6 +13,7 @@
 #define QMCPLUSPLUS_ENERGY_DENSITY_INPUT_H
 
 #include "InputSection.h"
+#include "SpinResolvedInput.h"
 #include "ReferencePointsInput.h"
 #include "SpaceGridInput.h"
 #include "SpinDensityInput.h"
@@ -34,7 +35,7 @@ class NESpaceGrid;
 
 /** Native representation for DensityMatrices1B Estimator's inputs
  */
-class EnergyDensityInput
+class EnergyDensityInput : public SpinResolvedInput
 {
 public:
   using Consumer = NEEnergyDensityEstimator;
@@ -46,10 +47,10 @@ public:
     EnergyDensityInputSection()
     {
       section_name = type_tag;
-      attributes   = {"name", "dynamic", "static", "ion_points"};
-      parameters   = {"reference_points", "spacegrid", "measurement_grid", "grid", "dr", "cell", "corner", "center", "folding"};
+      attributes   = {"spin_resolved", "name", "dynamic", "static", "ion_points"};
+      parameters   = {"spin_resolved", "reference_points", "spacegrid", "measurement_grid", "grid", "dr", "cell", "corner", "center", "folding"};
       strings      = {"name", "dynamic", "static"};
-      bools        = {"ion_points", "folding"};
+      bools        = {"spin_resolved", "ion_points", "folding"};
       positions    = {"grid", "dr", "corner", "center"};
       multi_reals  = {"cell"};
       delegates    = {"reference_points", "spacegrid", "measurement_grid"};

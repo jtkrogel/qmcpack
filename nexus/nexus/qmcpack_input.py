@@ -2610,11 +2610,14 @@ class localenergy(QIxml):
 
 class energydensity(QIxml):
     tag = 'estimator'
-    attributes  = ('type','name','dynamic','static','ion_points')
+    attributes  = ('spin_resolved','type','name','dynamic','static','ion_points')
     elements    = ('reference_points','spacegrid','measurement_grid')
     parameters  = ('grid','dr','cell','corner','center','folding')
     identifier  = 'name'
-    write_types = obj(ion_points=yesno,folding=yesno)
+    write_types = obj(spin_resolved=yesno,ion_points=yesno,folding=yesno)
+
+    def init_from_xml(self,xml):
+        QIxml.init_from_xml(self,_canonical_attribute_parameters(xml,{'spin_resolved'}))
 #end class energydensity
 
 class measurement_grid(QIxml):
@@ -2669,10 +2672,13 @@ class neighbor_trace(QIxml):
 
 class spindensity(QIxml):
     tag = 'estimator'
-    attributes  = ('type','name','report')
+    attributes  = ('spin_resolved','type','name','report')
     parameters  = ('dr','grid','cell','center','corner','voronoi','test_moves')
-    write_types = obj(report=yesno)
+    write_types = obj(spin_resolved=yesno,report=yesno)
     identifier  = 'name'
+
+    def init_from_xml(self,xml):
+        QIxml.init_from_xml(self,_canonical_attribute_parameters(xml,{'spin_resolved'}))
 #end class spindensity
 
 class magnetizationdensity(QIxml):
@@ -2753,8 +2759,12 @@ class skall(QIxml):
 
 class gofr(QIxml):
     tag = 'estimator'
-    attributes = ('type','name','num_bin','rmax','source')
+    write_types = obj(spin_resolved=yesno)
+    attributes = ('spin_resolved','type','name','num_bin','rmax','dr','sources','source')
     identifier = 'name'
+
+    def init_from_xml(self,xml):
+        QIxml.init_from_xml(self,_canonical_attribute_parameters(xml,{'spin_resolved'}))
 #end class gofr
 
 class flux(QIxml):
@@ -2834,14 +2844,14 @@ class density_matrix_basis(QIxml):
 class onebodydensitymatrices(QIxml): # batched
     tag = 'estimator'
     identifier = 'name'
-    attributes = ('type','name','reuse') # reuse is consumed during SPO-object generation
+    attributes = ('spin_resolved','type','name','reuse') # reuse is consumed during SPO-object generation
     parameters = ('integrator','points','scale','basis','evaluator','center','corner','warmup','timestep',
                   'use_drift','acceptance_ratio','rstats','normalized','volume_normed','samples','normalization_points')
     elements = ('density_matrix_basis',)
-    write_types = obj(use_drift=yesno,acceptance_ratio=yesno,rstats=yesno,normalized=yesno,volume_normed=yesno)
+    write_types = obj(spin_resolved=yesno,use_drift=yesno,acceptance_ratio=yesno,rstats=yesno,normalized=yesno,volume_normed=yesno)
 
     def init_from_xml(self,xml):
-        xml = deepcopy(xml)
+        xml = deepcopy(_canonical_attribute_parameters(xml,{'spin_resolved'}))
         shared = None
         for key in list(xml._elements.keys()):
             if self.condense_name(key)=='basis':

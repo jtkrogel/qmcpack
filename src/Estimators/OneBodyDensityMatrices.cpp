@@ -106,6 +106,9 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
   // Check rank-varying configuration before any local validation can throw
   // while another rank is entering a reference broadcast.
   validateReferenceDefinition(particles, comm);
+  input_.resolveSpin(is_spinor_, "OneBodyDensityMatrices");
+  if (!input_.get_spin_resolved() && !input_.get_species_basis_sets().empty())
+    throw UniformCommunicateError("OneBodyDensityMatrices: unresolved output requires a shared basis; omit species_basis");
   if (particles.getTotalNum() <= 0 || species.size() != particles.groups() || !species.hasAttribute("membersize"))
     throw UniformCommunicateError("OneBodyDensityMatrices: inconsistent or empty particle species");
   lattice_.reset();
@@ -180,6 +183,9 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
     if (species_sizes_[s])
       proposal_weights_[index] += Real(1) / active_species;
   }
+  if (input_.get_spin_resolved() && bases_.size() == 1 &&
+      std::find(species_names_.begin(), species_names_.end(), "total") != species_names_.end())
+    throw UniformCommunicateError("OneBodyDensityMatrices: species name total conflicts with the shared-basis total output");
   basis_size_ = bases_.front().size();
   const Real norm = input_.get_volume_normalized() ? 1 / std::sqrt(volume_) : 1;
   for (auto& basis : bases_)
@@ -883,10 +889,10 @@ void OneBodyDensityMatrices::evaluateMatrix(ParticleSet& particles, TrialWaveFun
       {
         const auto value = walker.Weight * number_matrix_[s].data()[element];
 #ifdef QMC_COMPLEX
-        data_[data_offsets_[s] + 2 * element] += value.real();
-        data_[data_offsets_[s] + 2 * element + 1] += value.imag();
+        data_[(input_.get_spin_resolved() ? data_offsets_[s] : 0) + 2 * element] += value.real();
+        data_[(input_.get_spin_resolved() ? data_offsets_[s] : 0) + 2 * element + 1] += value.imag();
 #else
-        data_[data_offsets_[s] + element] += value;
+        data_[(input_.get_spin_resolved() ? data_offsets_[s] : 0) + element] += value;
 #endif
       }
   }
@@ -913,7 +919,10 @@ void OneBodyDensityMatrices::accumulate(const RefVector<MCPWalker>& walkers, con
 void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
 {
   h5desc_.clear();
+  total_descriptors_.clear();
   file.push(my_name_, true);
+  auto spin_treatment = input_.get_spin_treatment();
+  file.write(spin_treatment, "spin_treatment");
   std::string type = "OneBodyDensityMatrices";
   std::string convention = "adjoint: conj(phi(r_i))^T conj(Psi_i(x)/Psi) weight(x) phi(x)";
   std::string measure = is_spinor_ ? "d^3r ds/(2*pi) over measurement cell and spin circle" : "d^3r over measurement cell";
@@ -933,16 +942,41 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
   file.pop();
   for (size_t s = 0; s < species_sizes_.size(); ++s)
   {
-    if (species_basis_[s] < 0)
+    if (species_basis_[s] < 0 || (!input_.get_spin_resolved() && !h5desc_.empty()))
       continue;
     auto& basis = bases_[species_basis_[s]];
-    h5desc_.emplace_back(hdf_path(my_name_) / "number_matrix" / species_names_[s]);
+    h5desc_.emplace_back(hdf_path(my_name_) / "number_matrix" / (input_.get_spin_resolved() ? species_names_[s] : "total"));
     std::vector<int> shape(2, basis.size());
     if constexpr (IsComplex_t<Value>::value)
       shape.push_back(2);
-    h5desc_.back().set_dimensions(shape, data_offsets_[s]);
+    h5desc_.back().set_dimensions(shape, input_.get_spin_resolved() ? data_offsets_[s] : 0);
     h5desc_.back().addProperty(basis.names, "basis_sposets", file);
     h5desc_.back().addProperty(basis.norms, "basis_factors", file);
+  }
+  if (input_.get_spin_resolved() && bases_.size() == 1)
+  {
+    auto& basis = bases_[0];
+    total_descriptors_.emplace_back(hdf_path(my_name_) / "number_matrix" / "total");
+    std::vector<int> shape(2, basis.size());
+    if constexpr (IsComplex_t<Value>::value) shape.push_back(2);
+    total_descriptors_.back().set_dimensions(shape, 0);
+    total_descriptors_.back().addProperty(basis.names, "basis_sposets", file);
+    total_descriptors_.back().addProperty(basis.norms, "basis_factors", file);
+  }
+
+}
+void OneBodyDensityMatrices::write(hdf_archive& file)
+{
+  OperatorEstBase::write(file);
+  if (!total_descriptors_.empty())
+  {
+    const size_t entries = bases_[0].size() * bases_[0].size() * (IsComplex_t<Value>::value ? 2 : 1);
+    std::vector<FullPrecReal> total(entries, 0);
+    for (size_t species = 0; species < species_sizes_.size(); ++species)
+      if (species_basis_[species] >= 0)
+        for (size_t element = 0; element < entries; ++element)
+          total[element] += data_[data_offsets_[species] + element];
+    total_descriptors_.front().write(total.data(), file);
   }
 }
 } // namespace qmcplusplus

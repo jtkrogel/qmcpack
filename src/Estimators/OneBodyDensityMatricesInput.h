@@ -14,6 +14,7 @@
 
 #include "Configuration.h"
 #include "InputSection.h"
+#include "SpinResolvedInput.h"
 #include <map>
 
 namespace qmcplusplus
@@ -29,7 +30,7 @@ std::any makeDensityMatrixBasisInput(xmlNodePtr node, std::string& value_label);
 
 /** Native representation for DensityMatrices1B Estimator's inputs
  */
-class OneBodyDensityMatricesInput
+class OneBodyDensityMatricesInput : public SpinResolvedInput
 {
 public:
   static constexpr std::string_view type_tag{"OneBodyDensityMatrices"};
@@ -74,11 +75,11 @@ public:
     {
       // clang-format off
       section_name  = "OneBodyDensityMatrices";
-      attributes    = {"name"};
-      parameters    = {"basis", "integrator", "evaluator", "scale",
+      attributes    = {"spin_resolved", "name"};
+      parameters    = {"spin_resolved", "basis", "integrator", "evaluator", "scale",
                        "corner", "center", "points", "samples", "warmup", "timestep",
                        "use_drift", "acceptance_ratio", "rstats", "normalized", "volume_normed", "normalization_points"};
-      bools         = {"use_drift", "normalized", "volume_normed", "rstats", "acceptance_ratio"};
+      bools         = {"spin_resolved", "use_drift", "normalized", "volume_normed", "rstats", "acceptance_ratio"};
       enums         = {"integrator", "evaluator"};
       strings       = {"name"};
       multi_strings = {"basis"};

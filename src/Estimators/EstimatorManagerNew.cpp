@@ -189,7 +189,7 @@ void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
       throw UniformCommunicateError("EstimatorManagerNew: invalid or duplicate operator name " + name);
   }
   for (auto& est_input : emi.get_estimator_inputs())
-    if (!(createEstimator<SpinDensityInput>(est_input, pset.getLattice(), pset.getSpeciesSet()) ||
+    if (!(createEstimator<SpinDensityInput>(est_input, pset) ||
           createEstimator<MomentumDistributionInput>(est_input, pset) ||
           createEstimator<SelfHealingOverlapInput>(est_input, twf) ||
           createEstimator<OneBodyDensityMatricesInput>(est_input, pset.getLattice(), pset.getSpeciesSet(),

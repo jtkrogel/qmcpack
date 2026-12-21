@@ -19,6 +19,8 @@ class SpinDensityNew : public OperatorEstBase
 public:
   using QMCT = QMCTraits;
   using FullPrecRealType = QMCT::FullPrecRealType;
+  SpinDensityNew(SpinDensityInput&& input, const ParticleSet& particles,
+                 DataLocality locality = DataLocality::crowd);
   SpinDensityNew(SpinDensityInput&& input, const Lattice& simulation_lattice,
                  const SpeciesSet& species, DataLocality locality = DataLocality::crowd);
   SpinDensityNew(const SpinDensityNew& other, DataLocality locality);

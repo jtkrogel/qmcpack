@@ -23,8 +23,7 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& i
       elec_num_species_(electrons.groups()),
       phase_lattice_(input.has_kmax() || input.has_kpoints() ? electrons.getLattice() : electrons.getLRBox())
 {
-  if (input.get_spin_resolved() && electrons.isSpinor())
-    throw UniformCommunicateError("StructureFactor: species channels require collinear particle groups");
+  input_.resolveSpin(electrons.isSpinor(), "StructureFactor");
   EstimatorKSpaceGrid grid;
   if (input.has_kmax() || input.has_kpoints())
   {
@@ -206,6 +205,8 @@ void StructureFactorEstimator::accumulate(const RefVector<MCPWalker>& walkers, c
     if (weight == 0)
       continue;
     const auto& particles = psets[iw].get();
+    if (particles.isSpinor() != input_.is_automatic_spinor())
+      throw std::runtime_error("StructureFactor: measured spinor context changed");
     if (particles.groups() != elec_num_species_ || particles.getTotalNum() != elns_.getTotalNum())
       throw std::runtime_error("StructureFactor: measured particle populations changed");
     for (int species = 0; species < elec_num_species_; ++species)
@@ -249,6 +250,8 @@ void StructureFactorEstimator::registerOperatorEstimator(hdf_archive& file)
 {
   append_positions_.fill(0);
   file.push(my_name_, true);
+  auto spin_treatment = input_.get_spin_treatment();
+  file.write(spin_treatment, "spin_treatment");
   std::string type = "StructureFactor";
   std::string phase = "rho_s(G)=sum_i_in_s exp(+i G.r_i)";
   std::string total_norm = "sfk_e_e=<abs(rho_total)^2>; total=<abs(rho_total)^2>/N";

@@ -647,3 +647,32 @@ TEST_CASE("PairCorrelation corrected row allocation and pair-map benchmark", "[.
 }
 
 } // namespace qmcplusplus
+
+namespace qmcplusplus
+{
+TEST_CASE("Unresolved pair counts use total population and spinors select spatial pairs", "[estimators][spin_contract]")
+{
+  const SimulationCell cell;
+  for (const bool spinor : {false, true})
+  {
+    ParticleSet electrons(cell);
+    electrons.setName("e");
+    electrons.getSpeciesSet().addSpecies("u");
+    electrons.getSpeciesSet().addSpecies("d");
+    electrons.create({1, 2});
+    electrons.setSpinor(spinor);
+    electrons.R = {{0, 0, 0}, {.2, 0, 0}, {.7, 0, 0}};
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString(std::string("<estimator type='PairCorrelation' num_bin='1' rmax='1'") +
+        (spinor ? "" : " spin_resolved='no'") + "/>"));
+    PairCorrelationEstimator estimator(PairCorrelationInput(doc.getRoot()), {}, electrons);
+    electrons.update();
+    OperatorEstBase::MCPWalker walker(3); walker.Weight = 2;
+    FakeRandom<QMCTraits::FullPrecRealType> rng;
+    estimator.accumulate({walker}, {electrons}, {}, {}, rng);
+    estimator.normalize(.5);
+    REQUIRE(estimator.get_data().size() == 1);
+    CHECK(estimator.get_data()[0] * (4 * M_PI / 3) == Approx(1));
+  }
+}
+}
