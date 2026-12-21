@@ -106,7 +106,8 @@ endif()
 
 # Optional focused executable for production-orbital momentum validation across
 # CPU build configurations, without compiling unrelated estimator tests.
-add_executable(test_momentum_phase EXCLUDE_FROM_ALL test_MomentumDistribution.cpp EstimatorTesting.cpp)
+add_executable(test_momentum_phase EXCLUDE_FROM_ALL test_MomentumDistribution.cpp EstimatorTesting.cpp
+               ../../QMCWaveFunctions/tests/test_LCAO_diamondC_2x1x1.cpp)
 target_link_libraries(test_momentum_phase catch_main qmcutil qmcestimators utilities_for_test
                       sposets_for_testing minimal_test_pools)
 if(USE_OBJECT_TARGET)
