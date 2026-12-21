@@ -77,3 +77,11 @@ reference spin derivative, and genuine two-electron p-shell CI, each using
 three algorithms and two independent seeds. The spin-zero failure and fix have
 native analytic and actual-driver regressions. The p-shell scalar eigenvalues
 are 12.5 and 25 Ha; all scalar histories are checked for finiteness.
+
+The Nexus compatibility-grid EnergyDensity reader accepts scalar or one-element
+coordinate metadata and both spellings of `nvalues_per_domain`. It retains the
+legacy total `D/T/V/E/P` quantities and exposes the labeled electron-species
+`W/T/V` fields plus their derived `E`. Separate ion arrays retain their original
+three native columns. Grid means and standard errors both divide by the domain
+volume. Use `integrate_data` when summing cells so block covariance is retained;
+`integrate` combines cell errors under its independence approximation.

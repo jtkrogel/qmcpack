@@ -6,6 +6,7 @@ from ..developer import obj
 from ..hdfreader import HDFgroup
 from ..qmcpack_analyzer_base import QAanalyzer
 from ..qmcpack_quantity_analyzers import EnergyDensityAnalyzer, StructureFactorAnalyzer, DensityMatricesAnalyzer
+from ..numerics import simstats
 
 
 def group(**fields):
@@ -135,3 +136,71 @@ def test_direct_energy_species_fields_remain_labeled_and_exclude_ions(monkeypatc
     assert result.T.mean == result.u_T.mean
     assert result.V.mean == result.u_V.mean+11.
     assert result.u_E.mean == result.u_T.mean+result.u_V.mean
+
+
+def legacy_energy_payload(scalar_coordinate=True,nvalues_name='nvalues_per_domain_'):
+    """Two equal cells with perfectly correlated block histories."""
+    n = np.arange(1.,9.)
+    blocks = np.column_stack((2+0*n,7*n,12*n,1+0*n,2*n,4*n,
+                              1+0*n,5*n,8*n))
+    values = np.repeat(blocks[:,None,:],2,axis=1)
+    grid = group(coordinate=np.array(0) if scalar_coordinate else np.array([0]),
+                 ndomains=np.array(2),domain_volumes=np.array([[.125],[.125]]),
+                 domain_centers=np.array([[.125,.25,.5],[.375,.25,.5]]),
+                 origin=np.zeros(3),axes=np.diag([.5,.5,1.]),
+                 axinv=np.diag([2.,2.,1.]),volume=np.array(.25),
+                 dimensions=np.array([[2],[1],[1]]),dm=np.ones((3,1),dtype=int),
+                 axtypes=np.arange(3)[:,None],umin=np.zeros((3,1)),
+                 umax=np.ones((3,1)),odu=np.array([[2.],[1.],[1.]]),
+                 domain_uwidths=np.array([[.5,1.,1.],[.5,1.,1.]]),
+                 gmap1=np.array([[0],[1]]),gmap2=np.array([[0]]),
+                 gmap3=np.array([[0]]),value=values.reshape(8,-1))
+    grid[nvalues_name] = np.array(9)
+    payload = group(backend='spacegrid_compatibility',
+                    fields=np.array(['W','T','V','u_W','u_T','u_V','d_W','d_T','d_V']),
+                    reference_points=group(zero=np.zeros(3)),spacegrid1=grid,
+                    outside=group(value=blocks/2),
+                    ions=group(value=np.repeat(np.array([[[1.,0.,11.]]]),8,axis=0)))
+    return payload,values
+
+
+@pytest.mark.parametrize('scalar_coordinate',[False,True])
+@pytest.mark.parametrize('nvalues_name',['nvalues_per_domain','nvalues_per_domain_'])
+def test_legacy_energy_species_density_errors_and_covariant_integrals(
+        monkeypatch,scalar_coordinate,nvalues_name):
+    payload,values = legacy_energy_payload(scalar_coordinate,nvalues_name)
+    monkeypatch.setattr(QAanalyzer,'method_info',obj(nblocks_exclude=1))
+    monkeypatch.setattr(QAanalyzer,'run_info',obj(type='standalone'))
+    analyzer = EnergyDensityAnalyzer('energy')
+    analyzer.info.reordered = True
+    analyzer.load_data_local(obj(energy=payload))
+    analyzer.analyze_local()
+    grid = analyzer.spacegrids[0]
+    mean,var,error,kappa = simstats(values[1:,:,4],dim=0)
+    np.testing.assert_allclose(grid.u_T.mean,mean/.125)
+    np.testing.assert_allclose(grid.u_T.error,error/.125)
+    mean,var,error,kappa = simstats((values[1:,:,4]+values[1:,:,5]).sum(axis=1))
+    integrated_mean,integrated_error = grid.integrate_data('u_E')
+    np.testing.assert_allclose([integrated_mean,integrated_error],[mean,error])
+    # Cell errors cannot be added independently for these correlated histories.
+    assert integrated_error > grid.integrate('u_E')[1]
+    assert 'u_P' not in grid
+    assert 'u_P' not in analyzer.outside
+    np.testing.assert_allclose(analyzer.outside.u_E.mean,
+                              ((values[1:,0,4]+values[1:,0,5])/2).mean())
+    np.testing.assert_allclose(analyzer.ions.V.mean,[11.])
+    assert 'u_W' not in analyzer.ions
+    copied = grid.copy()
+    copied.u_T.mean += 1
+    np.testing.assert_allclose(grid.u_T.mean,
+                              (values[1:,:,4]/.125).mean(axis=0))
+
+
+def test_legacy_energy_requires_matching_species_field_labels(monkeypatch):
+    payload,_ = legacy_energy_payload()
+    payload.fields = payload.fields[:6]
+    monkeypatch.setattr(QAanalyzer,'method_info',obj(nblocks_exclude=0))
+    analyzer = EnergyDensityAnalyzer('energy')
+    analyzer.load_data_local(obj(energy=payload))
+    with pytest.raises(ValueError,match='field labels do not match'):
+        analyzer.analyze_local()

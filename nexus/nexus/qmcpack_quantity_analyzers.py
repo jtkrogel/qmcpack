@@ -425,6 +425,32 @@ class ScalarsHDFAnalyzer(HDFAnalyzer):
 
 
 
+def _energy_density_species_blocks(values,labels,axis=-1):
+    """Extract the native labeled electron fields, preserving the block axis."""
+    values = np.moveaxis(np.asarray(values),axis,0)
+    nfields = values.shape[0]
+    fields = obj()
+    # Separate ion arrays retain their original three columns.
+    if nfields == 3:
+        return fields
+    if nfields < 3 or nfields % 3:
+        raise ValueError('energy-density fields must contain W/T/V triples')
+    if labels is None:
+        raise ValueError('electron-species energy-density fields require labels')
+    labels = [v.decode() if isinstance(v,bytes) else str(v)
+              for v in np.asarray(labels).reshape(-1)]
+    if len(labels) != nfields or len(set(labels)) != nfields:
+        raise ValueError('energy-density field labels do not match data')
+    for offset in range(3,nfields,3):
+        prefix = labels[offset].removesuffix('_W')
+        if labels[offset:offset+3] != [prefix+'_W',prefix+'_T',prefix+'_V']:
+            raise ValueError('invalid electron-species energy-density field labels')
+        for column in range(3):
+            fields[labels[offset+column]] = values[offset+column]
+        fields[prefix+'_E'] = values[offset+1]+values[offset+2]
+    return fields
+
+
 class EnergyDensityAnalyzer(HDFAnalyzer):
     def __init__(self,name,nindent=0):
         HDFAnalyzer.__init__(self,nindent=nindent)
@@ -499,15 +525,8 @@ class EnergyDensityAnalyzer(HDFAnalyzer):
             result = obj()
             fields = obj(W=values[...,0],T=values[...,1],V=values[...,2],
                          E=values[...,1]+values[...,2])
-            if values.shape[-1] > 3:
-                labels = np.asarray(self.metadata.fields).reshape(-1)
-                if len(labels) != values.shape[-1]:
-                    raise ValueError('energy-density field labels do not match data')
-                labels = [v.decode() if isinstance(v,bytes) else str(v) for v in labels]
-                for offset in range(3,len(labels),3):
-                    for field in range(3):
-                        fields[labels[offset+field]] = values[...,offset+field]
-                    fields[labels[offset].removesuffix('_W')+'_E'] = values[...,offset+1]+values[...,offset+2]
+            labels = self.metadata.fields if 'fields' in self.metadata else None
+            fields.update(_energy_density_species_blocks(values,labels))
             for name,blocks in fields.items():
                 mean,variance,error,kappa = simstats(blocks[nbe:,...],dim=0)
                 if shape is not None:
@@ -561,6 +580,7 @@ class EnergyDensityAnalyzer(HDFAnalyzer):
         opts = QAobject()
         opts.points = self.reference_points
         opts.nblocks_exclude = nbe
+        opts.field_labels = self.fields if 'fields' in self else None
         self.spacegrids=[]
         if nspacegrids==0:
             self.spacegrids.append(SpaceGrid(data.spacegrid,opts))
@@ -620,6 +640,13 @@ class EnergyDensityAnalyzer(HDFAnalyzer):
             E = E,
             P = P
             )
+        labels = self.fields if 'fields' in self else None
+        for name,blocks in _energy_density_species_blocks(value,labels,axis=0).items():
+            mean,var,error,kappa = simstats(blocks)
+            self.outside[name] = QAobject()
+            self.outside[name].mean = mean
+            self.outside[name].error = error
+            self.outside.data[name] = blocks
 
         # convert ion point data, if present
         if 'ions' in self:
@@ -2371,6 +2398,8 @@ class SpaceGridBase(QAobject):
         self.points          = options.points
         self.init_exit_fail  = options.exit_on_fail
         self.nblocks_exclude = options.nblocks_exclude
+        self._field_labels   = options.field_labels if 'field_labels' in options else None
+        self.quantities      = SpaceGridBase.quantities
         self.keep_data = True
         delvars = ['init_exit_fail','keep_data']
 
@@ -2457,7 +2486,9 @@ class SpaceGridBase(QAobject):
             if k[0]!='_' and type(v) is np.ndarray and k not in exclude:
                 sh=v.shape
                 ndim = len(sh)
-                if ndim==1 and sh[0]==1:
+                if ndim==0:
+                    self[k]=v.item()
+                elif ndim==1 and sh[0]==1:
                     self[k]=v[0]
                 elif ndim==2:
                     if sh[0]==1 and sh[1]==1:
@@ -2468,6 +2499,10 @@ class SpaceGridBase(QAobject):
                 #end if
             #end if
         #end for
+
+        # Native NESpaceGrid metadata also uses the historical trailing underscore.
+        if self.nvalues_per_domain < 0 and 'nvalues_per_domain_' in self:
+            self.nvalues_per_domain = self.nvalues_per_domain_
 
         #set coord string
         self.coord = SpaceGridBase.coord_n2s[self.coordinate]
@@ -2494,56 +2529,22 @@ class SpaceGridBase(QAobject):
         #end if
         value = value[...,nbe:]
 
-        (mean,var,error,kappa)=simstats(value)
-        quants = ['D','T','V']
-        iD = -1
-        iT = -1
-        iV = -1
-        for i in range(len(quants)):
-            q=quants[i]
-            self[q].mean  =  mean[i,...]
-            self[q].error = error[i,...]
-            if q=='D':
-                iD = i
-            elif q=='T':
-                iT = i
-            elif q=='V':
-                iV = i
-            else:
-                msg = f'quantity "{q}" not recognized'
-                raise ValueError(msg)
-            #end if
-        #end for
-
-        E = value[iT,...]+value[iV,...]
-        (mean,var,error,kappa)=simstats(E)
-        self.E.mean  =  mean
-        self.E.error = error
-
-        P = 2./3.*value[iT,...]+1./3.*value[iV,...]
-        (mean,var,error,kappa)=simstats(P)
-        self.P.mean  =  mean
-        self.P.error = error
-
-
-        #convert all quantities into true densities
+        fields = obj(D=value[0,...],T=value[1,...],V=value[2,...],
+                     E=value[1,...]+value[2,...],
+                     P=2./3.*value[1,...]+1./3.*value[2,...])
+        fields.update(_energy_density_species_blocks(value,self._field_labels,axis=0))
+        self.quantities = tuple(fields.keys())
         ovol = 1./self.domain_volumes
-        sqovol = sqrt(ovol)
-        for q in SpaceGridBase.quantities:
-            self[q].mean  *= ovol
-            self[q].error *= sqovol
-        #end for
-
-        #keep original data, if requested
+        for name,blocks in fields.items():
+            if name not in self:
+                self[name] = QAobject()
+            mean,var,error,kappa = simstats(blocks)
+            # Both means and standard errors have the same density units.
+            self[name].mean = mean*ovol
+            self[name].error = error*ovol
         if self.keep_data:
             self.data = QAobject()
-            for i in range(len(quants)):
-                q=quants[i]
-                self.data[q] = value[i,...]
-            #end for
-            self.data.E = E
-            self.data.P = P
-        #end if
+            self.data.update(fields)
 
     #end def init_from_hdfgroup
 
@@ -2596,22 +2597,23 @@ class SpaceGridBase(QAobject):
 
 
     def integrate(self,quantity,domain=None):
-        if quantity not in SpaceGridBase.quantities:
+        """Integrate densities with uncorrelated errors; integrate_data keeps covariance."""
+        if quantity not in self.quantities:
             msg = (
                 'requested integration of quantity '+quantity+'\n'
                 '  '+quantity+' is not a valid SpaceGrid quantity\n'
                 '  valid quantities are:\n'
-                '  '+str(SpaceGridBase.quantities)
+                '  '+str(self.quantities)
                 )
             raise ValueError(msg)
         #end if
         dv = self.domain_volumes
         if domain is None:
             mean = (self[quantity].mean*dv).sum()
-            error = sqrt((self[quantity].error**2*dv).sum())
+            error = sqrt((self[quantity].error**2*dv**2).sum())
         else:
             mean = (self[quantity].mean[domain]*dv[domain]).sum()
-            error = sqrt((self[quantity].error[domain]**2*dv[domain]).sum())
+            error = sqrt((self[quantity].error[domain]**2*dv[domain]**2).sum())
         #end if
         return mean,error
     #end def integrate
@@ -2625,12 +2627,12 @@ class SpaceGridBase(QAobject):
         if 'return_list' in kwargs:
             return_list = kwargs['return_list']
         #end if
-        if quantity not in SpaceGridBase.quantities:
+        if quantity not in self.quantities:
             msg = (
                 'requested integration of quantity '+quantity+'\n'
                 '  '+quantity+' is not a valid SpaceGrid quantity\n'
                 '  valid quantities are:\n'
-                '  '+str(SpaceGridBase.quantities)
+                '  '+str(self.quantities)
                 )
             raise ValueError(msg)
         #end if
@@ -2742,7 +2744,10 @@ class RectilinearGrid(SpaceGridBase):
     #end def init_from_initializer
 
     def init_from_spacegrid(self,init):
-        for q in SpaceGridBase.quantities:
+        self.quantities = init.quantities
+        for q in self.quantities:
+            if q not in self:
+                self[q] = QAobject()
             self[q].mean = init[q].mean.copy()
             self[q].error = init[q].error.copy()
         #end for
@@ -2750,7 +2755,7 @@ class RectilinearGrid(SpaceGridBase):
         for k,v in init.items():
             if k[0]!='_':
                 vtype = type(v)
-                if k in SpaceGridBase.quantities:
+                if k in self.quantities:
                     self[k].mean  = v.mean.copy()
                     self[k].error = v.error.copy()
                 elif vtype==np.ndarray:
@@ -2759,6 +2764,8 @@ class RectilinearGrid(SpaceGridBase):
                     self[k] = v
                 elif k in exclude:
                     pass
+                elif isinstance(v,QAobject):
+                    self[k] = deepcopy(v)
                 else:
                     self[k] = vtype(v)
                 #end if
@@ -3593,7 +3600,10 @@ def SpaceGrid(init,opts=None):
 
     iname = init.__class__.__name__
     if iname=='HDFgroup':
-        coordinate = init.coordinate[0]
+        coordinate_values = np.asarray(init.coordinate).reshape(-1)
+        if coordinate_values.size != 1:
+            raise ValueError('SpaceGrid coordinate metadata must contain one value')
+        coordinate = int(coordinate_values[0])
     #end if
     coord = SpaceGrid.coord_n2s[coordinate]
 
