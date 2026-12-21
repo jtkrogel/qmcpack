@@ -181,3 +181,34 @@ three state families x three algorithms x two independent seeds, each including
 actual VMC/DMC transitions and checkpoint restart. Scalar energies must be finite
 and have the same block count as the HDF overlap history, including the generic
 Coulomb state without a prescribed exact energy.
+## Finite spherical Coulomb energy-density reference
+
+The legacy-grid generator uses two opposite collinear species with spatial
+orbital proportional to `exp(-alpha*r^2)`, alpha=2.5, and one unit-charge ion at
+the orbital center. Let beta=2*alpha. The single-electron probability inside R is
+
+`P(R) = erf(sqrt(beta)*R) - 2*sqrt(beta/pi)*R*exp(-beta*R^2)`.
+
+The local kinetic energy is `3*alpha - 2*alpha^2*r^2`. Its integrated contribution
+inside R is
+
+`K(R) = 1.5*alpha*P(R) + 4*alpha^2*sqrt(beta/pi)*R^3*exp(-beta*R^2)`.
+
+Define the nuclear radial integral and the Gaussian Hartree radial integral by
+
+`I(R) = 2*sqrt(beta/pi)*(1-exp(-beta*R^2))`,
+
+`J(R) = 2*sqrt(beta/pi)*(erf(sqrt(2*beta)*R)/sqrt(2)
+        - exp(-beta*R^2)*erf(sqrt(beta)*R))`.
+
+With equal pair allocation, the two electrons' total potential inside R is
+`J(R)-I(R)`; each species has half this expectation. The separate ion has mean
+potential `-2*sqrt(beta/pi)`. The full energy is therefore
+`3*alpha + 2*sqrt(alpha/pi) - 4*sqrt(beta/pi)`.
+
+The radius-.5 region has two radial shells and four equal solid-angle sectors.
+Each sector gets one quarter of the radial P/K/J/I difference; its volume is
+`pi*(R_outer^3-R_inner^3)/3`. Outside references subtract the inside integral from
+the whole-space result. These formulas use independent Gaussian integrals and
+do not call native wavefunction or listener evaluations. They test native species
+allocation, separate ionic shares, partial cells and outside values together.
