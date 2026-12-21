@@ -24,6 +24,7 @@ environment=dict(os.environ,OPENBLAS_NUM_THREADS='1',MKL_NUM_THREADS='1',OMP_NUM
 revision=subprocess.check_output(['git','-C',str(source),'rev-parse','HEAD'],text=True).strip()
 progress=workspace/'matrix_progress.json';summary_file=workspace/'matrix_summary.json'
 summary=json.loads(summary_file.read_text()) if summary_file.exists() else []
+def completed():return sum(row.get('passed',False) and row['revision']==revision for row in summary)
 
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
 def record(profile,stage,**extra):
@@ -87,5 +88,5 @@ for profile in a.profile or DEFAULT:
         helper(profile,'negative_inputs.py',[binary,outputs/'periodic-71/input.xml',outputs/'negative_inputs'],logs/'negative-inputs.log')
     linked=subprocess.check_output(['ldd',str(binary)],text=True)
     row=dict(profile=profile,revision=revision,flags=flags,ranks=ranks,threads=threads,binary=str(binary),binary_sha256=digest(binary),cache_sha256=digest(build/'CMakeCache.txt'),linked_libraries=linked,outputs=str(outputs),passed=True)
-    summary.append(row);summary_file.write_text(json.dumps(summary,indent=2));record(profile,'PASSED',completed=len(summary))
-record('all','COMPLETE',completed=len(summary))
+    summary.append(row);summary_file.write_text(json.dumps(summary,indent=2));record(profile,'PASSED',completed=completed(),history_entries=len(summary))
+record('all','COMPLETE',completed=completed(),history_entries=len(summary))
