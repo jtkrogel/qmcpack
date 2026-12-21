@@ -15,6 +15,7 @@
 #define QMCPLUSPLUS_SOA_SPHERICALORBITAL_BASISSET_H
 
 #include "CPU/math.hpp"
+#include "GaussianAngularPolynomial.h"
 #include "OptimizableObject.h"
 #include <ResourceCollection.h>
 #include "OMPTarget/OffloadAlignedAllocators.hpp"
@@ -79,6 +80,32 @@ public:
     //  Rnl[nl]->resetParameters(active);
   }
 
+  // Exact localized Gaussian source functions, before radial interpolation,
+  // truncation or periodic image sums. The remaining construction is recorded
+  // separately; these records never assert an all-space norm for a Bloch sum.
+  std::shared_ptr<const std::vector<gaussian_metric::AtomicFunction>> getSourceGaussianFunctions() const
+  {
+    if (source_gaussian_functions_) return source_gaussian_functions_;
+    if (source_gaussians_.size() != RnlID.size() || source_gaussians_.empty()) return nullptr;
+    for (const auto& radial : source_gaussians_) if (radial.primitives.empty()) return nullptr;
+    auto result = std::make_shared<std::vector<gaussian_metric::AtomicFunction>>();
+    result->reserve(BasisSetSize);
+    auto angular = Ylm; // private temporary; never change the live evaluation scratch
+    std::map<int,std::vector<gaussian_metric::Monomial>> polynomials;
+    for (int i = 0; i < BasisSetSize; ++i)
+    {
+      const int nl = NL[i], lm = LM[i];
+      if (nl < 0 || nl >= source_gaussians_.size()) return nullptr;
+      auto found = polynomials.find(lm);
+      if (found == polynomials.end())
+        found = polynomials.emplace(lm,gaussian_metric::angularPolynomial(angular,lm)).first;
+      const auto& source = source_gaussians_[nl];
+      result->push_back({{0,0,0},source.primitives,found->second,double(Rmax),source.interpolated});
+    }
+    source_gaussian_functions_ = result;
+    return result;
+  }
+
   /** return the number of basis functions
       */
   inline int getBasisSetSize() const
@@ -121,7 +148,10 @@ public:
   /** Set Rmax */
   template<typename T>
   inline void setRmax(T rmax)
-  { Rmax = (rmax > 0) ? rmax : MultiRnl.rmax(); }
+  {
+    Rmax = (rmax > 0) ? rmax : MultiRnl.rmax();
+    source_gaussian_functions_.reset();
+  }
 
   ///set the current offset
   inline void setCenter(int c, int offset) {}
@@ -1493,6 +1523,30 @@ public:
   }
 
 private:
+  struct GaussianRadialSource
+  {
+    std::vector<gaussian_metric::Primitive> primitives;
+    bool interpolated;
+  };
+  std::vector<GaussianRadialSource> source_gaussians_;
+  mutable std::shared_ptr<const std::vector<gaussian_metric::AtomicFunction>> source_gaussian_functions_;
+
+  template<class Gaussian>
+  void recordSourceGaussian(const Gaussian& gaussian, bool interpolated)
+  {
+    GaussianRadialSource record{{},interpolated};
+    record.primitives.reserve(gaussian.gset.size());
+    for (const auto& primitive : gaussian.gset)
+      record.primitives.push_back({double(primitive.Sigma),double(primitive.Coeff)});
+    source_gaussians_.push_back(std::move(record));
+    source_gaussian_functions_.reset();
+  }
+  void recordUnknownRadialSource()
+  {
+    source_gaussians_.push_back({{},false});
+    source_gaussian_functions_.reset();
+  }
+
   /// multi walker shared memory buffer
   struct SoaAtomicBSetMultiWalkerMem : public Resource
   {

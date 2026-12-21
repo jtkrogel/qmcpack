@@ -280,6 +280,7 @@ void RadialOrbitalSetBuilder<COT>::addGaussian(xmlNodePtr cur)
   using gto_type = GaussianCombo<OHMMS_PRECISION_FULL>;
   auto gset      = std::make_unique<gto_type>(L, Normalized);
   gset->putBasisGroup(cur);
+  m_orbitals.recordSourceGaussian(*gset, true);
   //Warning::Magic Number for max rmax of gaussians
   RealType r0 = find_cutoff(*gset, 100.);
   m_rcut_safe = std::max(m_rcut_safe, r0);
@@ -295,6 +296,7 @@ void RadialOrbitalSetBuilder<COT>::addGaussianH5(hdf_archive& hin)
   using gto_type = GaussianCombo<OHMMS_PRECISION_FULL>;
   auto gset      = std::make_unique<gto_type>(L, Normalized);
   gset->putBasisGroupH5(hin, myComm);
+  m_orbitals.recordSourceGaussian(*gset, true);
   //at least gamess derived xml seems to provide the max its grid goes to
   //So in priniciple this 100 should be coming in from input
   //m_rcut seems like it once served this purpose but is somehow
@@ -348,6 +350,7 @@ void RadialOrbitalSetBuilder<COT>::addSlater(xmlNodePtr cur)
   auto gset      = std::make_unique<sto_type>(m_nlms[1], Normalized);
 
   gset->putBasisGroup(cur);
+  m_orbitals.recordUnknownRadialSource();
 
   //need a find_cutoff for STO's, but this was previously in finalize and wiping out GTO's m_rcut_safe
   m_rcut_safe = std::max(m_rcut_safe, static_cast<RealType>(100));

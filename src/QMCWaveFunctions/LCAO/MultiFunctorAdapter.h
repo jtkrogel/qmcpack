@@ -218,6 +218,10 @@ public:
   {
     auto radorb = std::make_unique<single_type>(nlms[q_l], Normalized);
     radorb->putBasisGroup(cur);
+    if constexpr (std::is_same_v<single_type,GaussianCombo<typename single_type::real_type>>)
+      m_orbitals.recordSourceGaussian(*radorb, false);
+    else
+      m_orbitals.recordUnknownRadialSource();
 
     m_orbitals.RnlID.push_back(nlms);
     m_orbitals.MultiRnl.Rnl.push_back(std::move(radorb));
@@ -228,6 +232,10 @@ public:
   {
     auto radorb = std::make_unique<single_type>(nlms[q_l], Normalized);
     radorb->putBasisGroupH5(hin, myComm);
+    if constexpr (std::is_same_v<single_type,GaussianCombo<typename single_type::real_type>>)
+      m_orbitals.recordSourceGaussian(*radorb, false);
+    else
+      m_orbitals.recordUnknownRadialSource();
 
     m_orbitals.RnlID.push_back(nlms);
     m_orbitals.MultiRnl.Rnl.push_back(std::move(radorb));

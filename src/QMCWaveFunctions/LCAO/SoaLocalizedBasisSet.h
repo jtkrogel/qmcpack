@@ -21,6 +21,7 @@
 
 #include <memory>
 #include "QMCWaveFunctions/BasisSetBase.h"
+#include "GaussianOrbitalMetric.h"
 #include "OMPTarget/OffloadAlignedAllocators.hpp"
 
 namespace qmcplusplus
@@ -53,6 +54,31 @@ public:
   // Only the active position, fixed ions and their distance rows enter the AO
   // evaluation; the electron's identity/group is not an orbital argument.
   bool isParticleContextIndependent() const override { return true; }
+
+  std::shared_ptr<const std::vector<gaussian_metric::AtomicFunction>> getSourceGaussianFunctions() const override
+  {
+    auto result = std::make_shared<std::vector<gaussian_metric::AtomicFunction>>(BasisSetSize);
+    std::vector<bool> filled(BasisSetSize,false);
+    for (std::size_t center = 0; center < NumCenters; ++center)
+    {
+      const auto& atomic = LOBasisSet[ions_.getGroupID(center)];
+      if (!atomic) return nullptr;
+      auto functions = atomic->getSourceGaussianFunctions();
+      if (!functions || BasisOffset[center] > result->size() ||
+          functions->size() > result->size()-BasisOffset[center]) return nullptr;
+      for (std::size_t i = 0; i < functions->size(); ++i)
+      {
+        const auto slot = BasisOffset[center]+i;
+        if (filled[slot]) return nullptr;
+        (*result)[slot] = (*functions)[i];
+        for (int d = 0; d < 3; ++d) (*result)[slot].center[d] = ions_.R[center][d];
+        filled[slot] = true;
+      }
+    }
+    if (!std::all_of(filled.begin(),filled.end(),[](bool value){return value;})) return nullptr;
+    return result;
+  }
+
 
   ///number of centers, e.g., ions
   size_t NumCenters;

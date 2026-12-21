@@ -29,6 +29,8 @@
 
 namespace qmcplusplus
 {
+namespace gaussian_metric { struct AtomicFunction; }
+
 /** base class for a basis set
  *
  * Define a common storage for the derived classes and
@@ -149,6 +151,12 @@ struct SoaBasisSetBase
    * environment/parameter invariance or thread-safe shared workspaces.
    */
   virtual bool isParticleContextIndependent() const { return false; }
+  // Localized source functions at the current ion geometry; unavailable for
+  // unsupported radial constructions. Periodic image/phase conventions remain
+  // the responsibility of the owning orbital builder.
+  virtual std::shared_ptr<const std::vector<gaussian_metric::AtomicFunction>> getSourceGaussianFunctions() const
+  { return nullptr; }
+
   inline int getBasisSetSize() { return BasisSetSize; }
 
   virtual SoaBasisSetBase<T>* makeClone() const = 0;
