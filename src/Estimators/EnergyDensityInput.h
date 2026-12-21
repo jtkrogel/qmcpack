@@ -37,6 +37,14 @@ class NESpaceGrid;
 class EnergyDensityInput
 {
 public:
+  void writeHDF(hdf_archive& file) const
+  {
+    if (input_section_.has("grid") && !measurement_grids_.empty())
+      input_section_.recordEffective("grid", measurement_grids_.front().get_grid());
+    if (!usesDirectGrids()) input_section_.recordEffective("reference_points", ref_points_input_);
+    input_section_.writeHDF(file);
+  }
+
   using Consumer = NEEnergyDensityEstimator;
 
   static constexpr std::string_view type_tag{"EnergyDensity"};

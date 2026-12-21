@@ -2669,9 +2669,9 @@ class neighbor_trace(QIxml):
 
 class spindensity(QIxml):
     tag = 'estimator'
-    attributes  = ('type','name','report')
-    parameters  = ('dr','grid','cell','center','corner','voronoi','test_moves')
-    write_types = obj(report=yesno)
+    attributes  = ('type','name','report','save_memory')
+    parameters  = ('dr','grid','cell','center','corner','folding','voronoi','test_moves')
+    write_types = obj(report=yesno,save_memory=yesno,folding=yesno)
     identifier  = 'name'
 #end class spindensity
 
@@ -2756,6 +2756,19 @@ class gofr(QIxml):
     attributes = ('type','name','num_bin','rmax','source')
     identifier = 'name'
 #end class gofr
+
+class paircorrelation(QIxml):
+    tag = 'estimator'
+    attributes = ('type','name','num_bin','rmax','dr','sources')
+    identifier = 'name'
+#end class paircorrelation
+
+class selfhealingoverlap(QIxml):
+    tag = 'estimator'
+    attributes = ('type','name','param_deriv')
+    identifier = 'name'
+    write_types = obj(param_deriv=yesno)
+#end class selfhealingoverlap
 
 class flux(QIxml):
     tag = 'estimator'
@@ -2907,6 +2920,8 @@ estimator = QIxmlFactory(
                  sk                     = sk,
                  skall                  = skall,
                  gofr                   = gofr,
+                 paircorrelation        = paircorrelation,
+                 selfhealingoverlap     = selfhealingoverlap,
                  flux                   = flux,
                  orbitalimages          = orbitalimages,
                  momentum               = momentum,
@@ -3262,7 +3277,7 @@ classes = [   #standard classes
     optimize,cg_optimizer,flex_optimizer,optimize_qmc,wftest,kspace_jastrow,
     header,local,force,forwardwalking,observable,record,rmc,pressure,dmccorrection,
     nofk,mpc_est,flux,orbitalimages,distancetable,cpp,element,spline,setparams,
-    backflow,transformation,cubicgrid,molecular_orbital_builder,cmc,sk,skall,gofr,
+    backflow,transformation,cubicgrid,molecular_orbital_builder,cmc,sk,skall,gofr,paircorrelation,selfhealingoverlap,
     host,date,user,rpa_jastrow,momentum,override_variational_parameters,
     momentumdistribution,onebodydensitymatrices,density_matrix_basis,estimators,rotated_sposet,
     # afqmc classes
@@ -3466,6 +3481,8 @@ density.defaults.update(
 spindensity.defaults.update(
     type='spindensity',name='SpinDensity'
     )
+paircorrelation.defaults.update(type='PairCorrelation',name='PairCorrelation')
+selfhealingoverlap.defaults.update(type='SelfHealingOverlap',name='sh_coeff')
 magnetizationdensity.defaults.update(
     type='magnetizationdensity',name='MagnetizationDensity'
     )

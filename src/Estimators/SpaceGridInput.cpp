@@ -12,6 +12,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include "SpaceGridInput.h"
+#include "hdf/hdf_archive.h"
 
 #include <sstream>
 #include <vector>
@@ -161,3 +162,26 @@ void SpaceGridInput::SpaceGridInputSection::checkParticularValidity()
 }
 
 } // namespace qmcplusplus
+
+namespace qmcplusplus
+{
+void SpaceGridInput::writeHDF(hdf_archive& file) const
+{
+  input_section_.writeHDF(file);
+  file.push("_provenance", true);
+  writeInputBoolean(file, "origin", input_section_.wasSupplied("origin"));
+  file.pop();
+  // Missing origin selects the native zero-origin defaults.
+  file.push("origin", true);
+  file.write(origin_p1_, "p1");
+  file.write(origin_p2_.empty() ? std::string(1, '\0') : origin_p2_, "p2");
+  file.write(origin_fraction_, "fraction");
+  if (!input_section_.has("origin"))
+  {
+    file.push("_provenance", true);
+    for (const auto& key : {"p1", "p2", "fraction"}) writeInputBoolean(file, key, false);
+    file.pop();
+  }
+  file.pop();
+}
+}

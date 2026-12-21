@@ -34,6 +34,9 @@ namespace qmcplusplus
    *  at full precision. Gettting values from input section is strongly typed so you will get errors
    *  if you try to get numeric types at reduced precision.
    */
+class hdf_archive;
+void writeInputBoolean(hdf_archive& file, const std::string& key, bool value);
+
 class InputSection
 {
 public:
@@ -83,6 +86,17 @@ protected:
   std::unordered_map<std::string, std::any> values_;
 
 public:
+  /// Serialize parsed values and native defaults, preserving explicit-input provenance.
+  void writeHDF(hdf_archive& file) const;
+  void recordEffective(const std::string& key, std::any value) const { effective_values_[key] = std::move(value); }
+
+  bool wasSupplied(const std::string& key) const { return supplied_.count(key) != 0; }
+  void recordBorrowed(const InputSection& source, const std::string& key, std::any value)
+  {
+    recordEffective(key, std::move(value));
+    if (source.wasSupplied(key)) supplied_.insert(key);
+  }
+
   // Query if a variable has been set
   bool has(const std::string& name) const { return values_.find(name) != values_.end(); }
 
@@ -124,10 +138,16 @@ public:
     if (has(tag))
     {
       var = get<T>(tag);
+      effective_values_[tag] = var;
       return true;
     }
     else
+    {
+      // Optional geometry/custom objects may be uninitialized or inapplicable.
+      if (!isPosition(tag) && !isCustom(tag) && !isDelegate(tag))
+        effective_values_[tag] = var;
       return false;
+    }
   }
 
   /** Read variable values (initialize) from XML input, call checkValid.
@@ -242,6 +262,9 @@ protected:
   void report(std::ostream& out) const;
 
 private:
+  mutable std::unordered_map<std::string, std::any> effective_values_;
+  std::unordered_set<std::string> supplied_;
+
   // Query functions
   bool isAttribute(const std::string& name) const { return attributes.find(name) != attributes.end(); }
   bool isDelegate(const std::string& name) const { return delegates.find(name) != delegates.end(); }

@@ -25,6 +25,7 @@
 #include <cstdint>
 #include "hdf/hdf_archive.h"
 #include <bitset>
+#include "InputSection.h"
 
 namespace qmcplusplus
 {
@@ -123,6 +124,28 @@ public:
    *  Crowd::stopBlock())
    */
   virtual void stopBlock() {};
+
+  bool hasParticleContext() const { return particle_context_known_; }
+  void setParticleContext(bool spinor) { particle_context_known_ = true; particle_is_spinor_ = spinor; }
+  void writeParticleContext(hdf_archive& file) const
+  {
+    file.push("_context", true);
+    writeInputBoolean(file, "particle_context_known", particle_context_known_);
+    if (particle_context_known_) writeInputBoolean(file, "is_spinor", particle_is_spinor_);
+    file.pop();
+  }
+
+  /// Called with the instance group open by each operator's registration.
+  template<class INPUT>
+  void writeMetadata(hdf_archive& file, const INPUT& input) const
+  {
+    file.write(my_type_, "type");
+    file.write(my_name_, "name");
+    file.push("input", true);
+    input.writeHDF(file);
+    writeParticleContext(file);
+    file.pop();
+  }
 
   const Data& get_data() const { return data_; }
   Data& get_data() { return data_; }
@@ -251,6 +274,8 @@ protected:
   ///name of this object -- only used for debugging and h5 output
   std::string my_name_;
   std::string my_type_;
+  bool particle_context_known_ = false;
+  bool particle_is_spinor_ = false;
 
   QMCT::FullPrecRealType walkers_weight_;
 

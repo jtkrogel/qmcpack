@@ -25,7 +25,8 @@ OperatorEstBase::OperatorEstBase(DataLocality data_locality, const std::string& 
 {}
 
 OperatorEstBase::OperatorEstBase(const OperatorEstBase& oth)
-    : data_locality_(oth.data_locality_), my_name_(oth.my_name_), my_type_(oth.my_type_), walkers_weight_(0)
+    : data_locality_(oth.data_locality_), my_name_(oth.my_name_), my_type_(oth.my_type_),
+      particle_context_known_(oth.particle_context_known_), particle_is_spinor_(oth.particle_is_spinor_), walkers_weight_(0)
 {}
 
 void OperatorEstBase::validateWeights(const RefVector<MCPWalker>& walkers) const

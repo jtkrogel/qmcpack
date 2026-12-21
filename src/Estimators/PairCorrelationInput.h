@@ -21,6 +21,8 @@ class PairCorrelationEstimator;
 class PairCorrelationInput
 {
 public:
+  void writeHDF(hdf_archive& file) const { input_section_.writeHDF(file); }
+
   using Consumer = PairCorrelationEstimator;
   using Real     = QMCTraits::FullPrecRealType;
 

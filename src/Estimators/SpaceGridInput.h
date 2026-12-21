@@ -33,6 +33,8 @@ class SpaceGrid;
 class SpaceGridInput
 {
 public:
+  void writeHDF(hdf_archive& file) const;
+
   using Consumer = SpaceGrid;
   using Real     = double;
 
@@ -77,6 +79,7 @@ public:
     };
 
   public:
+    void writeHDF(hdf_archive& file) const { input_section_.writeHDF(file); }
     SpaceGridAxisInput(xmlNodePtr cur);
     SpaceGridAxisInput(const SpaceGridAxisInput& sgai) = default;
 
@@ -122,6 +125,7 @@ public:
     };
 
   public:
+    void writeHDF(hdf_archive& file) const { input_section_.writeHDF(file); }
     SpaceGridOriginInput(xmlNodePtr cur);
 
     static std::any makeOrigin(xmlNodePtr cur, std::string& value_label)

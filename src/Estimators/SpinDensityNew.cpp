@@ -169,6 +169,7 @@ void SpinDensityNew::registerOperatorEstimator(hdf_archive& file)
   h5desc_.clear();
   const auto& parameters = grid_.parameters();
   file.push(my_name_, true);
+  writeMetadata(file, input_);
   auto lattice = grid_.lattice();
   auto corner = grid_.corner();
   auto dimensions = parameters.grid;

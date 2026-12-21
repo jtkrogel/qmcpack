@@ -27,6 +27,8 @@ class StructureFactorEstimator;
 class StructureFactorInput
 {
 public:
+  void writeHDF(hdf_archive& file) const { input_section_.writeHDF(file); }
+
   using Consumer = StructureFactorEstimator;
   using Real     = QMCTraits::FullPrecRealType;
   using IntegerVector = TinyVector<int, OHMMS_DIM>;

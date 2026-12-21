@@ -25,6 +25,12 @@ class MagnetizationDensity;
 class MagnetizationDensityInput
 {
 public:
+  void writeHDF(hdf_archive& file) const
+  {
+    if (have_grid_) input_section_.recordEffective("grid", get_geometry().get_grid());
+    input_section_.writeHDF(file);
+  }
+
   static constexpr std::string_view type_tag{"MagnetizationDensity"};
 
   enum class Integrator
@@ -94,7 +100,6 @@ public:
       integers      = {"samples"};
       reals         = {};
       positions     = {"center", "corner", "grid", "dr"};
-      required      = {"name"};
       // I'd much rather see the default defined in simple native c++ as below
       // clang-format on
     }

@@ -42,6 +42,7 @@ MagnetizationDensity::MagnetizationDensity(MagnetizationDensityInput&& input, co
 #ifndef QMC_COMPLEX
   throw UniformCommunicateError("MagnetizationDensity requires a complex spinor calculation");
 #endif
+  setParticleContext(particles.isSpinor());
   if (!particles.isSpinor())
     throw UniformCommunicateError("MagnetizationDensity requires a spinor ParticleSet");
 }
@@ -186,7 +187,7 @@ void MagnetizationDensity::registerOperatorEstimator(hdf_archive& file)
   auto& descriptor = h5desc_.back();
   descriptor.set_dimensions({static_cast<int>(getFullDataSize())}, 0);
   file.push(my_name_, true);
-  std::string type = "MagnetizationDensity";
+  writeMetadata(file, input_);
   std::string convention = "voxel-integrated Pauli x,y,z; no factor 1/2 or magnetic-moment conversion";
   std::string spin_measure = "ds/(2*pi)";
   std::string integration = integrator_ == Integrator::SIMPSONS ? "simpsons" : "montecarlo";
@@ -195,7 +196,6 @@ void MagnetizationDensity::registerOperatorEstimator(hdf_archive& file)
   auto corner = geometry_.corner();
   auto grid = grid_;
   auto samples = nsamples_;
-  file.write(type, "type");
   file.write(convention, "normalization");
   file.write(spin_measure, "spin_measure");
   file.write(integration, "integrator");

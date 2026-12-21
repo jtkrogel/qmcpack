@@ -49,6 +49,7 @@ NEEnergyDensityEstimator::NEEnergyDensityEstimator(const EnergyDensityInput& inp
       pset_dynamic_(getParticleSet(pool, input.get_dynamic())), dynamic_count_(pset_dynamic_.getTotalNum()),
       outside_union_(3)
 {
+  setParticleContext(pset_dynamic_.isSpinor());
   if (locality != DataLocality::crowd)
     throw UniformCommunicateError("EnergyDensity: only crowd accumulation is supported");
   if (!input.get_static().empty())
@@ -449,6 +450,7 @@ void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
 {
   append_positions_.fill(0);
   file.push(my_name_, true);
+  writeMetadata(file, input_);
   std::string backend = legacy_ ? "spacegrid_compatibility" : "rectilinear";
   std::vector<std::string> fields{"W", "T", "V"};
   std::string normalization = "weighted mean per voxel: W=count, T=kinetic Hartree, V=potential Hartree; folded fields remain extensive";

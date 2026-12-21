@@ -31,6 +31,7 @@ MagnetizationDensityInput::MagnetizationDensityInput(xmlNodePtr cur)
   setIfInInput(write_report_, "report");
   setIfInInput(save_memory_, "save_memory");
   geometry_.emplace(input_section_, name_);
+  input_section_.recordEffective("folding", geometry_->hasFolding());
   have_center_ = setIfInInput(center_, "center");
   have_corner_ = setIfInInput(corner_, "corner");
   have_grid_   = setIfInInput(grid_real_, "grid");

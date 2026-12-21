@@ -38,11 +38,16 @@ void SpinDensityInput::readGeometry(const InputSection& input)
     if (!input.has(key))
       return false;
     value = input.get<std::decay_t<decltype(value)>>(key);
+    input_section_.recordBorrowed(input, key, value);
     return true;
   };
   set(write_report_, "report");
   set(save_memory_, "save_memory");
   set(folding_, "folding");
+  input_section_.recordEffective("name", name_);
+  input_section_.recordEffective("report", write_report_);
+  input_section_.recordEffective("save_memory", save_memory_);
+  input_section_.recordEffective("folding", folding_);
   have_dr_ = set(dr_, "dr");
   have_corner_ = set(corner_, "corner");
   have_center_ = set(center_, "center");
@@ -51,10 +56,12 @@ void SpinDensityInput::readGeometry(const InputSection& input)
   if (have_grid_)
     for (int d = 0; d < DIM; ++d)
       grid_[d] = static_cast<int>(counts[d]);
+  if (have_grid_) input_section_.recordEffective("grid", grid_);
   have_cell_ = input.has("cell");
   if (have_cell_)
   {
     const auto values = input.get<std::vector<Real>>("cell");
+    input_section_.recordBorrowed(input, "cell", values);
     Tensor<Real, DIM> axes;
     for (int i = 0; i < DIM; ++i)
       for (int j = 0; j < DIM; ++j)
