@@ -717,14 +717,16 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
   auto& spo = const_cast<SPOSet&>(psi.getSPOSet("spo"));
   REQUIRE(spo.getOrbitalSetSize() == 1);
   particles.R[0] = {RealType(0.37), RealType(0.61), RealType(0.93)};
-  particles.R[1] = {RealType(1.17), RealType(2.31), RealType(3.13)};
+  const int np = particles.getTotalNum();
+  REQUIRE(np == (particles.isSpinor() ? 1 : 2));
+  if (np > 1) particles.R[1] = {RealType(1.17), RealType(2.31), RealType(3.13)};
+  if (particles.isSpinor()) particles.spins[0] = 0.73;
   particles.update();
   psi.evaluateLog(particles);
   SPOSet::ValueVector old(1), moved(1), translated(1);
   spo.evaluateValue(particles, 0, old);
   const auto shift = particles.getLattice().toCart(PosType{1, -1, 0});
-  const PosType target = particles.R[0] + shift;
-  particles.makeMove(0, shift);
+  particles.makeMoveWithSpin(0, shift, 0);
   spo.evaluateValue(particles, 0, translated);
   const auto boundary_ratio = translated[0] / old[0];
   const char* family_env = std::getenv("QMC_MOMENTUM_PHASE_REFERENCE");
@@ -760,6 +762,12 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
     PosType q = t;
     if (family == "spline") q += PosType{RealType(2*M_PI/6), 0, RealType(-2*M_PI/6)};
 #ifdef QMC_COMPLEX
+    if (particles.isSpinor())
+    {
+      const PosType down_q = t + PosType{0, RealType(2*M_PI/6), 0};
+      return std::polar(1.0, double(dot(q, r)) + particles.spins[0]) +
+          std::polar(1.0, double(dot(down_q, r)) - particles.spins[0]);
+    }
     return std::polar(1.0, double(dot(q, r)));
 #else
     return std::complex<double>(std::cos(double(dot(q, r))), 0);
@@ -774,22 +782,29 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
             << ",r," << particles.R[0] << ",phi," << old[0] << ",translated_phi," << translated[0]
             << ",ratio," << boundary_ratio << ",expected," << expected_boundary << '\n';
   const PosType sample{RealType(4.91), RealType(0.27), RealType(5.73)}; // deliberately crosses periodic faces
-  std::vector<QMCTraits::ValueType> all_ratios(2);
-  particles.makeVirtualMoves(sample);
-  psi.evaluateRatiosAlltoOne(particles, all_ratios);
-  for (int p = 0; p < 2; ++p)
+  std::vector<QMCTraits::ValueType> all_ratios(np);
+  if (!particles.isSpinor())
+  {
+    particles.makeVirtualMoves(sample);
+    psi.evaluateRatiosAlltoOne(particles, all_ratios);
+  }
+  for (int p = 0; p < np; ++p)
   {
     psi.prepareGroup(particles, particles.GroupID[p]);
     spo.evaluateValue(particles, p, old);
-    particles.makeMove(p, sample - particles.R[p]);
+    particles.makeMoveWithSpin(p, sample - particles.R[p], 0);
     spo.evaluateValue(particles, p, moved);
     const auto individual = psi.calcRatio(particles, p);
     const auto analytic_ratio = reference_orbital(sample) / reference_orbital(particles.R[p]);
     CHECK(std::abs(std::complex<double>(individual) - analytic_ratio) < tolerance);
-    CHECK(std::abs(std::complex<double>(individual) - std::complex<double>(all_ratios[p])) < tolerance);
+    if (!particles.isSpinor())
+      CHECK(std::abs(std::complex<double>(individual) - std::complex<double>(all_ratios[p])) < tolerance);
     CHECK(std::abs(std::complex<double>(individual) - std::complex<double>(moved[0] / old[0])) < tolerance);
     std::cout << "PRODUCTION_RATIO," << p << ",old," << old[0] << ",new," << moved[0]
-              << ",individual," << individual << ",all_to_one," << all_ratios[p] << '\n';
+              << ",individual," << individual;
+    if (!particles.isSpinor()) std::cout << ",all_to_one," << all_ratios[p];
+    else std::cout << ",fixed_spin," << particles.spins[p];
+    std::cout << '\n';
     psi.rejectMove(p);
     particles.rejectMove(p);
   }
@@ -805,38 +820,42 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
       psi.evaluateLog(particles);
       std::cout << "PRODUCTION_ESTIMATOR_TRANSLATION," << family << ",shift," << shift << '\n';
     }
-  for (bool resolved : {false, true})
-  for (bool blas : {false, true})
-    for (bool direct_phases : {false, true})
-    {
-      xmlSetProp(input.getRoot(), BAD_CAST "spin_resolved", BAD_CAST (resolved ? "yes" : "no"));
-      MomentumDistribution md(MomentumDistributionInput(input.getRoot()), particles);
-      testing::MomentumDistributionTests::kernel(md, blas);
-      if (direct_phases) testing::MomentumDistributionTests::directPhases(md);
-      OperatorEstBase::MCPWalker walker(2);
-      walker.Weight = 1;
-      MomentumQuadrature rng;
-      md.accumulate({walker}, {particles}, {psi}, {}, rng);
-      if (reference.empty()) reference.assign(md.get_data().begin(), md.get_data().begin() + md.kPoints.size());
-      else
-        for (size_t k = 0; k < reference.size(); ++k)
-          CHECK(md.get_data()[k] == Approx(reference[k]).margin(tolerance));
-      // Known plane-wave occupations also hold after translating the walker.
-      if (family != "gaussian")
-        for (size_t k = 0; k < md.kPoints.size(); ++k)
+    for (bool resolved : {false, true})
+      for (bool blas : {false, true})
+        for (bool direct_phases : {false, true})
         {
-          const auto n = md.getGrid().integers[k];
-          const bool zero = n[0] == 0 && n[1] == 0 && n[2] == 0;
-          const bool plus = n[0] == 1 && n[1] == 0 && n[2] == -1;
-          const bool minus = n[0] == -1 && n[1] == 0 && n[2] == 1;
+          if (particles.isSpinor() && resolved) continue;
+          if (particles.isSpinor()) xmlUnsetProp(input.getRoot(), BAD_CAST "spin_resolved");
+          else xmlSetProp(input.getRoot(), BAD_CAST "spin_resolved", BAD_CAST (resolved ? "yes" : "no"));
+          MomentumDistribution md(MomentumDistributionInput(input.getRoot()), particles);
+          testing::MomentumDistributionTests::kernel(md, blas);
+          if (direct_phases) testing::MomentumDistributionTests::directPhases(md);
+          OperatorEstBase::MCPWalker walker(np);
+          walker.Weight = 1;
+          MomentumQuadrature rng;
+          md.accumulate({walker}, {particles}, {psi}, {}, rng);
+          if (reference.empty()) reference.assign(md.get_data().begin(), md.get_data().begin() + md.kPoints.size());
+          else
+            for (size_t k = 0; k < reference.size(); ++k)
+              CHECK(md.get_data()[k] == Approx(reference[k]).margin(tolerance));
+          // Known plane-wave occupations also hold after translating the walker.
+          if (family != "gaussian")
+            for (size_t k = 0; k < md.kPoints.size(); ++k)
+            {
+              const auto n = md.getGrid().integers[k];
+              const bool zero = n[0] == 0 && n[1] == 0 && n[2] == 0;
+              const bool plus = n[0] == 1 && n[1] == 0 && n[2] == -1;
+              const bool minus = n[0] == -1 && n[1] == 0 && n[2] == 1;
 #ifdef QMC_COMPLEX
-          const double expected = (family == "spline" ? plus : zero) ? 2. : 0.;
+              const bool down = n[0] == 0 && n[1] == 1 && n[2] == 0;
+              const double expected = particles.isSpinor() ? (plus || down ? 0.5 : 0.) :
+                  ((family == "spline" ? plus : zero) ? 2. : 0.);
 #else
-          const double expected = family == "spline" ? (plus || minus ? 1. : 0.) : (zero ? 2. : 0.);
+              const double expected = family == "spline" ? (plus || minus ? 1. : 0.) : (zero ? 2. : 0.);
 #endif
-          CHECK(md.get_data()[k] == Approx(expected).margin(tolerance));
+              CHECK(md.get_data()[k] == Approx(expected).margin(tolerance));
+            }
         }
-    }
   }
 }
 
