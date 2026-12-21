@@ -1173,6 +1173,7 @@ void LCAOrbitalSet::evaluateGradSourceRow(const ParticleSet& P,
 
 void LCAOrbitalSet::applyRotation(const ValueMatrix& rot_mat, bool use_stored_copy)
 {
+  invalidateOrbitalProvenance();
   if (!use_stored_copy)
     *C_copy = *C;
   //gemm is out-of-place

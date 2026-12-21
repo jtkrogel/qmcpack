@@ -37,6 +37,11 @@ public:
   using HessMatrix  = typename SPOSet::HessMatrix;
   using GGGMatrix   = typename SPOSet::GGGMatrix;
 
+private:
+  mutable std::shared_ptr<const OrbitalProvenance> composite_provenance_;
+  mutable std::vector<std::shared_ptr<const OrbitalProvenance>> component_provenance_;
+
+public:
   ///component SPOSets
   const std::vector<std::unique_ptr<SPOSet>> components;
   ///temporary storage for values
@@ -53,6 +58,8 @@ public:
   CompositeSPOSet(const std::string& my_name, std::vector<std::unique_ptr<SPOSet>>&& components);
   CompositeSPOSet(const CompositeSPOSet& other);
   ~CompositeSPOSet() override;
+
+  std::shared_ptr<const OrbitalProvenance> getOrbitalProvenance() const override;
 
   std::string getClassName() const override { return "CompositeSPOSet"; }
   bool isParticleContextIndependent() const override

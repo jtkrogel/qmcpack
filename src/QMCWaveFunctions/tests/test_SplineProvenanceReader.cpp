@@ -122,6 +122,14 @@ TEST_CASE("Spline reader derives native norms and uniformly validates cached con
     CHECK(evaluated*std::pow(normalization.factor(),2)==Catch::Approx(1).epsilon(tolerance));
     CHECK(info->sources[0].file==std::filesystem::absolute(builder.H5FileName).string());
     CHECK(info->sources[0].dataset=="/electrons/kpoint_0/spin_0/state_0/psi_g");
+    auto clone=spo->makeClone();
+    CHECK(clone->getOrbitalProvenance()==info);
+    spo->storeParamsBeforeRotation();
+    SPOSet::ValueMatrix rotation(1,1);rotation(0,0)=1;
+    spo->applyRotation(rotation,true);
+    CHECK_FALSE(spo->getOrbitalProvenance());
+    CHECK_FALSE(clone->getOrbitalProvenance());
+    CHECK(info->functions[0].normalization.squared_norm.has_value());
   };
   check(false,constant_norm);
   check(true,constant_norm);

@@ -147,6 +147,7 @@ void SplineC2C<ST>::storeParamsBeforeRotation()
 template<typename ST>
 void SplineC2C<ST>::applyRotation(const ValueMatrix& rot_mat, bool use_stored_copy)
 {
+  invalidateOrbitalProvenance();
   const auto spline_ptr = SplineInst->getSplinePtr();
   assert(spline_ptr != nullptr);
   const auto spl_coefs      = spline_ptr->coefs;

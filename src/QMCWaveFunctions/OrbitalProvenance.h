@@ -106,6 +106,7 @@ struct SourceTerm
 {
   std::size_t source;
   std::complex<double> coefficient{1, 0};
+  int spin_harmonic = 0; // exp(i*h*s); scalar=0, whole spinor components=+1/-1
 };
 struct Function
 {
@@ -114,8 +115,9 @@ struct Function
   Normalization normalization;
   TranslationSector sector;
   bool complex_valued = false;
+  bool spinor = false; // inner product includes ds/(2*pi)
   int storage_index = -1; // optional computational band index, not a source-file row
-  // phi_selected(r) = sum_t coefficient_t * phi_source_t(r).
+  // phi_selected(r,s) = sum_t coefficient_t * exp(i*h_t*s) * phi_source_t(r).
   // These are function-construction records, not a second rotation of matrix data.
   std::vector<SourceTerm> expansion;
 };
@@ -149,7 +151,8 @@ struct OrbitalProvenance
       function.normalization.validate();
       function.sector.validate();
       for (const auto& term : function.expansion)
-        if (term.source >= sources.size() || !finite(term.coefficient.real()) || !finite(term.coefficient.imag()))
+        if (term.source >= sources.size() || !finite(term.coefficient.real()) || !finite(term.coefficient.imag()) ||
+            (function.spinor ? (term.spin_harmonic != 1 && term.spin_harmonic != -1) : term.spin_harmonic != 0))
           throw std::invalid_argument("Orbital provenance: invalid source expansion");
     }
   }

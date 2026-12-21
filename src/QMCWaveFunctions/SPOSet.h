@@ -112,12 +112,19 @@ public:
   inline int getOrbitalSetSize() const { return OrbitalSetSize; }
 
   /// Construction records are shared by clones; evaluation scratch remains private.
-  virtual std::shared_ptr<const OrbitalProvenance> getOrbitalProvenance() const { return orbital_provenance_; }
+  virtual std::shared_ptr<const OrbitalProvenance> getOrbitalProvenance() const
+  { return orbital_construction_ ? orbital_construction_->current : nullptr; }
   void setOrbitalProvenance(OrbitalProvenance provenance)
   {
     provenance.validate(OrbitalSetSize);
-    orbital_provenance_ = std::make_shared<const OrbitalProvenance>(std::move(provenance));
+    if (!orbital_construction_) orbital_construction_ = std::make_shared<OrbitalConstructionState>();
+    orbital_construction_->current = std::make_shared<const OrbitalProvenance>(std::move(provenance));
   }
+  // Coefficient-changing setup/optimization operations must invalidate the description
+  // for every clone sharing that storage. Returned immutable snapshots remain valid.
+  // Do not call this for private evaluation scratch. Estimators do not run during optimization.
+  void invalidateOrbitalProvenance()
+  { if (orbital_construction_) orbital_construction_->current.reset(); }
 
   /// Query if this SPOSet is optimizable
   virtual bool isOptimizable() const { return false; }
@@ -725,7 +732,11 @@ public:
   virtual std::string getClassName() const = 0;
 
 protected:
-  std::shared_ptr<const OrbitalProvenance> orbital_provenance_;
+  struct OrbitalConstructionState
+  {
+    std::shared_ptr<const OrbitalProvenance> current;
+  };
+  std::shared_ptr<OrbitalConstructionState> orbital_construction_;
   /// name of the object, unique identifier
   const std::string my_name_;
   ///number of Single-particle orbitals.

@@ -11,6 +11,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include "SpinorSet.h"
+#include "SpinorOrbitalProvenance.h"
 #include "Utilities/ResourceCollection.h"
 #include "Platforms/OMPTarget/OMPTargetMath.hpp"
 #include "CPU/SIMD/inner_product.hpp"
@@ -35,6 +36,21 @@ SpinorSet::SpinorSet(const std::string& my_name, std::unique_ptr<SPOSet>&& up, s
     throw std::runtime_error("SpinorSet::SpinorSet(...):  up and down SPO components have different sizes.");
 }
 
+std::shared_ptr<const OrbitalProvenance> SpinorSet::getOrbitalProvenance() const
+{
+  auto up = spo_up->getOrbitalProvenance();
+  auto down = spo_dn->getOrbitalProvenance();
+  if (!spinor_provenance_ || up != up_construction_ || down != down_construction_)
+  {
+    spinor_provenance_ = std::make_shared<const OrbitalProvenance>(makeSpinorOrbitalProvenance(getName(),
+        {spo_up->getName(), static_cast<std::size_t>(spo_up->size()), up},
+        {spo_dn->getName(), static_cast<std::size_t>(spo_dn->size()), down}));
+    up_construction_ = std::move(up);
+    down_construction_ = std::move(down);
+  }
+  return spinor_provenance_;
+}
+
 SpinorSet::~SpinorSet() = default;
 
 void SpinorSet::storeParamsBeforeRotation()
@@ -45,6 +61,7 @@ void SpinorSet::storeParamsBeforeRotation()
 
 void SpinorSet::applyRotation(const ValueMatrix& rot_mat, bool use_stored_copy)
 {
+  spinor_provenance_.reset();
   spo_up->applyRotation(rot_mat, use_stored_copy);
   spo_dn->applyRotation(rot_mat, use_stored_copy);
 }
@@ -701,6 +718,9 @@ void SpinorSet::evaluateGradSource(const ParticleSet& P,
 std::unique_ptr<SPOSet> SpinorSet::makeClone() const
 {
   auto myclone = std::make_unique<SpinorSet>(my_name_, spo_up->makeClone(), spo_dn->makeClone());
+  myclone->spinor_provenance_ = spinor_provenance_;
+  myclone->up_construction_ = up_construction_;
+  myclone->down_construction_ = down_construction_;
   return myclone;
 }
 

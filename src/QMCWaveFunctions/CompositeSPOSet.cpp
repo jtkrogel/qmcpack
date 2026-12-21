@@ -62,12 +62,7 @@ template<typename T>
 CompositeSPOSet<T>::CompositeSPOSet(const std::string& my_name, std::vector<std::unique_ptr<SPOSet>>&& spos)
     : SPOSet(my_name, countOrbitals(spos)), components(std::move(spos))
 {
-  std::vector<OrbitalProvenanceComponent> construction;
-  construction.reserve(components.size());
-  for (const auto& component : components)
-    construction.push_back({component->getName(), static_cast<std::size_t>(component->size()),
-                            component->getOrbitalProvenance()});
-  this->setOrbitalProvenance(concatenateOrbitalProvenance(construction));
+  getOrbitalProvenance();
   component_offsets.push_back(0); //add 0
   size_t count = 0;
   for (const std::unique_ptr<SPOSetT<T>>& component : components)
@@ -84,6 +79,8 @@ CompositeSPOSet<T>::CompositeSPOSet(const std::string& my_name, std::vector<std:
 template<typename T>
 CompositeSPOSet<T>::CompositeSPOSet(const CompositeSPOSet& other)
     : SPOSet(other),
+      composite_provenance_(other.composite_provenance_),
+      component_provenance_(other.component_provenance_),
       components(cloneComponents(other.components)),
       component_values(other.component_values),
       component_gradients(other.component_gradients),
@@ -91,6 +88,27 @@ CompositeSPOSet<T>::CompositeSPOSet(const CompositeSPOSet& other)
       component_spin_gradients(other.component_spin_gradients),
       component_offsets(other.component_offsets)
 {}
+
+template<typename T>
+std::shared_ptr<const OrbitalProvenance> CompositeSPOSet<T>::getOrbitalProvenance() const
+{
+  std::vector<OrbitalProvenanceComponent> construction;
+  std::vector<std::shared_ptr<const OrbitalProvenance>> descriptions;
+  construction.reserve(components.size());
+  descriptions.reserve(components.size());
+  for (const auto& component : components)
+  {
+    auto description = component->getOrbitalProvenance();
+    descriptions.push_back(description);
+    construction.push_back({component->getName(), static_cast<std::size_t>(component->size()), description});
+  }
+  if (!composite_provenance_ || descriptions != component_provenance_)
+  {
+    composite_provenance_ = std::make_shared<const OrbitalProvenance>(concatenateOrbitalProvenance(construction));
+    component_provenance_ = std::move(descriptions);
+  }
+  return composite_provenance_;
+}
 
 template<typename T>
 CompositeSPOSet<T>::~CompositeSPOSet() = default;

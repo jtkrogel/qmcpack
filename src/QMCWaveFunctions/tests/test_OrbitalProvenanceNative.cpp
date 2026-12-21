@@ -63,6 +63,19 @@ TEST_CASE("Native HEG and composite clones retain exact source construction", "[
   CHECK(composite_clone->getOrbitalProvenance().get() == construction.get());
   CHECK(construction->functions[3].expansion[0].source == info->sources.size());
   CHECK(construction->functions[3].sposet == "plane");
+  // The description follows clones sharing orbital data, while old immutable
+  // snapshots retain the construction they described.
+  functions->invalidateOrbitalProvenance();
+  CHECK_FALSE(functions->getOrbitalProvenance());
+  CHECK_FALSE(composite.components[0]->getOrbitalProvenance());
+  const auto changed = composite.getOrbitalProvenance();
+  CHECK(changed.get() != construction.get());
+  CHECK_FALSE(changed->functions[0].normalization.squared_norm);
+  CHECK_FALSE(composite_clone->getOrbitalProvenance()->functions[0].normalization.squared_norm);
+  CHECK(construction->functions[0].normalization.squared_norm.has_value());
+  functions->setOrbitalProvenance(*info);
+  CHECK(composite.components[0]->getOrbitalProvenance() == functions->getOrbitalProvenance());
+  CHECK(composite_clone->getOrbitalProvenance()->functions[0].normalization.squared_norm.has_value());
   REQUIRE(xml.parseFromString("<sposet name='bad' size='0'/>"));
   CHECK_THROWS_AS(builder.createSPOSetFromXML(xml.getRoot()),std::runtime_error);
 }

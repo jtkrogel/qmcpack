@@ -28,6 +28,8 @@ public:
   SpinorSet(const std::string& my_name, std::unique_ptr<SPOSet>&& up, std::unique_ptr<SPOSet>&& dn);
   ~SpinorSet() override;
 
+  std::shared_ptr<const OrbitalProvenance> getOrbitalProvenance() const override;
+
   std::string getClassName() const override { return "SpinorSet"; }
   bool isOptimizable() const override { return spo_up->isOptimizable() || spo_dn->isOptimizable(); }
   bool isParticleContextIndependent() const override
@@ -205,6 +207,7 @@ public:
   bool isResourceOwned() const { return bool(mw_res_handle_); }
 
 private:
+  mutable std::shared_ptr<const OrbitalProvenance> spinor_provenance_, up_construction_, down_construction_;
   struct SpinorSetMultiWalkerResource;
   ResourceHandle<SpinorSetMultiWalkerResource> mw_res_handle_;
 
