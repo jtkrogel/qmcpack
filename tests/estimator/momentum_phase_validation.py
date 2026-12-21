@@ -13,6 +13,7 @@ import math
 from pathlib import Path
 import shutil
 import sys
+import xml.etree.ElementTree as ET
 import h5py
 import numpy as np
 
@@ -23,20 +24,22 @@ def replace(f, name, value):
     f[name] = value
 
 
-def generate(source, out, real=False, polarized=False, spinor=False, different_species=False, mixed=False):
+def generate(source, out, real=False, polarized=False, spinor=False, different_species=False, mixed=False, tiled_pair=False, half_cell=False, filled_shell=False):
     out.mkdir(parents=True, exist_ok=True)
     L = 6.0
     alpha = 0.35
     assert not (real and spinor)
-    cases = itertools.product(('spline',) if spinor or different_species else ('heg', 'spline', 'gaussian'), (1, -1), (137, 913))
+    assert sum((tiled_pair, half_cell, filled_shell, spinor, different_species)) <= 1
+    families = ('heg',) if filled_shell else (('spline',) if spinor or different_species or tiled_pair or half_cell else ('heg', 'spline', 'gaussian'))
+    cases = itertools.product(families, (1,) if real or tiled_pair or half_cell else (1, -1), (137, 913))
     for family, sign, seed in cases:
-        twist = np.zeros(3) if real else sign * np.array([0.19, -0.27, 0.11])
+        twist = np.array([.5, 0., 0.]) if tiled_pair or half_cell else (np.zeros(3) if real else sign * np.array([0.19, -0.27, 0.11]))
         tag = f'{family}_{sign:+d}_{seed}'
         dest = out / tag
         dest.mkdir(exist_ok=True)
         cart_twist = twist * (2 * np.pi / L)
         if family == 'heg':
-            collection = f'''<sposet_collection type="heg"><sposet name="spo" size="1" twist="{' '.join(map(str, twist))}"/></sposet_collection>'''
+            collection = f'''<sposet_collection type="heg"><sposet name="spo" size="{7 if filled_shell else 1}" twist="{' '.join(map(str, twist))}"/></sposet_collection>'''
         elif family == 'spline':
             shutil.copyfile(source / 'tests/solids/diamondC_1x1x1_pp/pwscf.pwscf.h5', dest / 'orbitals.h5')
             with h5py.File(dest / 'orbitals.h5', 'r+') as f:
@@ -49,13 +52,22 @@ def generate(source, out, real=False, polarized=False, spinor=False, different_s
                 # Retain the original generous reciprocal mesh; only the known modes survive.
                 gv = f['electrons/kpoint_0/gvectors'][()]
                 coeff = np.zeros((len(gv), 2))
-                modes = [(1, 0, -1), (-1, 0, 1)] if real else [(1, 0, -1)]
+                modes = [(0, 0, 0)] if tiled_pair else ([(0, 0, 0), (-1, 0, 0)] if half_cell else ([(1, 0, -1), (-1, 0, 1)] if real else [(1, 0, -1)]))
                 for mode in modes:
                     coeff[np.all(gv == mode, axis=1), 0] = 1.0
                 assert np.count_nonzero(coeff) == len(modes)
+                coeff /= np.linalg.norm(coeff)
                 replace(f, 'electrons/kpoint_0/spin_0/state_0/psi_g', coeff)
                 replace(f, 'electrons/kpoint_0/spin_0/number_of_states', [1])
                 replace(f, 'electrons/kpoint_0/spin_0/eigenvalues', [0.])
+                if tiled_pair:
+                    replace(f, 'supercell/primitive_vectors', np.diag([3., 6., 6.]))
+                    replace(f, 'electrons/number_of_electrons', [1, 0] if polarized else [1, 1])
+                    replace(f, 'electrons/number_of_kpoints', [2])
+                    replace(f, 'electrons/kpoint_0/reduced_k', [.25, 0., 0.])
+                    replace(f, 'electrons/kpoint_0/weight', [.5])
+                    f.copy('electrons/kpoint_0', f['electrons'], name='kpoint_1')
+                    replace(f, 'electrons/kpoint_1/reduced_k', [-.25, 0., 0.])
                 if spinor or different_species:
                     replace(f, 'electrons/number_of_spins', [2])
                     f.copy('electrons/kpoint_0/spin_0', f['electrons/kpoint_0'], name='spin_1')
@@ -63,6 +75,7 @@ def generate(source, out, real=False, polarized=False, spinor=False, different_s
                     coeff[np.all(gv == [0,1,0], axis=1), 0] = 1.
                     if real:
                         coeff[np.all(gv == [0,-1,0], axis=1), 0] = 1.
+                    coeff /= np.linalg.norm(coeff)
                     replace(f, 'electrons/kpoint_0/spin_1/state_0/psi_g', coeff)
             collection = '''<sposet_collection type="bspline" source="ion0" href="orbitals.h5" twistnum="0" meshfactor="1" precision="double"><sposet name="spo" size="1" spindataset="0"/></sposet_collection>'''
             if different_species:
@@ -111,8 +124,24 @@ def generate(source, out, real=False, polarized=False, spinor=False, different_s
         if spinor:
             xml = xml.replace('<particleset name="e" random="yes">', '<particleset name="e" random="yes" spinor="yes">')
             xml = xml.replace(' spin_resolved="yes"', '')
+        if tiled_pair or filled_shell:
+            root = ET.fromstring(xml)
+            if tiled_pair:
+                ions = root.find("./qmcsystem/particleset[@name='ion0']/group")
+                ions.set('size', '2')
+                ions.find('attrib').text = '0 0 0 3 0 0'
+            for group in root.findall("./qmcsystem/particleset[@name='e']/group"):
+                group.set('size', '7' if filled_shell else '2')
+            collection_node = root.find('./qmcsystem/wavefunction/sposet_collection')
+            if tiled_pair:
+                collection_node.set('tilematrix', '2 0 0 0 1 0 0 0 1')
+            collection_node.find('sposet').set('size', '7' if filled_shell else '2')
+            for determinant in root.findall('./qmcsystem/wavefunction/determinantset/slaterdeterminant/determinant'):
+                determinant.set('size', '7' if filled_shell else '2')
+            xml = ET.tostring(root, encoding='unicode')
+        population = 7 if filled_shell else (2 if tiled_pair else 1)
         (dest / 'input.xml').write_text(xml)
-        (dest / 'reference.json').write_text(json.dumps(dict(family=family, twist=twist.tolist(), L=L, alpha=alpha, seed=seed, real=real, spinor=spinor, different_species=different_species, spline_precision="float" if mixed else "double", populations=[1] if polarized or spinor else [1, 1]),indent=2))
+        (dest / 'reference.json').write_text(json.dumps(dict(family=family, twist=twist.tolist(), L=L, alpha=alpha, seed=seed, real=real, spinor=spinor, different_species=different_species, tiled_pair=tiled_pair, half_cell=half_cell, filled_shell=filled_shell, spline_precision="float" if mixed else "double", populations=[population] if polarized or spinor else [population, population]),indent=2))
 
 
 def block_stats(x):
@@ -154,12 +183,18 @@ def analyze(out):
             assert np.array_equal(ints, g['integer_vectors'][()]), 'integer and Cartesian labels disagree'
             if ref['family'] == 'heg':
                 expected = np.all(ints == 0, axis=1).astype(float)
+                if ref.get('filled_shell'):
+                    candidates = list(itertools.product(range(-2,3), repeat=3))
+                    modes = np.array(sorted(candidates, key=lambda n: (float(np.sum((np.array(n) + ref['twist'])**2)), n))[:7])
+                    expected = np.any(np.all(ints[:,None,:] == modes[None,:,:], axis=2), axis=1).astype(float) / 7
             elif ref['family'] == 'spline':
                 expected = np.all(ints == [1,0,-1], axis=1).astype(float)
                 if ref.get('spinor'):
                     expected = .5 * (expected + np.all(ints == [0,1,0], axis=1))
                 if ref['real']:
                     expected = .5 * (expected + np.all(ints == [-1,0,1], axis=1))
+                if ref.get('tiled_pair') or ref.get('half_cell'):
+                    expected = .5 * (np.all(ints == 0, axis=1) + np.all(ints == [-1,0,0], axis=1).astype(float))
             else:
                 # Fourier transform of sum_T exp(i t.T) exp(-alpha |r-T|^2).
                 allints = np.array(list(itertools.product(range(-12,13), repeat=3)))
@@ -169,7 +204,7 @@ def analyze(out):
             x = g['value'][()]
             mean, sem, rho = block_stats(x)
             population = sum(ref['populations'])
-            expected_species = [expected.copy() for _ in ref['populations']]
+            expected_species = [p * expected for p in ref['populations']]
             if ref.get('different_species'):
                 dn = np.all(ints == [0,1,0], axis=1).astype(float)
                 if ref['real']:
@@ -219,8 +254,8 @@ def analyze(out):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest='action', required=True)
-    g = sub.add_parser('generate'); g.add_argument('source',type=Path); g.add_argument('out',type=Path); g.add_argument('--real',action='store_true'); g.add_argument('--polarized',action='store_true'); g.add_argument('--spinor',action='store_true'); g.add_argument('--different-species',action='store_true'); g.add_argument('--mixed',action='store_true')
+    g = sub.add_parser('generate'); g.add_argument('source',type=Path); g.add_argument('out',type=Path); g.add_argument('--real',action='store_true'); g.add_argument('--polarized',action='store_true'); g.add_argument('--spinor',action='store_true'); g.add_argument('--different-species',action='store_true'); g.add_argument('--mixed',action='store_true'); g.add_argument('--tiled-pair',action='store_true'); g.add_argument('--half-cell',action='store_true'); g.add_argument('--filled-shell',action='store_true')
     a = sub.add_parser('analyze'); a.add_argument('out',type=Path)
     args = p.parse_args()
-    if args.action == 'generate': generate(args.source,args.out,args.real,args.polarized,args.spinor,args.different_species,args.mixed)
+    if args.action == 'generate': generate(args.source,args.out,args.real,args.polarized,args.spinor,args.different_species,args.mixed,args.tiled_pair,args.half_cell,args.filled_shell)
     else: analyze(args.out)
