@@ -550,7 +550,9 @@ TEST_CASE("Spinor CI derivatives remain finite at a zero reference-gradient pivo
   auto polynomial = [&](const std::array<Complex,2>& dets) {
     return coefficients[0]*dets[0]+coefficients[1]*dets[1];
   };
-  const auto proposed=ParticleSet::PosType(.5,.25,0);
+  for (const auto proposed : {ParticleSet::PosType(.5,.25,0), ParticleSet::PosType(1,0,0)})
+  {
+  CAPTURE(proposed);
   const double proposed_spin=spins[0]+.13;
   const auto dets=determinants(proposed,proposed_spin);
   const auto phi=polynomial(dets);
@@ -607,6 +609,10 @@ TEST_CASE("Spinor CI derivatives remain finite at a zero reference-gradient pivo
     psi->acceptMove(particles,0);particles.acceptMove(0);psi->completeUpdates();
     gradient=psi->evalGradWithSpin(particles,0,spin_gradient);check_gradient(gradient,spin_gradient);
     psi->evaluateLog(particles);
+    Complex expected_laplacian=-25.0+25.0*double(dot(proposed,proposed));
+    for (const auto value : expected_gradient) expected_laplacian-=value*value;
+    CHECK(particles.L[0].real()==Approx(expected_laplacian.real()).margin(tolerance));
+    CHECK(particles.L[0].imag()==Approx(expected_laplacian.imag()).margin(tolerance));
     gradient=psi->evalGradWithSpin(particles,0,spin_gradient);check_gradient(gradient,spin_gradient);
     REQUIRE(doc.parseFromString("<estimator type='SelfHealingOverlap' name='zero_pivot'/>"));
     SelfHealingOverlap estimator(SelfHealingOverlapInput(doc.getRoot()),*psi);OperatorEstBase::MCPWalker walker(2);FakeRandom<QMCTraits::FullPrecRealType> rng;
@@ -616,6 +622,69 @@ TEST_CASE("Spinor CI derivatives remain finite at a zero reference-gradient pivo
       const auto expected=std::conj(dets[det]/phi);
       CHECK(estimator.get_data()[2*det]==Approx(expected.real()).margin(tolerance));
       CHECK(estimator.get_data()[2*det+1]==Approx(expected.imag()).margin(tolerance));
+    }
+  }
+  }
+}
+}
+#endif
+
+#ifdef QMC_COMPLEX
+namespace qmcplusplus
+{
+TEST_CASE("Spinor CI preserves finite spin derivatives at s zero", "[estimators][selfhealing][spin_contract]")
+{
+  using Complex=std::complex<double>;
+  const std::array<Complex,2> coefficients{{Complex(.8,.1),Complex(-.25,.35)}};
+  const auto initial=ParticleSet::PosType(.5,.25,.25), proposed=ParticleSet::PosType(.5,.375,.25);
+  const Complex chi_x=std::sqrt(2.0), chi_minus=Complex(1,-1)/std::sqrt(2.0);
+  const std::array<Complex,2> orbitals{{double(initial[2])*chi_x,double(initial[0])*chi_minus}};
+  const Complex phi=coefficients[0]*orbitals[0]+coefficients[1]*orbitals[1];
+  const Complex expected_spin_gradient=-coefficients[1]*orbitals[1]/phi;
+  REQUIRE(std::abs(expected_spin_gradient)>1e-3);
+  const double tolerance=std::is_same_v<QMCTraits::RealType,float> ? 5e-4 : 2e-9;
+  for (const std::string algorithm : {"table_method","precomputed_table_method","adjoint"})
+  {
+    CAPTURE(algorithm);
+    ParticleSetPool pool(*OHMMS::Controller);
+    auto ions=std::make_unique<ParticleSet>(pool.getSimulationCell());
+    ions->setName("ion");ions->create({1});ions->getSpeciesSet().addSpecies("H");ions->R[0]={0,0,0};ions->update();pool.addParticleSet(std::move(ions));
+    auto owner=std::make_unique<ParticleSet>(pool.getSimulationCell());auto& particles=*owner;
+    particles.setName("e");particles.create({1});particles.setSpinor(true);
+    auto& species=particles.getSpeciesSet();species.addSpecies("u");species(species.addAttribute("mass"),0)=1;species(species.addAttribute("charge"),0)=-1;
+    particles.resetGroups();particles.R[0]=initial;particles.spins[0]=0;pool.addParticleSet(std::move(owner));
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<wavefunction name='psi0' target='e'><sposet_builder name='spinorb' type='molecularorbital' source='ion' href='lcao_spinor_p_shell.h5' precision='double'><basisset transform='yes'/><sposet name='spinors' size='4'/></sposet_builder><determinantset><multideterminant optimize='no' spo_0='spinors' algorithm='"+algorithm+"'><detlist size='2' type='DETS' nc0='0' ne0='1' nstates='4' cutoff='1e-20'><ci coeff_real='.8' coeff_imag='.1' occ0='0010'/><ci coeff_real='-.25' coeff_imag='.35' occ0='0001'/></detlist></multideterminant></determinantset></wavefunction>"));
+    WaveFunctionFactory factory(particles,pool.getPool(),*OHMMS::Controller);RuntimeOptions runtime;auto psi=factory.buildTWF(doc.getRoot(),runtime);
+    auto check_state=[&](const ParticleSet::PosType& position, const auto& gradient, const auto& spin_gradient) {
+      std::array<Complex,3> expected{{coefficients[1]*chi_minus/phi,Complex(0),coefficients[0]*chi_x/phi}};
+      for (int d=0;d<3;++d)
+      {
+        expected[d]-=5.0*double(position[d]);
+        CHECK(gradient[d].real()==Approx(expected[d].real()).margin(tolerance));
+        CHECK(gradient[d].imag()==Approx(expected[d].imag()).margin(tolerance));
+      }
+      CHECK(spin_gradient.real()==Approx(expected_spin_gradient.real()).margin(tolerance));
+      CHECK(spin_gradient.imag()==Approx(expected_spin_gradient.imag()).margin(tolerance));
+    };
+    particles.update();psi->evaluateLog(particles);
+    TrialWaveFunction::ComplexType spin_gradient;
+    auto gradient=psi->evalGradWithSpin(particles,0,spin_gradient);check_state(initial,gradient,spin_gradient);
+    psi->prepareGroup(particles,0);particles.makeMoveWithSpin(0,proposed-initial,0.0);
+    const Complex ratio=psi->calcRatioGradWithSpin(particles,0,gradient,spin_gradient);
+    const auto expected_ratio=std::exp(-2.5*double(dot(proposed,proposed)-dot(initial,initial)));
+    CHECK(ratio.real()==Approx(expected_ratio).margin(tolerance));CHECK(ratio.imag()==Approx(0).margin(tolerance));
+    check_state(proposed,gradient,spin_gradient);
+    psi->acceptMove(particles,0);particles.acceptMove(0);psi->completeUpdates();
+    gradient=psi->evalGradWithSpin(particles,0,spin_gradient);check_state(proposed,gradient,spin_gradient);
+    psi->evaluateLog(particles);gradient=psi->evalGradWithSpin(particles,0,spin_gradient);check_state(proposed,gradient,spin_gradient);
+    REQUIRE(doc.parseFromString("<estimator type='SelfHealingOverlap' name='zero_spin_pivot'/>"));
+    SelfHealingOverlap estimator(SelfHealingOverlapInput(doc.getRoot()),*psi);OperatorEstBase::MCPWalker walker(1);FakeRandom<QMCTraits::FullPrecRealType> rng;
+    estimator.accumulate({walker},{particles},{*psi},{},rng);
+    for (int det=0;det<2;++det)
+    {
+      const auto expected=std::conj(orbitals[det]/phi);
+      CHECK(estimator.get_data()[2*det]==Approx(expected.real()).margin(tolerance));CHECK(estimator.get_data()[2*det+1]==Approx(expected.imag()).margin(tolerance));
     }
   }
 }

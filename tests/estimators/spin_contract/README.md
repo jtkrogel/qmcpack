@@ -70,3 +70,10 @@ reference-gradient pivot found by the mixed-precision physical runs is covered b
 a CPU spinor correctness fallback and a native analytic regression; the original
 failed XML now completes unchanged. See reference_derivations.md for the retained
 failure diagnosis and the determinant-linearity argument.
+
+The CI matrix contains 18 cases: nonorthogonal one-electron s spinors, an
+orthonormal one-electron p-shell state with initial spin zero and a vanishing
+reference spin derivative, and genuine two-electron p-shell CI, each using
+three algorithms and two independent seeds. The spin-zero failure and fix have
+native analytic and actual-driver regressions. The p-shell scalar eigenvalues
+are 12.5 and 25 Ha; all scalar histories are checked for finiteness.

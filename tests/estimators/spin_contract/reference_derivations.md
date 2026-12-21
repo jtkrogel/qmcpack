@@ -141,8 +141,8 @@ The native regressions call ParticleSet::makeMoveWithSpin, TrialWaveFunction
 ratio/ratio-gradient methods, TrialWaveFunction::acceptMove, ParticleSet::acceptMove
 and completeUpdates. They compare actual LCAO ratios and coefficient overlaps
 after every accepted move; the exact-plane regression also checks current and
-freshly recomputed spatial/spin gradients. The spatial-gradient zero-pivot
-fallback is confined to the existing CPU spinor table methods in
+freshly recomputed spatial/spin gradients. The spatial/spin-gradient zero-pivot
+fallbacks are confined to the existing CPU spinor table methods in
 MultiDiracDeterminant.cpp and MultiDiracDeterminant.2.cpp; adjoint is an
 independent existing-algorithm control. No determinant algorithm is optimized.
 
@@ -156,3 +156,28 @@ have no Jastrow, so this prefactor is one. The estimator's existing CI-only,
 no-CSF, no-parameter-derivative restrictions are retained, with no spin_resolved
 option or spin decomposition. Native per-rank accepted-move traces and actual
 VMC/DMC/restart HDF histories exercise this complete path.
+
+Zero reference spin derivative: additional physical state
+--------------------------------------------------------
+make_spinor_p_ci.py uses two orthonormal occupied spinors (SPO indices 2/3) in
+the same Cartesian p shell. In the ordered px,py,pz basis their up/down vectors
+are u0=(1/4,-1/4+i/2,1/2)/sqrt(5/4),
+d0=(-1/4,1/4+i/2,1/2)/sqrt(5/4),
+u1=(1/2,1/2,0), d1=(-1/2,-1/2,0).
+Directly, Gij=conj(ui).uj+conj(di).dj=delta_ij. Unused SPOs do not enter the CI.
+At initial spin zero and x=y, u0(r)=d0(r), so the reference spin derivative
+vanishes. The other orbital has value zero but spin derivative i*(px+py),
+leaving a finite full-CI spin derivative. This valid actual LCAO driver input
+aborted immediately before the correction; its unchanged input now completes
+VMC/DMC/restarts and matches c/(c^dagger*c), with exact scalar energy 12.5 Ha.
+The existing CPU spin-gradient table paths now apply the same derivative-row
+plus value-row identity as the spatial-gradient fix. No derivative mode is added.
+
+The native regressions check initial, proposed, accepted and recomputed values
+against direct analytic orbitals for all three algorithms. They also retain an
+independent spatial-Laplacian check at p-shell radius one; no Laplacian algorithm
+change was needed for that check. The complete CI matrix now has 18 cases:
+three state families x three algorithms x two independent seeds, each including
+actual VMC/DMC transitions and checkpoint restart. Scalar energies must be finite
+and have the same block count as the HDF overlap history, including the generic
+Coulomb state without a prescribed exact energy.
