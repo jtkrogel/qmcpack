@@ -43,3 +43,38 @@ TEST_CASE("Six estimator spin defaults and explicit provenance", "[estimators][s
   checkSpinSelection<EnergyDensityInput>("<parameter name='grid'>2 2 2</parameter>");
 }
 }
+
+#include "hdf/hdf_archive.h"
+
+namespace qmcplusplus
+{
+template<class Input> void checkEffectiveSpinMetadata(const std::string& geometry = "")
+{
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='" + std::string(Input::type_tag) + "' name='test'>" + geometry + "</estimator>"));
+  Input input(doc.getRoot());
+  input.resolveSpin(true, "test");
+  const std::string filename = "effective_spin_" + std::string(Input::type_tag) + ".h5";
+  hdf_archive archive;
+  REQUIRE(archive.create(filename));
+  input.writeHDF(archive);
+  archive.close();
+  REQUIRE(archive.open(filename));
+  bool resolved = true;
+  bool supplied = true;
+  archive.read(resolved, "spin_resolved");
+  archive.read(supplied, "_provenance/spin_resolved");
+  CHECK_FALSE(resolved);
+  CHECK_FALSE(supplied);
+}
+TEST_CASE("Effective spin metadata follows automatic spinor resolution", "[estimators][metadata][spin_contract]")
+{
+  if (OHMMS::Controller->rank() != 0) return;
+  checkEffectiveSpinMetadata<SpinDensityInput>("<parameter name='grid'>2 2 2</parameter>");
+  checkEffectiveSpinMetadata<PairCorrelationInput>();
+  checkEffectiveSpinMetadata<MomentumDistributionInput>();
+  checkEffectiveSpinMetadata<StructureFactorInput>();
+  checkEffectiveSpinMetadata<OneBodyDensityMatricesInput>("<parameter name='basis'>spo</parameter>");
+  checkEffectiveSpinMetadata<EnergyDensityInput>("<parameter name='grid'>2 2 2</parameter>");
+}
+}
