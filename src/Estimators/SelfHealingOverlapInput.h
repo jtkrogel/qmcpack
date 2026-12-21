@@ -22,6 +22,8 @@ class SelfHealingOverlap;
 class SelfHealingOverlapInput
 {
 public:
+  void writeHDF(hdf_archive& file) const { input_section_.writeHDF(file); }
+
   static constexpr std::string_view type_tag{"SelfHealingOverlap"};
 
   using Consumer = SelfHealingOverlap;

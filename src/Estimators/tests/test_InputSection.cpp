@@ -13,6 +13,7 @@
 #include "Utilities/for_testing/Catch2Approx.h"
 
 #include "InputSection.h"
+#include "Message/Communicate.h"
 #include "OhmmsData/Libxml2Doc.h"
 #include "Utilities/string_utils.h"
 #include "Utilities/ModernStringUtils.hpp"
@@ -730,3 +731,162 @@ TEST_CASE("Nexus native estimator XML is accepted by C++ inputs", "[.][native_in
   }
 }
 } // namespace qmcplusplus
+
+#include "SelfHealingOverlapInput.h"
+#include "EstimatorInputDelegates.h"
+#include "PairCorrelationInput.h"
+#include "ValidEnergyDensityInput.h"
+#include "hdf/hdf_archive.h"
+
+namespace qmcplusplus
+{
+TEST_CASE("Effective estimator input snapshots retain defaults and presence", "[estimators][metadata]")
+{
+  if (OHMMS::Controller->rank() != 0)
+    return;
+  Libxml2Document document;
+  REQUIRE(document.parseFromString(R"(<estimator type="MomentumDistribution" name="first" samples="7"/>)"));
+  MomentumDistributionInput input(document.getRoot());
+  hdf_archive archive;
+  REQUIRE(archive.create("effective_input.h5"));
+  archive.push("first", true);
+  input.writeHDF(archive);
+  archive.pop();
+  REQUIRE(document.parseFromString(R"(<estimator type="MomentumDistribution" name="second" spin_resolved="no"/>)"));
+  MomentumDistributionInput second(document.getRoot());
+  archive.push("second", true);
+  second.writeHDF(archive);
+  archive.pop();
+  archive.close();
+  REQUIRE(archive.open("effective_input.h5"));
+  int samples = 0;
+  bool supplied = false;
+  bool resolved = true;
+  std::string name;
+  archive.read(samples, "first/samples");
+  archive.read(name, "first/name");
+  CHECK(samples == input.get_samples());
+  CHECK(name == input.get_name());
+  archive.read(supplied, "first/_provenance/samples");
+  CHECK(supplied);
+  archive.read(supplied, "first/_provenance/spin_resolved");
+  CHECK_FALSE(supplied);
+  archive.read(resolved, "first/spin_resolved");
+  CHECK(resolved == input.get_spin_resolved());
+  archive.read(supplied, "second/_provenance/spin_resolved");
+  CHECK(supplied);
+  archive.read(samples, "second/samples");
+  CHECK(samples == second.get_samples());
+}
+
+TEST_CASE("Nested estimator inputs serialize actual typed delegates", "[estimators][metadata]")
+{
+  if (OHMMS::Controller->rank() != 0)
+    return;
+  Libxml2Document document;
+  hdf_archive archive;
+  REQUIRE(archive.create("nested_effective_input.h5"));
+  int i = 0;
+  for (auto xml : testing::EnergyDensityInputs{})
+  {
+    REQUIRE(document.parseFromString(std::string(xml)));
+    EnergyDensityInput input(document.getRoot());
+    archive.push("ed" + std::to_string(i++), true);
+    REQUIRE_NOTHROW(input.writeHDF(archive));
+    archive.pop();
+  }
+  REQUIRE(document.parseFromString(R"(<estimator type="OneBodyDensityMatrices" name="rdm"><basis species="u" sposets="a b"/><basis species="d" sposets="c"/></estimator>)"));
+  OneBodyDensityMatricesInput rdm(document.getRoot());
+  archive.push("rdm", true);
+  REQUIRE_NOTHROW(rdm.writeHDF(archive));
+  archive.pop();
+  archive.close();
+  REQUIRE(archive.open("nested_effective_input.h5"));
+  double scale = 0;
+  std::string reference;
+  archive.read(scale, "ed0/spacegrid/0/axis/0/scale");
+  CHECK(scale == Approx(0.5));
+  archive.read(reference, "ed0/spacegrid/0/axis/0/p2");
+  CHECK(reference == "zero");
+  archive.read(reference, "rdm/species_basis/0/species");
+  CHECK(reference == "u");
+  archive.read(reference, "rdm/integrator");
+  CHECK(reference == "uniform_grid");
+}
+}
+
+namespace qmcplusplus
+{
+TEST_CASE("All public batched estimator inputs produce typed snapshots", "[estimators][metadata]")
+{
+  if (OHMMS::Controller->rank() != 0)
+    return;
+  const std::vector<std::string> inputs{
+    R"(<estimator type="SpinDensity" name="density"><parameter name="grid">2 3 4</parameter></estimator>)",
+    R"(<estimator type="MagnetizationDensity" name="mag"><parameter name="grid">2 3 4</parameter></estimator>)",
+    R"(<estimator type="StructureFactor" name="structure"/>)",
+    R"(<estimator type="MomentumDistribution" name="momentum"/>)",
+    R"(<estimator type="PairCorrelation" name="pairs"/>)",
+    R"(<estimator type="OneBodyDensityMatrices" name="rdm"><parameter name="basis">a</parameter></estimator>)",
+    R"(<estimator type="EnergyDensity" name="energy" dynamic="e"><measurement_grid name="small"><parameter name="grid">2 3 4</parameter></measurement_grid></estimator>)",
+    R"(<estimator type="SelfHealingOverlap" name="coefficients"/>)"};
+  hdf_archive archive;
+  REQUIRE(archive.create("all_estimator_inputs.h5"));
+  for (const auto& xml : inputs)
+  {
+    Libxml2Document document;
+    REQUIRE(document.parseFromString(xml));
+    EstimatorManagerInput manager(document.getRoot());
+    REQUIRE(manager.get_estimator_inputs().size() == 1);
+    std::visit([&](const auto& input) {
+      using T = std::decay_t<decltype(input)>;
+      if constexpr (!std::is_same_v<T, std::monostate> && !std::is_same_v<T, PerParticleHamiltonianLoggerInput>)
+      {
+        archive.push(input.get_name(), true);
+        REQUIRE_NOTHROW(input.writeHDF(archive));
+        int count = 0;
+        bool flag = false;
+        if constexpr (std::is_same_v<T, SpinDensityInput>)
+        {
+          archive.read(flag, "report");
+          CHECK(flag == input.get_write_report());
+          TinyVector<int, OHMMS_DIM> grid;
+          archive.read(grid, "grid");
+          CHECK(grid == input.get_grid());
+        }
+        else if constexpr (std::is_same_v<T, MagnetizationDensityInput>)
+        {
+          archive.read(count, "samples");
+          CHECK(count == input.get_nsamples());
+        }
+        else if constexpr (std::is_same_v<T, StructureFactorInput>)
+        {
+          archive.read(flag, "spin_resolved");
+          CHECK(flag == input.get_spin_resolved());
+        }
+        else if constexpr (std::is_same_v<T, PairCorrelationInput>)
+        {
+          archive.read(count, "num_bin");
+          CHECK(count == input.get_nbins());
+        }
+        else if constexpr (std::is_same_v<T, EnergyDensityInput>)
+        {
+          archive.read(flag, "ion_points");
+          CHECK(flag == input.get_ion_points());
+        }
+        else if constexpr (std::is_same_v<T, OneBodyDensityMatricesInput>)
+        {
+          archive.read(flag, "normalized");
+          CHECK(flag == input.get_normalized());
+        }
+        else if constexpr (std::is_same_v<T, SelfHealingOverlapInput>)
+        {
+          archive.read(flag, "param_deriv");
+          CHECK(flag == input.get_param_deriv());
+        }
+        archive.pop();
+      }
+    }, manager.get_estimator_inputs()[0]);
+  }
+}
+}

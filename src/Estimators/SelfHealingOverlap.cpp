@@ -134,12 +134,11 @@ void SelfHealingOverlap::registerOperatorEstimator(hdf_archive& file)
 {
   h5desc_.clear();
   file.push(my_name_, true);
-  std::string type = "SelfHealingOverlap";
+  writeMetadata(file, input_);
   std::string normalization = "<conj(D_i/Phi) / abs(J)^2> with walker weights; Psi=J*Phi";
   std::string layout = IsComplex_t<ValueType>::value ? "interleaved real,imaginary per coefficient" : "real per coefficient";
   std::vector<int> indices(det_ratios.size());
   std::iota(indices.begin(), indices.end(), 0);
-  file.write(type, "type");
   file.write(normalization, "normalization");
   file.write(layout, "layout");
   file.write(indices, "coefficient_indices");

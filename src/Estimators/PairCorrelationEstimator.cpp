@@ -92,6 +92,7 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
     : OperatorEstBase(data_locality, pci.get_name(), std::string{PairCorrelationInput::type_tag}), input_(pci),
       target_layout_(layout(elecs)), lattice_(elecs.getLattice())
 {
+  setParticleContext(elecs.isSpinor());
   num_species_ = elecs.groups();
   n_vec_.resize(num_species_, 0);
   for (int i = 0; i < num_species_; i++)
@@ -303,6 +304,7 @@ void PairCorrelationEstimator::registerOperatorEstimator(hdf_archive& file)
 {
   std::fill(append_positions_.begin(), append_positions_.end(), 0);
   file.push(hdf_path{my_name_});
+  writeMetadata(file, input_);
   std::vector<Real> edges(num_bins_ + 1);
   for (int i = 0; i <= num_bins_; ++i)
     edges[i] = i == num_bins_ ? rmax_ : i * delta_;

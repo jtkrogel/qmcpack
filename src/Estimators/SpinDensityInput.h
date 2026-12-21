@@ -32,6 +32,8 @@ class SpinDensityNew;
 class SpinDensityInput
 {
 public:
+  void writeHDF(hdf_archive& file) const { input_section_.writeHDF(file); }
+
   static constexpr std::string_view type_tag{"SpinDensity"};
   using Real               = QMCTraits::FullPrecRealType;
   using PosType            = TinyVector<Real, QMCTraits::DIM>;

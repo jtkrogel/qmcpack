@@ -69,6 +69,7 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
   setIfInInput(evaluator_, "evaluator");
   // The matrix evaluator implements both legacy input spellings.
   evaluator_ = Evaluator::MATRIX;
+  input_section_.recordEffective("evaluator", evaluator_);
   setIfInInput(scale_, "scale");
   center_defined_ = setIfInInput(center_, "center");
   corner_defined_ = setIfInInput(corner_, "corner");

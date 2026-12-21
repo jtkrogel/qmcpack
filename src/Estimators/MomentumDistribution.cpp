@@ -64,6 +64,7 @@ MomentumDistribution::MomentumDistribution(MomentumDistributionInput&& input, si
       input_(std::move(input)), twist(twist_in), lattice(lattice_in),
       norm_nofK(Real(1) / input_.get_samples()), num_particles_(np)
 {
+  if (particles) setParticleContext(particles->isSpinor());
   checkProduct(np, input_.get_samples());
   if (locality != DataLocality::crowd && locality != DataLocality::rank)
     throw UniformCommunicateError("MomentumDistribution: unsupported data locality");
@@ -357,13 +358,12 @@ void MomentumDistribution::registerOperatorEstimator(hdf_archive& file)
   total.addProperty(kPoints, "kpoints", file);
   total.addProperty(kWeights, "kweights", file);
   file.push(my_name_, true);
-  std::string type = "MomentumDistribution";
+  writeMetadata(file, input_);
   std::string units = "inverse Bohr";
   std::string normalization = "occupation per k; total=sum_species; no particle or volume division";
   std::string convention = "Re[exp(+i k.(r_i-r')) Psi_i(r')/Psi], k=G+twist, uniform cell samples";
   auto integer_vectors = grid_->integers;
   auto twist_copy = twist;
-  file.write(type, "type");
   file.write(units, "kpoint_units");
   file.write(normalization, "normalization");
   file.write(convention, "phase_convention");

@@ -57,6 +57,13 @@ class LocalEnergyInput
   };
 
 public:
+  void writeHDF(hdf_archive& file) const
+  {
+    input_section_.recordEffective("name", name_.empty() ? type_ : name_);
+    input_section_.recordEffective("type", type_);
+    input_section_.recordEffective("hdf5", use_hdf5_);
+    input_section_.writeHDF(file);
+  }
   using Consumer = LocalEnergyEstimator;
   // required because legacy code using LocalEnergyEstimator does not use input object.
   // LocalEnergyInput must be trivially constructable.

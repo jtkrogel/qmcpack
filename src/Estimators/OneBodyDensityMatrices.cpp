@@ -103,6 +103,7 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
     : OperatorEstBase(DataLocality::crowd, input.get_name(), std::string(OneBodyDensityMatricesInput::type_tag)),
       input_(std::move(input)), lattice_(lattice), species_(species), is_spinor_(particles.isSpinor())
 {
+  setParticleContext(particles.isSpinor());
   // Check rank-varying configuration before any local validation can throw
   // while another rank is entering a reference broadcast.
   validateReferenceDefinition(particles, comm);
@@ -914,12 +915,12 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
 {
   h5desc_.clear();
   file.push(my_name_, true);
-  std::string type = "OneBodyDensityMatrices";
+  writeMetadata(file, input_);
   std::string convention = "adjoint: conj(phi(r_i))^T conj(Psi_i(x)/Psi) weight(x) phi(x)";
   std::string measure = is_spinor_ ? "d^3r ds/(2*pi) over measurement cell and spin circle" : "d^3r over measurement cell";
   std::string proposal = "q=0.05/V+0.95*sum_nonempty_species average_basis(abs(phi)^2)/number_nonempty_species";
   std::string normalization = input_.get_normalized() ? "input promises normalized basis under specified measure" : "numerical midpoint normalization";
-  file.write(type, "type");
+  file.write(samples_, "sample_count");
   file.write(convention, "matrix_convention");
   file.write(measure, "integration_measure");
   file.write(proposal, "density_proposal");

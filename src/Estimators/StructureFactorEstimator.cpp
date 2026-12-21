@@ -23,6 +23,7 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& i
       elec_num_species_(electrons.groups()),
       phase_lattice_(input.has_kmax() || input.has_kpoints() ? electrons.getLattice() : electrons.getLRBox())
 {
+  setParticleContext(electrons.isSpinor());
   if (input.get_spin_resolved() && electrons.isSpinor())
     throw UniformCommunicateError("StructureFactor: species channels require collinear particle groups");
   EstimatorKSpaceGrid grid;
@@ -249,12 +250,11 @@ void StructureFactorEstimator::registerOperatorEstimator(hdf_archive& file)
 {
   append_positions_.fill(0);
   file.push(my_name_, true);
-  std::string type = "StructureFactor";
+  writeMetadata(file, input_);
   std::string phase = "rho_s(G)=sum_i_in_s exp(+i G.r_i)";
   std::string total_norm = "sfk_e_e=<abs(rho_total)^2>; total=<abs(rho_total)^2>/N";
   std::string pair_norm = "species_pair_ab=<conj(rho_a)*rho_b>; a<=b; C_ba=conj(C_ab); no population division";
   std::string units = "inverse Bohr";
-  file.write(type, "type");
   file.write(phase, "phase_convention");
   file.write(total_norm, "normalization");
   file.write(units, "kpoint_units");

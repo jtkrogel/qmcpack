@@ -40,7 +40,8 @@ void LocalEnergyEstimator::registerObservables(std::vector<ObservableHelper>& h5
 {
   if (!UseHDF5)
     return;
-  int loc = h5desc.size();
+  const std::size_t first = h5desc.size();
+  int loc = first;
   //add LocalEnergy and LocalPotential
   using namespace std::string_literals;
   h5desc.push_back({{"LocalEnergy"s}});
@@ -55,6 +56,21 @@ void LocalEnergyEstimator::registerObservables(std::vector<ObservableHelper>& h5
   int correction = FirstIndex + 3;
   for (int i = loc; i < h5desc.size(); ++i)
     h5desc[i].lower_bound += correction;
+
+  // Preserve historical scalar channel paths; each channel carries its producer identity.
+  for (std::size_t i = first; i < h5desc.size(); ++i)
+  {
+    const auto& path = h5desc[i].getGroupName().string();
+    const auto name = path.substr(0, path.find('/'));
+    file.push(name, true);
+    file.write(std::string("LocalEnergy"), "type");
+    file.write(name, "name");
+    file.push("input", true);
+    input_.writeHDF(file);
+    writeInputBoolean(file, "hdf5", UseHDF5);
+    file.pop();
+    file.pop();
+  }
 }
 
 /**  add the local energy, variance and all the Hamiltonian components to the scalar record container

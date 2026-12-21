@@ -10,6 +10,11 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include "InputSection.h"
+#include "hdf/hdf_archive.h"
+#include "EnergyDensityInput.h"
+#include "OneBodyDensityMatricesInput.h"
+#include "MagnetizationDensityInput.h"
+#include "StructureFactorInput.h"
 #include "Message/UniformCommunicateError.h"
 #include "ModernStringUtils.hpp"
 #include "Utilities/string_utils.h"
@@ -168,6 +173,8 @@ void InputSection::readXML(xmlNodePtr cur)
   }
 
   // assign default values for optional variables
+  for (const auto& entry : values_)
+    supplied_.insert(entry.first);
   setDefaults();
 
   // check input validity
@@ -183,6 +190,8 @@ void InputSection::init(const std::unordered_map<std::string, std::any>& init_va
     setFromValue(name, value);
 
   // assign default values for optional variables
+  for (const auto& entry : values_)
+    supplied_.insert(entry.first);
   setDefaults();
 
   // check input validity
@@ -370,4 +379,196 @@ std::any InputSection::lookupAnyEnum(const std::string& enum_name,
   }
 }
 
+} // namespace qmcplusplus
+
+// Serialization deliberately uses the parsed types and native defaults captured by
+// setIfInInput. It neither re-parses XML nor duplicates estimator selection policy.
+
+namespace qmcplusplus
+{
+void writeInputBoolean(hdf_archive& file, const std::string& key, bool value)
+{
+  // HDF has no primitive boolean. Use its standard FALSE/TRUE enum convention,
+  // recognized by h5py as bool, rather than the legacy integer bool proxy.
+  if (file.top() < 0)
+    return;
+  const hid_t type = H5Tenum_create(H5T_NATIVE_UCHAR);
+  unsigned char no = 0, yes = 1, stored = value ? yes : no;
+  H5Tenum_insert(type, "FALSE", &no);
+  H5Tenum_insert(type, "TRUE", &yes);
+  const hid_t space = H5Screate(H5S_SCALAR);
+  hid_t dataset = H5Dopen(file.top(), key.c_str(), H5P_DEFAULT);
+  if (dataset < 0)
+    dataset = H5Dcreate(file.top(), key.c_str(), type, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+  const herr_t result = dataset < 0 ? -1 : H5Dwrite(dataset, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, &stored);
+  if (dataset >= 0)
+    H5Dclose(dataset);
+  H5Sclose(space);
+  H5Tclose(type);
+  if (result < 0)
+    throw std::runtime_error("Cannot write input boolean " + key);
+}
+namespace
+{
+void writeInputValue(hdf_archive& file, const std::string& key, const std::any& value)
+{
+  if (const auto* p = std::any_cast<std::string>(&value))
+  {
+    // HDF fixed strings require positive storage length, including logical empty strings.
+    const auto text = p->empty() ? std::string(1, '\0') : *p;
+    file.write(text, key);
+    return;
+  }
+  if (const auto* p = std::any_cast<bool>(&value))
+  {
+    writeInputBoolean(file, key, *p);
+    return;
+  }
+  if (const auto* p = std::any_cast<int>(&value))
+  {
+    file.write(*p, key);
+    return;
+  }
+  if (const auto* p = std::any_cast<double>(&value))
+  {
+    file.write(*p, key);
+    return;
+  }
+  if (const auto* p = std::any_cast<TinyVector<int, OHMMS_DIM>>(&value))
+  {
+    file.write(*p, key);
+    return;
+  }
+  if (const auto* p = std::any_cast<InputSection::Position>(&value))
+  {
+    file.write(*p, key);
+    return;
+  }
+  if (const auto* p = std::any_cast<std::vector<std::string>>(&value))
+  {
+    file.write(*p, key);
+    return;
+  }
+  if (const auto* p = std::any_cast<std::vector<double>>(&value))
+  {
+    file.write(*p, key);
+    return;
+  }
+  if (const auto* p = std::any_cast<std::vector<int>>(&value))
+  {
+    file.write(*p, key);
+    return;
+  }
+  if (const auto* p = std::any_cast<OneBodyDensityMatricesInput::Integrator>(&value))
+  {
+    auto text = InputSection::reverseLookupInputEnumMap(*p, OneBodyDensityMatricesInput::lookup_input_enum_value);
+    text = text.substr(text.find('-') + 1);
+    file.write(text, key);
+    return;
+  }
+  if (const auto* p = std::any_cast<OneBodyDensityMatricesInput::Evaluator>(&value))
+  {
+    auto text = InputSection::reverseLookupInputEnumMap(*p, OneBodyDensityMatricesInput::lookup_input_enum_value);
+    text = text.substr(text.find('-') + 1);
+    file.write(text, key);
+    return;
+  }
+  if (const auto* p = std::any_cast<MagnetizationDensityInput::Integrator>(&value))
+  {
+    auto text = InputSection::reverseLookupInputEnumMap(*p, MagnetizationDensityInput::lookup_input_enum_value);
+    text = text.substr(text.find('-') + 1);
+    file.write(text, key);
+    return;
+  }
+  if (const auto* p = std::any_cast<ReferencePointsInput::Coord>(&value))
+  {
+    auto text = InputSection::reverseLookupInputEnumMap(*p, ReferencePointsInput::lookup_input_enum_value);
+    text = text.substr(text.find('-') + 1);
+    file.write(text, key);
+    return;
+  }
+  if (const auto* p = std::any_cast<SpaceGridInput::CoordForm>(&value))
+  {
+    auto text = InputSection::reverseLookupInputEnumMap(*p, SpaceGridInput::lookup_input_enum_value);
+    text = text.substr(text.find('-') + 1);
+    file.write(text, key);
+    return;
+  }
+  if (const auto* p = std::any_cast<std::vector<StructureFactorInput::IntegerVector>>(&value))
+  {
+    Matrix<int> points(p->size(), OHMMS_DIM);
+    for (std::size_t i = 0; i < p->size(); ++i)
+      for (int d = 0; d < OHMMS_DIM; ++d)
+        points(i, d) = (*p)[i][d];
+    file.write(points, key);
+    return;
+  }
+  file.push(key, true);
+  if (const auto* p = std::any_cast<std::vector<std::any>>(&value))
+  {
+    int count = p->size();
+    file.write(count, "count");
+    for (std::size_t i = 0; i < p->size(); ++i)
+      writeInputValue(file, std::to_string(i), (*p)[i]);
+  }
+  else if (const auto* p = std::any_cast<std::pair<std::string, std::vector<std::string>>>(&value))
+  {
+    file.write(p->first, "species");
+    file.write(p->second, "sposets");
+  }
+  else if (const auto* p = std::any_cast<SpinDensityInput>(&value)) p->writeHDF(file);
+  else if (const auto* p = std::any_cast<SpaceGridInput>(&value)) p->writeHDF(file);
+  else if (const auto* p = std::any_cast<SpaceGridInput::SpaceGridAxisInput>(&value)) p->writeHDF(file);
+  else if (const auto* p = std::any_cast<SpaceGridInput::SpaceGridOriginInput>(&value)) p->writeHDF(file);
+  else if (const auto* p = std::any_cast<ReferencePointsInput>(&value))
+  {
+    p->writeHDF(file);
+    file.push("points", true);
+    const int count = p->get_points().size();
+    file.write(count, "count");
+    int index = 0;
+    for (const auto& point : p->get_points())
+    {
+      file.push(std::to_string(index++), true);
+      file.write(point.first, "name");
+      file.write(point.second, "position");
+      file.pop();
+    }
+    file.pop();
+  }
+  else if (const auto* p = std::any_cast<AxisGrid<double>>(&value))
+  {
+    file.write(p->ndom_int, "ndom_int");
+    file.write(p->ndu_int, "ndu_int");
+    file.write(p->du_int, "du_int");
+    file.write(p->umin, "umin");
+    file.write(p->umax, "umax");
+    file.write(p->odu, "odu");
+    file.write(p->gmap, "gmap");
+    file.write(p->ndu_per_interval, "ndu_per_interval");
+    file.write(p->dimensions, "dimensions");
+  }
+  else
+    throw std::runtime_error("No typed input serializer for " + key + " (" + value.type().name() + ")");
+  file.pop();
+}
+}
+
+void InputSection::writeHDF(hdf_archive& file) const
+{
+  auto snapshot = values_;
+  for (const auto& entry : effective_values_)
+    snapshot[entry.first] = entry.second;
+  file.push("_provenance", true);
+  int schema = 1;
+  file.write(schema, "schema_version");
+  for (const auto& entry : snapshot)
+  {
+    const bool supplied = supplied_.count(entry.first) != 0;
+    writeInputBoolean(file, entry.first, supplied);
+  }
+  file.pop();
+  for (const auto& entry : snapshot)
+    writeInputValue(file, entry.first, entry.second);
+}
 } // namespace qmcplusplus

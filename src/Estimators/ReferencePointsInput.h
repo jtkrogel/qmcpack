@@ -34,6 +34,12 @@ class SpaceGrid;
 class ReferencePointsInput
 {
 public:
+  void writeHDF(hdf_archive& file) const
+  {
+    input_section_.recordEffective("coord", coord_form_);
+    input_section_.writeHDF(file);
+  }
+
   using Real     = double;
   using Consumer = SpaceGrid;
   using Point    = TinyVector<Real, OHMMS_DIM>;

@@ -22,6 +22,7 @@ from copy import deepcopy
 
 from .developer import NexusError, obj
 from .hdfreader import HDFreader
+from .estimator_hdf import read_estimator_instances
 from .qmcpack_analyzer_base import Checks, QAanalyzer, QAHDFdata
 from .qmcpack_property_analyzers import WavefunctionAnalyzer
 from .qmcpack_quantity_analyzers import HDFAnalyzer
@@ -177,7 +178,19 @@ class MethodAnalyzer(QAanalyzer):
                         analyzer_quants[name] = self.condense_name(type)
                     #end if
                 #end for
-                not_scalars = set(analyzer_quants.keys())
+                named_operators = set()
+                if 'stat' in files:
+                    instances = read_estimator_instances(os.path.join(source_path, files.stat))
+                    self.info.estimator_instances = instances
+                    for name, instance in instances.items():
+                        if instance['type'] is not None:
+                            ctype = self.condense_name(instance['type'])
+                            if ctype not in ('localenergy', 'cslocalenergy', 'rmclocalenergy'):
+                                named_operators.add(name)
+                            ctype = {'onebodydensitymatrices': 'dm1b'}.get(ctype, ctype)
+                            if ctype in analyzer_quantities:
+                                analyzer_quants[name] = ctype
+                not_scalars = set(analyzer_quants.keys()) | named_operators
 
                 self.scalars_hdf = analyzers.scalars_hdf(not_scalars,nindent=self.subindent())
 

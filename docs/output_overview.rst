@@ -162,3 +162,53 @@ The .random.h5 file
 
 This file contains the state of the random number generator to allow restarts.
 (Older versions used an XML file with a suffix of ``.random.xml``).
+
+Batched estimator identity and input in stat.h5
+----------------------------------------------
+
+Each named batched operator estimator writes three common entries:
+
+* ``/<instance>/type``: canonical public estimator type, independent of its name.
+* ``/<instance>/name``: resolved instance name, equal to the containing group.
+* ``/<instance>/input``: structured, typed effective input, including native defaults.
+
+For example, two momentum estimators can use different cutoffs and sample counts::
+
+  <estimators>
+    <estimator type="MomentumDistribution" name="coarse" samples="8" kmax="2"/>
+    <estimator type="MomentumDistribution" name="fine" samples="32" kmax="4"/>
+  </estimators>
+
+Their output groups and block histories remain independent. Names must be unique,
+nonempty ordinary HDF group names and must not collide with scalar output names.
+Default names are resolved before checking these constraints.
+
+Input strings use the same fixed-length HDF string representation as estimator
+identity; logical empty strings use a single NUL byte. Integers, floating-point
+values, arrays and boolean FALSE/TRUE enums retain their types. Enums use public
+input strings. Nested repeated sections are indexed from zero with a ``count``
+entry, for example ``input/measurement_grid/0/grid`` or
+``input/species_basis/0/sposets``. Reference points retain their names and typed
+positions; spacegrid axes retain parsed interval arrays and object references.
+Optional geometry alternatives that were not selected remain absent.
+
+``input/_provenance/<key>`` records whether each setting was supplied explicitly.
+False denotes a native default, and does not make that option explicitly supplied.
+``input/_context`` records whether the particle context is known and, when known,
+whether the measured ParticleSet is spinorial. This distinguishes particle context
+from configured spin options. Derived/runtime geometry and measurement labels
+retain their existing locations outside ``input``.
+
+LocalEnergy preserves its historical scalar channel groups, including
+``LocalEnergy``, ``LocalEnergy_sq``, ``LocalPotential`` and Hamiltonian components.
+Those groups identify their producer as ``LocalEnergy`` and use their channel name
+as ``name``. CS/RMC do not implement batched HDF registration; the per-particle
+Hamiltonian logger is outside this metadata schema.
+
+Nexus exposes ``nexus.estimator_hdf.read_estimator_instances`` to discover all
+instances, select a canonical ``estimator_type`` or an exact ``name``, and read
+nested typed settings. Missing legacy metadata remains readable and is marked as
+legacy; an optional ``legacy_types`` mapping supplies types from the original
+input. Legacy fixed/vlen strings, singleton strings and character arrays are
+accepted. Readers validate new instance names instead of inferring types from
+names or array shapes.

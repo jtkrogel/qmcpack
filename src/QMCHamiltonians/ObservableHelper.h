@@ -88,6 +88,8 @@ public:
 
   void write(const value_type* const first_v, hdf_archive& file);
 
+  const hdf_path& getGroupName() const { return group_name; }
+
   ///starting index
   hsize_t lower_bound = 0;
 

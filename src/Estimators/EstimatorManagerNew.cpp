@@ -208,6 +208,9 @@ void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
       throw UniformCommunicateError(std::string(error_tag_) +
                                     "cannot construct an estimator from estimator input object.");
 
+  for (auto& estimator : operator_ests_)
+    if (!estimator->hasParticleContext()) estimator->setParticleContext(pset.isSpinor());
+
   for (auto& scalar_input : emi.get_scalar_estimator_inputs())
     if (!(createScalarEstimator<LocalEnergyInput>(scalar_input, H) ||
           createScalarEstimator<CSLocalEnergyInput>(scalar_input, H) ||

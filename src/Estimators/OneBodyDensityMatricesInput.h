@@ -32,6 +32,8 @@ std::any makeDensityMatrixBasisInput(xmlNodePtr node, std::string& value_label);
 class OneBodyDensityMatricesInput
 {
 public:
+  void writeHDF(hdf_archive& file) const { input_section_.writeHDF(file); }
+
   static constexpr std::string_view type_tag{"OneBodyDensityMatrices"};
   using Consumer = OneBodyDensityMatrices;
 
