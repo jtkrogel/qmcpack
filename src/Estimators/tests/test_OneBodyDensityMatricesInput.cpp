@@ -18,6 +18,8 @@
 #include "ParticleSet.h"
 #include "OhmmsData/Libxml2Doc.h"
 #include "Message/UniformCommunicateError.h"
+#include "Message/Communicate.h"
+#include "io/hdf/hdf_archive.h"
 
 #include <iostream>
 #include <string_view>
@@ -122,4 +124,46 @@ TEST_CASE("1RDM species basis input rejects conflicting or incomplete definition
     CHECK_THROWS_AS(OneBodyDensityMatricesInput(doc.getRoot()), UniformCommunicateError);
   }
 }
+
+TEST_CASE("1RDM density mixture accepts endpoints and rejects invalid fractions", "[estimators][obdm_input_contract]")
+{
+  Libxml2Document document;
+  REQUIRE(document.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>spo</parameter></estimator>"));
+  CHECK(OneBodyDensityMatricesInput(document.getRoot()).get_density_fraction()==Approx(.95));
+  for(const std::string value:{"0","0.35","1","-0.01","1.01","nan","inf"})
+  {
+    CAPTURE(value);
+    const std::string xml="<estimator type='OneBodyDensityMatrices'><parameter name='basis'>spo</parameter>"
+        "<parameter name='integrator'>density</parameter><parameter name='density_fraction'>"+value+"</parameter></estimator>";
+    REQUIRE(document.parseFromString(xml));
+    if(value=="0" || value=="0.35" || value=="1")
+    {
+      OneBodyDensityMatricesInput input(document.getRoot());
+      CHECK(input.get_density_fraction()==Approx(std::stod(value)));
+      auto copy=input;CHECK(copy.get_density_fraction()==input.get_density_fraction());
+    }
+    else CHECK_THROWS_AS(OneBodyDensityMatricesInput(document.getRoot()),UniformCommunicateError);
+  }
+}
+
+
+TEST_CASE("1RDM density fraction metadata retains effective value and supplied status", "[estimators][obdm_input_contract]")
+{
+  if(OHMMS::Controller->rank()!=0)return;
+  for(bool supplied:{false,true})
+  {
+    const std::string xml="<estimator type='OneBodyDensityMatrices'><parameter name='basis'>spo</parameter>"+
+        std::string(supplied ? "<parameter name='density_fraction'>.35</parameter>" : "")+"</estimator>";
+    Libxml2Document document;REQUIRE(document.parseFromString(xml));
+    OneBodyDensityMatricesInput input(document.getRoot());
+    hdf_archive file;REQUIRE(file.create("rdm_density_fraction_metadata.h5"));
+    file.push("input");input.writeHDF(file);file.pop();file.close();
+    REQUIRE(file.open("rdm_density_fraction_metadata.h5"));
+    double value=-1;bool recorded=false;
+    REQUIRE(file.readEntry(value,"input/density_fraction"));
+    REQUIRE(file.readEntry(recorded,"input/_provenance/density_fraction"));
+    CHECK(value==Approx(supplied ? .35 : .95));CHECK(recorded==supplied);
+  }
+}
+
 } // namespace qmcplusplus

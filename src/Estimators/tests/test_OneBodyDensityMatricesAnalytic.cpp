@@ -46,6 +46,8 @@ public:
     estimator.proposal(r, spin, q, drift, spin_drift, particles, true);
     return std::make_tuple(q, drift, spin_drift);
   }
+  static void warmup(OneBodyDensityMatrices& estimator, ParticleSet& particles, RandomBase<double>& rng)
+  { estimator.warmupSampling(particles,rng); }
   static auto norms(const OneBodyDensityMatrices& estimator, size_t basis = 0) { return estimator.bases_[basis].norms; }
   static size_t basisCount(const OneBodyDensityMatrices& estimator) { return estimator.bases_.size(); }
   static const auto& positions(const OneBodyDensityMatrices& estimator) { return estimator.rsamples_; }
@@ -100,7 +102,8 @@ public:
     for (double spin : estimator.ssamples_)
     {
       const double z = (1.16 + 0.8 * std::cos(2 * spin)) / 1.16;
-      sum += z / (0.05 + 0.95 * z) / estimator.samples_;
+      const double fraction = estimator.input_.get_density_fraction();
+      sum += z / (1 - fraction + fraction * z) / estimator.samples_;
     }
     return sum;
   }
@@ -1639,5 +1642,70 @@ TEST_CASE("Shared-basis 1RDM resolves species or stores one total matrix", "[est
   REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='rdm' spin_resolved='no'>"
       "<basis species='u' sposets='constant'/><basis species='d' sposets='other'/></estimator>"));
   CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),spos,particles),UniformCommunicateError);
+}
+}
+
+namespace qmcplusplus
+{
+TEST_CASE("1RDM mixture has the requested normalized density and drift", "[estimators][obdm_density_fraction]")
+{
+  const auto lattice=densityCell(1.);
+  SimulationCell cell(lattice);ParticleSet particles(cell);
+  densityParticles(particles,{1},{"u"});
+  for(double fraction:{0.,.35,.95,1.})
+  {
+    CAPTURE(fraction);
+    auto calls=std::make_shared<size_t>(0);
+    SPOSet::SPOMap spos;
+    spos.emplace("compact",std::make_unique<CountedLocalizedSPO>(
+        std::make_unique<DensityAnalyticSPO>("compact",1,0,0,DensityAnalyticSPO::Kind::compact),true,calls));
+    std::ostringstream xml;
+    xml<<"<estimator type='OneBodyDensityMatrices' name='mixture'><parameter name='basis'>compact</parameter>"
+        "<parameter name='integrator'>density</parameter><parameter name='density_fraction'>"<<fraction<<
+        "</parameter><parameter name='timestep'>.1</parameter><parameter name='warmup'>0</parameter></estimator>";
+    Libxml2Document document;REQUIRE(document.parseFromString(xml.str()));
+    OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(document.getRoot()),lattice,particles.getSpeciesSet(),spos,particles);
+    *calls=0;
+    auto [density,drift,spin_drift]=Access::proposal(estimator,particles,{.1,.3,.4});
+    CHECK(density==Approx(1+1.5*fraction));
+    CHECK(drift[0]==Approx(.1*fraction*(2.5*M_PI/.4)/(1+1.5*fraction)).margin(2e-13));
+    CHECK(drift[1]==0);CHECK(drift[2]==0);CHECK(spin_drift==0);
+    if(fraction==0)CHECK(*calls==0); // Pure uniform target needs no orbital evaluation.
+    auto [outside,outside_drift,outside_spin_drift]=Access::proposal(estimator,particles,{.8,.3,.4});
+    CHECK(outside==Approx(1-fraction));
+    for(int d=0;d<3;++d)CHECK(outside_drift[d]==0);
+    CHECK(outside_spin_drift==0);
+    double integral=0;
+    for(int point=0;point<200;++point)
+      integral+=std::get<0>(Access::proposal(estimator,particles,{(point+.5)/200.,.3,.4}))/200;
+    CHECK(integral==Approx(1).margin(2e-12));
+    auto clone=estimator.spawnCrowdClone();
+    auto& crowd=dynamic_cast<OneBodyDensityMatrices&>(*clone);
+    CHECK(std::get<0>(Access::proposal(crowd,particles,{.1,.3,.4}))==Approx(density));
+  }
+}
+
+TEST_CASE("1RDM pure density initialization is bounded and requires positive support", "[estimators][obdm_density_fraction]")
+{
+  const auto lattice=densityCell(1.);SimulationCell cell(lattice);ParticleSet particles(cell);
+  densityParticles(particles,{1},{"u"});
+  auto calls=std::make_shared<size_t>(0);
+  SPOSet::SPOMap spos;
+  spos.emplace("compact",std::make_unique<CountedLocalizedSPO>(
+      std::make_unique<DensityAnalyticSPO>("compact",1,0,0,DensityAnalyticSPO::Kind::compact),true,calls));
+  Libxml2Document document;
+  REQUIRE(document.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>compact</parameter>"
+      "<parameter name='integrator'>density</parameter><parameter name='density_fraction'>1</parameter>"
+      "<parameter name='warmup'>0</parameter></estimator>"));
+  OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(document.getRoot()),lattice,particles.getSpeciesSet(),spos,particles);
+  FakeRandom<double> outside;outside.set_value(.7);
+  CHECK_THROWS_AS(Access::warmup(estimator,particles,outside),std::runtime_error);
+  CHECK(*calls==128);
+  FakeRandom<double> inside;inside.set_value(.2);
+  CHECK_NOTHROW(Access::warmup(estimator,particles,inside));
+  CHECK(Access::chainDensity(estimator)==Approx(5));
+  CHECK(*calls==129);
+  CHECK_NOTHROW(Access::warmup(estimator,particles,outside));
+  CHECK(*calls==129);
 }
 }

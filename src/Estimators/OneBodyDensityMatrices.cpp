@@ -104,6 +104,7 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
       input_(std::move(input)), lattice_(lattice), species_(species), is_spinor_(particles.isSpinor())
 {
   setParticleContext(particles.isSpinor());
+  density_fraction_ = input_.get_density_fraction();
   // Check rank-varying configuration before any local validation can throw
   // while another rank is entering a reference broadcast.
   validateReferenceDefinition(particles, comm);
@@ -479,7 +480,7 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(const OneBodyDensityMatrices& oth
     : OperatorEstBase(other), input_(other.input_), lattice_(other.lattice_), species_(other.species_),
       is_spinor_(other.is_spinor_), samples_(other.samples_), tile_(other.tile_), sampling_(other.sampling_),
       center_(other.center_), rcorner_(other.rcorner_), volume_(other.volume_), metric_(other.metric_),
-      basis_size_(other.basis_size_), bases_(other.bases_), species_basis_(other.species_basis_),
+      density_fraction_(other.density_fraction_), basis_size_(other.basis_size_), bases_(other.bases_), species_basis_(other.species_basis_),
       species_sizes_(other.species_sizes_), species_firsts_(other.species_firsts_), species_names_(other.species_names_),
       proposal_weights_(other.proposal_weights_), basis_first_(other.basis_first_)
 {
@@ -582,14 +583,14 @@ void OneBodyDensityMatrices::proposal(const Position& r, Real spin, Real& densit
   for (int d = 0; d < 3; ++d)
     if (!qmcplusplus::isfinite(u[d]) || u[d] < 0 || u[d] >= input_.get_scale())
       return; // The density integrator measures the same finite cell as uniform/grid.
-  density = uniform_fraction / volume_;
+  density = (1 - density_fraction_) / volume_;
   for (size_t index = 0; index < bases_.size(); ++index)
   {
-    if (proposal_weights_[index] == 0)
+    if (proposal_weights_[index] == 0 || density_fraction_ == 0)
       continue;
     auto& basis = bases_[index];
     basis.evaluate(context, r, spin, is_spinor_, derivatives);
-    const Real factor = (1 - uniform_fraction) * proposal_weights_[index] / basis.size();
+    const Real factor = density_fraction_ * proposal_weights_[index] / basis.size();
     for (size_t b = 0; b < basis.size(); ++b)
     {
       const FullPrecValue value = basis.values[b];
@@ -604,8 +605,10 @@ void OneBodyDensityMatrices::proposal(const Position& r, Real spin, Real& densit
       }
     }
   }
-  if (!qmcplusplus::isfinite(density) || density <= 0)
-    throw std::runtime_error("OneBodyDensityMatrices: nonfinite/nonpositive proposal density");
+  if (!qmcplusplus::isfinite(density) || density < 0)
+    throw std::runtime_error("OneBodyDensityMatrices: nonfinite/negative proposal density");
+  if (density == 0)
+    return; // A nodal/unsupported proposal is rejected without dividing by its density.
   if (derivatives)
   {
     drift *= input_.get_timestep() / density;
@@ -637,15 +640,23 @@ void OneBodyDensityMatrices::warmupSampling(ParticleSet& particles, RandomBase<F
 {
   if (sampling_ != Sampling::METROPOLIS || warmed_up_)
     return;
-  Position u;
-  for (int d = 0; d < 3; ++d)
-    u[d] = input_.get_scale() * rng();
-  rpcur_ = lattice_.toCart(u) + rcorner_;
-  spcur_ = is_spinor_ ? 2 * M_PI * rng() : 0;
-  proposal(rpcur_, spcur_, rhocur_, dpcur_, dspcur_, particles, input_.get_use_drift());
-  if (rhocur_ <= 0)
-    throw std::runtime_error("OneBodyDensityMatrices: could not initialize a positive-density sample");
-  warmed_up_ = true;
+  constexpr int max_initialization_attempts = 128;
+  for (int attempt = 0; attempt < max_initialization_attempts; ++attempt)
+  {
+    Position u;
+    for (int d = 0; d < 3; ++d)
+      u[d] = input_.get_scale() * rng();
+    rpcur_ = lattice_.toCart(u) + rcorner_;
+    spcur_ = is_spinor_ ? 2 * M_PI * rng() : 0;
+    proposal(rpcur_, spcur_, rhocur_, dpcur_, dspcur_, particles, input_.get_use_drift());
+    if (rhocur_ > 0)
+    {
+      warmed_up_ = true;
+      break;
+    }
+  }
+  if (!warmed_up_)
+    throw std::runtime_error("OneBodyDensityMatrices: no positive-density initialization after 128 attempts");
   generateDensitySamples(false, input_.get_warmup_samples(), rng, particles);
 }
 void OneBodyDensityMatrices::generateDensitySamples(bool save, int steps, RandomBase<FullPrecReal>& rng,

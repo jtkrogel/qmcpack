@@ -1684,13 +1684,21 @@ implied by the collinear input.
 
 All three integrators measure the finite cell defined by ``scale`` and
 ``center``/``corner``. Uniform/grid weights are ``V/M``. The corrected density
-integrator uses ``q=0.05/V+0.95*average_species(average_basis(abs(phi)^2))``,
-including every nonempty species with equal positive weight. Its drift is
-``timestep*grad(log(q))/2`` and its integration weight is ``1/(M*q)``.
-Proposals outside the finite cell are rejected; value, spatial/spin drift,
-forward/reverse Gaussian acceptance, and weights use this same proposal.
-The uniform component maintains support at orbital nodes. This fixes the old
-mismatch between finite-cell normalization and unbounded density sampling.
+integrator uses ``q=(1-a)/V+a*average_species(average_basis(abs(phi)^2))``,
+where ``a`` is ``density_fraction`` (default ``0.95``). Every nonempty species
+has equal positive weight. The fraction must be finite and in ``[0,1]``;
+``0`` selects a uniform target and ``1`` selects pure orbital density. For example::
+
+  <parameter name="integrator">density</parameter>
+  <parameter name="density_fraction">0.9</parameter>
+
+Its drift is ``timestep*grad(log(q))/2`` and its integration weight is
+``1/(M*q)``. Proposals outside the finite cell are rejected; value,
+spatial/spin drift, forward/reverse Gaussian acceptance, and weights use this
+same proposal. A nonzero uniform component supplies density at orbital nodes.
+For pure orbital density, zero-density proposals are rejected and initialization
+must find positive support within 128 attempts. No alternate orbital weighting
+or envelope proposal is selected by this parameter.
 The proposal uses a fixed configured particle reference, broadcast from rank 0
 before numerical normalization. This keeps its target and normalization identical
 across MPI ranks even when their physical walkers differ. Measured orbitals and

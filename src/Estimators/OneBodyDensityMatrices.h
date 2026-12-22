@@ -102,6 +102,7 @@ private:
   Position center_, rcorner_;
   Real volume_ = 0;
   Real metric_ = 0;
+  Real density_fraction_ = 0.95;
   int basis_size_ = 0; // Historical shared-basis shape, retained for testing clients.
   // The importance proposal has a fixed target throughout a crowd chain.
   // Measured orbitals/ratios still use the actual physical walker.
@@ -140,7 +141,6 @@ private:
   bool warmed_up_ = false;
   Position rpcur_, dpcur_;
   Real rhocur_ = 0, spcur_ = 0, dspcur_ = 0;
-  static constexpr Real uniform_fraction = 0.05;
 
   struct Timers
   {

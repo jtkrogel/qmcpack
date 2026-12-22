@@ -84,13 +84,13 @@ public:
       attributes    = {"spin_resolved", "name"};
       parameters    = {"spin_resolved", "basis", "integrator", "evaluator", "scale",
                        "corner", "center", "points", "samples", "warmup", "timestep",
-                       "use_drift", "acceptance_ratio", "rstats", "normalized", "volume_normed", "normalization_points"};
+                       "use_drift", "acceptance_ratio", "rstats", "normalized", "volume_normed", "normalization_points", "density_fraction"};
       bools         = {"spin_resolved", "use_drift", "normalized", "volume_normed", "rstats", "acceptance_ratio"};
       enums         = {"integrator", "evaluator"};
       strings       = {"name"};
       multi_strings = {"basis"};
       integers      = {"points", "samples", "warmup", "normalization_points"};
-      reals         = {"scale", "timestep"};
+      reals         = {"scale", "timestep", "density_fraction"};
       positions     = {"center", "corner"};
       delegates     = {"basis"};
       multiple      = {"species_basis"};
@@ -131,6 +131,7 @@ private:
   /// center_ does not have a default. The estimator sets if from input Lattice if it isn't set
   Position center_;
   Position corner_;
+  Real density_fraction_ = 0.95;
   Real timestep_      = 0.5;
   int points_         = 10;
   int samples_        = 10;
@@ -155,6 +156,7 @@ public:
   bool get_center_defined() const { return center_defined_; }
   bool get_corner_defined() const { return corner_defined_; }
   Real get_timestep() const { return timestep_; }
+  Real get_density_fraction() const { return density_fraction_; }
   int get_points() const { return points_; }
   int get_samples() const { return samples_; }
   int get_warmup_samples() const { return warmup_samples_; }

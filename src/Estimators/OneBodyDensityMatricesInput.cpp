@@ -75,6 +75,7 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
   center_defined_ = setIfInInput(center_, "center");
   corner_defined_ = setIfInInput(corner_, "corner");
   setIfInInput(timestep_, "timestep");
+  setIfInInput(density_fraction_, "density_fraction");
   setIfInInput(points_, "points");
   setIfInInput(samples_, "samples");
   setIfInInput(warmup_samples_, "warmup");
@@ -99,6 +100,12 @@ void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::checkParti
     const Real scale = get<Real>("scale");
     if (!qmcplusplus::isfinite(scale) || scale <= 0 || scale > 1)
       throw UniformCommunicateError(error_tag + "scale must be finite and in (0,1]");
+  }
+  if (has("density_fraction"))
+  {
+    const Real fraction = get<Real>("density_fraction");
+    if (!qmcplusplus::isfinite(fraction) || fraction < 0 || fraction > 1)
+      throw UniformCommunicateError(error_tag + "density_fraction must be finite and in [0,1]");
   }
   for (const auto& name : {"points", "samples", "normalization_points"})
     if (has(name) && get<int>(name) <= 0)
