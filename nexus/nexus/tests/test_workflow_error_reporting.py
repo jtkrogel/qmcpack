@@ -7,8 +7,6 @@ from nexus.project_manager import ProjectManager
 from .test_workflow_dags import make_sim, workflow_context
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason='WF-BUG-025: early log creation replaces the original filesystem error')
 def test_error_before_log_directory_exists_preserves_original_failure(workflow_context, capsys):
     context = workflow_context
     simulation = make_sim(context, 'A', 5)
@@ -32,3 +30,22 @@ def test_error_before_log_directory_exists_preserves_original_failure(workflow_c
         output = capsys.readouterr()
         assert simulation.failed and simulation.finished
         assert 'cannot create directory' in output.out + output.err
+
+
+@pytest.mark.parametrize('failure', ['open', 'write'])
+def test_log_failure_reports_original_exception(workflow_context, monkeypatch, capsys, failure):
+    from unittest.mock import mock_open
+    from nexus.simulation import sim_err_handler
+    simulation = make_sim(workflow_context, 'A', 5)
+    unavailable_log = mock_open()
+    if failure == 'open':
+        unavailable_log.side_effect = PermissionError('log permission denied')
+    else:
+        unavailable_log.return_value.write.side_effect = OSError('log disk full')
+    monkeypatch.setattr('builtins.open', unavailable_log)
+    with sim_err_handler(simulation):
+        raise RuntimeError('original simulation failure')
+    captured = capsys.readouterr()
+    assert 'RuntimeError: original simulation failure' in captured.err
+    assert 'Unable to write simulation log' in captured.err
+    assert simulation.failed and simulation.finished

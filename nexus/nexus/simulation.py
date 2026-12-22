@@ -2448,12 +2448,20 @@ class sim_err_handler:
             self.sim.finished = True
 
             exc_msg = traceback.format_exception(exc_type, exc_value, exc_tb)
-            with open(self.logfile, "a") as errf:
-                errf.write("".join(exc_msg))
-                errf.flush()
+            try:
+                with open(self.logfile, "a") as errf:
+                    errf.write("".join(exc_msg))
+                    errf.flush()
+            except OSError as log_error:
+                # Logging may fail before directories exist or on a full or
+                # unwritable filesystem. Preserve the simulation exception.
+                print("".join(exc_msg),end="",file=sys.stderr)
+                print(f"Unable to write simulation log '{self.logfile}': {log_error}",file=sys.stderr)
+                loc = "The original traceback was written to stderr."
+            else:
+                loc = f"See the simulation log file at '{self.sim.locdir}/{self.sim.nexus_logfile}'"
 
             err = f"Error occurred in simulation '{self.sim.identifier}'."
-            loc = f"See the simulation log file at '{self.sim.locdir}/{self.sim.nexus_logfile}'"
             lenloc = len(loc) + 4 # Padding around error message
             print(
                 f"\n{'':!^{lenloc}}\n"
