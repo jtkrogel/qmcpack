@@ -1907,7 +1907,58 @@ class Supercomputer(Machine):
 
 
     def query_queue(self,out=None):
-        self.system_queue.clear()
+        queue = obj()
+
+        def query(command):
+            output,error,returncode = execute(command)
+            # LSF can report a valid empty queue with exit code 255 when
+            # LSB_BJOBS_CONSISTENT_EXIT_CODE is enabled.
+            empty_lsf = (self.queue_querier=='bjobs' and returncode==255
+                         and (output+error).strip().rstrip('.')=='No unfinished job found')
+            if empty_lsf:
+                return ''
+            if returncode!=0:
+                raise RuntimeError(f'{self.queue_querier} queue query failed ({returncode}): {error or output}')
+            return output
+
+        def job_lines(output):
+            """Validate rows and known headers before publishing an observation."""
+            widths = {'qstat':(11,), 'qstata':(6,), 'sacct':(6,7), 'llq':(7,8)}
+            header_words = {'qstat':{'user','username'}, 'qstata':{'user'},
+                            'squeue':{'partition','st'}, 'sacct':{'state'},
+                            'llq':{'owner'}, 'bjobs':{'stat'}}
+            lines = []
+            for line in output.splitlines():
+                tokens = line.split()
+                if not tokens or set(''.join(tokens))<=set('-='):
+                    continue
+                lowered = {token.lower() for token in tokens}
+                if (tokens[0].lower() in ('job','jobid','job_id','id')
+                        and lowered & header_words[self.queue_querier]):
+                    continue
+                if self.queue_querier=='qstat':
+                    if len(tokens)==1 and tokens[0].endswith(':'):
+                        continue
+                    if {token.lower().replace("'",'') for token in tokens}<={'reqd','elap'}:
+                        continue
+                if self.queue_querier=='llq' and len(tokens)>2 and tokens[1:3]==['job','step(s)']:
+                    continue
+                if self.queue_querier=='bjobs' and line.strip().rstrip('.')=='No unfinished job found':
+                    continue
+                spid = tokens[0]
+                if '.' in spid:
+                    spid = spid.split('.')[1 if self.queue_querier=='llq' else 0]
+                # Recognize array/heterogeneous identifiers belonging to other
+                # queue users without changing existing scalar-ID ownership.
+                scalar_id = spid.split('_')[0].split('+')[0].split('[')[0]
+                if not scalar_id.isdigit():
+                    raise ValueError(f'Unrecognized {self.queue_querier} queue record: {line}')
+                valid_width = (len(tokens)>=8 if self.queue_querier in ('squeue','bjobs')
+                               else len(tokens) in widths[self.queue_querier])
+                if not valid_width:
+                    raise ValueError(f'Malformed {self.queue_querier} queue record: {line}')
+                lines.append(line)
+            return lines
         if self.query_with_username and self.user is None:
             msg = (
                 f'querying queue on machine "{self.name}" requires user name\n'
@@ -1917,9 +1968,9 @@ class Supercomputer(Machine):
         #end if
         if self.queue_querier=='qstat':
             if out is None:
-                out,err,rc = execute('qstat -a')
+                out = query('qstat -a')
             #end if
-            lines = out.splitlines()
+            lines = job_lines(out)
             for line in lines:
                 tokens=line.split()
                 if len(tokens)>0:
@@ -1930,9 +1981,9 @@ class Supercomputer(Machine):
                     #endif
                     if spid.isdigit() and len(tokens)==11:
                         pid = int(spid)
-                        jid,uname,queue,jname,sessid,nodes,tasks,mem,rtime,status,etime = tokens
+                        jid,uname,qname,jname,sessid,nodes,tasks,mem,rtime,status,etime = tokens
                         if status in self.job_states:
-                            self.system_queue[pid] = self.job_states[status]
+                            queue[pid] = self.job_states[status]
                         else:
                             msg = 'job state '+status+' is unrecognized'
                             raise RuntimeError(msg)
@@ -1942,9 +1993,9 @@ class Supercomputer(Machine):
             #end for
         elif self.queue_querier=='qstata':
             if out is None:
-                out,err,rc = execute('qstat')
+                out = query('qstat')
             #end if
-            lines = out.splitlines()
+            lines = job_lines(out)
             for line in lines:
                 tokens=line.split()
                 if len(tokens)>0:
@@ -1956,7 +2007,7 @@ class Supercomputer(Machine):
                     if spid.isdigit() and len(tokens)==6:
                         pid = int(spid)
                         jid,uname,wtime,nodes,status,loc = tokens
-                        self.system_queue[pid] = status
+                        queue[pid] = status
                     #end if
                 #end if
             #end for
@@ -1969,9 +2020,9 @@ class Supercomputer(Machine):
                 else:
                     extra = ' --user=$USER'
                 #end if
-                out,err,rc = execute('squeue'+extra)
+                out = query('squeue'+extra)
             #end if
-            lines = out.splitlines()
+            lines = job_lines(out)
             for line in lines:
                 tokens=line.split()
                 if len(tokens)>0:
@@ -1986,7 +2037,7 @@ class Supercomputer(Machine):
                         jid,loc,name,uname,status,wtime,nodes,reason = tokens[:8]
                         if status is not None:
                             if status in self.job_states:
-                                self.system_queue[pid] = self.job_states[status]
+                                queue[pid] = self.job_states[status]
                             else:
                                 msg = 'job state '+status+' is unrecognized'
                                 raise RuntimeError(msg)
@@ -1997,9 +2048,9 @@ class Supercomputer(Machine):
             #end for
         elif self.queue_querier=='sacct': # contributed by Ryan McAvoy
             if out is None:
-                out,err,rc = execute('sacct')
+                out = query('sacct')
             #end if
-            lines = out.splitlines()
+            lines = job_lines(out)
             for line in lines:
                 tokens=line.split()
                 if len(tokens)>0:
@@ -2014,7 +2065,7 @@ class Supercomputer(Machine):
                         jid,name,loc,cores,status,exit_code = tokens
                         status = status.split('+')[0]  ## get rid of '+' in the end
                         if status in self.job_states:
-                            self.system_queue[pid] = self.job_states[status]
+                            queue[pid] = self.job_states[status]
                         else:
                             msg = 'job state '+status+' is unrecognized'
                             raise RuntimeError(msg)
@@ -2025,7 +2076,7 @@ class Supercomputer(Machine):
                         jid,name,loc,uname,cores,status,exit_code = tokens
                         status = status.split('+')[0]  ## get rid of '+' in the end
                         if status in self.job_states:
-                            self.system_queue[pid] = self.job_states[status]
+                            queue[pid] = self.job_states[status]
                         else:
                             msg = 'job state '+status+' is unrecognized'
                             raise RuntimeError(msg)
@@ -2035,9 +2086,9 @@ class Supercomputer(Machine):
             #end for
         elif self.queue_querier=='llq':
             if out is None:
-                out,err,rc = execute('sacct')
+                out = query('llq')
             #end if
-            lines = out.splitlines()
+            lines = job_lines(out)
             for line in lines:
                 tokens=line.split()
                 if len(tokens)>0:
@@ -2054,7 +2105,7 @@ class Supercomputer(Machine):
                             jid,owner,subdate,subtime,status,pri,class_,running_on = tokens
                         #end if
                         if status in self.job_states:
-                            self.system_queue[pid] = self.job_states[status]
+                            queue[pid] = self.job_states[status]
                         else:
                             msg = 'job state '+status+' is unrecognized'
                             raise RuntimeError(msg)
@@ -2064,18 +2115,18 @@ class Supercomputer(Machine):
             #end for
         elif self.queue_querier=='bjobs':
             if out is None:
-                out,err,rc = execute('bjobs')
+                out = query('bjobs')
             #end if
-            lines = out.splitlines()
+            lines = job_lines(out)
             for line in lines:
                 tokens=line.split()
                 if len(tokens)>0:
                     spid = tokens[0]
-                    if spid.isdigit() and len(tokens)==8:
+                    if spid.isdigit() and len(tokens)>=8:
                         pid = int(spid)
-                        jid,uname,status,slots,queue,start,finish,jname = tokens
+                        status = tokens[2]
                         if status in self.job_states:
-                            self.system_queue[pid] = self.job_states[status]
+                            queue[pid] = self.job_states[status]
                         else:
                             msg = 'job state '+status+' is unrecognized'
                             raise RuntimeError(msg)
@@ -2086,12 +2137,14 @@ class Supercomputer(Machine):
         elif self.queue_querier=='test_query': # for testing
             # pretend that all jobs have finished
             for pid in self.processes.keys():
-                self.system_queue[pid] = 'complete'
+                queue[pid] = 'complete'
             #end for
         else:
             msg = 'ability to query queue with '+self.queue_querier+' has not yet been implemented'
             raise NotImplementedError(msg)
         #end if
+        self.system_queue.clear()
+        self.system_queue.update(queue)
         return self.update_processes()
     #end def query_queue
 

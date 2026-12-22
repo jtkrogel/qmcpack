@@ -24,8 +24,6 @@ def test_nonterminal_queue_states_remain_tracked(tracked_generic_job, state, mea
     assert request.system_id in machine.processes
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason='WF-BUG-003: invalid query replaces the last valid queue observation')
 @pytest.mark.parametrize('invalid', [
     '101 generic task\n',
     '101 generic task testuser UNKNOWN 0:01 1 generic001\n',

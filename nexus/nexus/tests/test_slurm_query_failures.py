@@ -46,8 +46,6 @@ def test_successful_empty_query_can_report_departed_job(tracked_generic_job, mon
     assert request.internal_id in machine.finished
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason='WF-BUG-003: failed Slurm queries are treated as an empty successful queue')
 @pytest.mark.parametrize('returncode', [1, 127])
 def test_failed_query_does_not_finish_running_jobs(tracked_generic_job, monkeypatch, returncode):
     machine, request = tracked_generic_job
