@@ -2266,9 +2266,13 @@ class sposet(QIxml):
     identifier = 'name'
 #end class sposet
 
+class opt_vars(QIxml):
+    text = 'contents'
+#end class opt_vars
+
 class rotated_sposet(QIxml):
     attributes = ('name',)
-    elements   = ('sposet',)
+    elements   = ('sposet','opt_vars')
     identifier = 'name'
 #end class rotated_sposet
 
@@ -2292,9 +2296,10 @@ class heg_builder(QIxml):
 class molecular_orbital_builder(QIxml):
     tag = 'sposet_builder'
     identifier  = 'type'
-    attributes  = ('name','type','transform','source','cuspcorrection','href')
+    attributes  = ('name','type','transform','source','cuspcorrection','href','gpu','pbcimages','twist')
     elements    = ('basisset','sposet','rotated_sposet')
-    write_types = obj(transform=yesno,cuspcorrection=yesno)
+    write_types = obj(transform=yesno,cuspcorrection=yesno,gpu=yesno)
+    exp_names   = obj(pbcimages='PBCimages')
 #end class molecular_orbital_builder
 
 class composite_builder(QIxml):
@@ -2351,7 +2356,7 @@ class cubicgrid(QIxml):
 #end class cubicgrid
 
 class basisset(QIxml):
-    attributes = ('ecut','name','ref','type','source','transform','key')
+    attributes = ('ecut','name','ref','type','source','transform','key','keyword')
     elements   = ('grid','atomicbasisset')
     write_types = obj(transform=yesno)
 #end class basisset
@@ -3295,7 +3300,7 @@ classes = [   #standard classes
     nofk,mpc_est,flux,orbitalimages,distancetable,cpp,element,spline,setparams,
     backflow,transformation,cubicgrid,molecular_orbital_builder,cmc,sk,skall,gofr,paircorrelation,selfhealingoverlap,
     host,date,user,rpa_jastrow,momentum,override_variational_parameters,
-    momentumdistribution,onebodydensitymatrices,density_matrix_basis,estimators,rotated_sposet,
+    momentumdistribution,onebodydensitymatrices,density_matrix_basis,estimators,rotated_sposet,opt_vars,
     # afqmc classes
     afqmcinfo,walkerset,propagator,execute,back_propagation,onerdm
     ]

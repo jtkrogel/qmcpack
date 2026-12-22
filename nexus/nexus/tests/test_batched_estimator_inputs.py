@@ -133,3 +133,33 @@ def test_native_estimator_defaults_emit_supported_types():
         root = ET.fromstring(est.write())
         assert root.get('type')==expected
         assert root.get('name')==expected
+
+
+
+def test_rotated_gaussian_1rdm_basis_round_trip():
+    from ..qmcpack_input import molecular_orbital_builder
+
+    xml = (
+        "<sposet_builder type='MolecularOrbital' name='helium' source='ion0' "
+        "transform='no' gpu='no' PBCimages='4 4 4' twist='0.1 0 0' href='orbitals.h5'>"
+        "<basisset name='LCAOBSet' keyword='GTO' transform='no'/>"
+        "<rotated_sposet name='selected'>"
+        "<sposet name='reference' size='2'><coefficient size='5' spindataset='0'/></sposet>"
+        "<opt_vars>0.37 0.13</opt_vars>"
+        "</rotated_sposet></sposet_builder>"
+    )
+    tree = XMLreader('', xml=xml).obj
+    tree.condense()
+    result = ET.fromstring(molecular_orbital_builder(tree.sposet_builder).write())
+    assert result.get('gpu') == 'no'
+    assert [int(x) for x in result.get('PBCimages').split()] == [4, 4, 4]
+    assert [float(x) for x in result.get('twist').split()] == [0.1, 0.0, 0.0]
+    assert result.find('basisset').get('keyword') == 'GTO'
+    rotation = result.find('rotated_sposet')
+    assert rotation.get('name') == 'selected'
+    assert [float(x) for x in rotation.find('opt_vars').text.split()] == [0.37, 0.13]
+
+    estimator = parse(onebodydensitymatrices, "<estimator type='OneBodyDensityMatrices' name='rdm'>"
+                      "<parameter name='basis'>selected</parameter></estimator>")
+    output = ET.fromstring(estimator.write())
+    assert output.find("parameter[@name='basis']").text.split() == ['selected']
