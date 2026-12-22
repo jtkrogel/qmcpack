@@ -253,3 +253,46 @@ def test_missing_density_matrix_is_removed():
     analyzer = DensityMatricesAnalyzer('absent')
     analyzer.load_data_local(obj())
     assert analyzer.info.should_remove
+
+@pytest.mark.parametrize('diagonal', [False, True])
+def test_complex_density_analysis_uses_component_uncertainties(monkeypatch, diagonal):
+    steps = np.arange(32.)
+    base = np.array([[.6+.03j, .13+.21j], [.1-.17j, .4-.02j]])
+    real_noise = np.sin(.71*steps)[:, None, None] * np.array([[.03, .04], [.02, .05]])
+    imag_noise = np.cos(1.13*steps)[:, None, None] * np.array([[.02, .01], [.03, .04]])
+    history = base[None, ...] + real_noise + 1j*imag_noise
+    packed = np.stack((history.real, history.imag), axis=-1)
+    analyzer = DensityMatricesAnalyzer('rdm')
+    monkeypatch.setattr(QAanalyzer, 'method_info', obj(nblocks_exclude=2))
+    monkeypatch.setattr(QAanalyzer, 'run_info',
+                        obj(request=obj(dm_settings=obj(jackknife=False, diagonal=diagonal,
+                                                       occ_tol=0., coup_tol=0., stat_tol=0.))))
+    analyzer.load_data_local(obj(rdm=group(number_matrix=group(u=group(value=packed)))))
+    analyzer.analyze_local()
+    result = analyzer.number_matrix.u
+    real_mean, _, real_error, _ = simstats(history[2:].real.transpose((1, 2, 0)))
+    imag_mean, _, imag_error, _ = simstats(history[2:].imag.transpose((1, 2, 0)))
+    if diagonal:
+        np.testing.assert_allclose(result.eigmean, np.diag(real_mean + 1j*imag_mean))
+        np.testing.assert_allclose(result.eigerr, np.diag(real_error + 1j*imag_error))
+    else:
+        np.testing.assert_allclose(result.matrix_full, real_mean + 1j*imag_mean)
+        np.testing.assert_allclose(result.matrix_error_full, real_error + 1j*imag_error)
+        assert np.isfinite(result.eigval).all()
+        assert not result.insig_stat.any()
+
+def test_complex_density_jackknife_constant_spectrum_has_finite_errors(monkeypatch):
+    diagonal = np.array([.37+.11j, .13-.07j])
+    history = np.repeat(np.diag(diagonal)[None, ...], 128, axis=0)
+    payload = group(number_matrix=group(u=group(value=np.stack((history.real, history.imag), axis=-1))))
+    analyzer = DensityMatricesAnalyzer('rdm')
+    monkeypatch.setattr(QAanalyzer, 'method_info', obj(nblocks_exclude=0))
+    monkeypatch.setattr(QAanalyzer, 'run_info',
+                        obj(request=obj(dm_settings=obj(jackknife=True, occ_tol=0., coup_tol=0., stat_tol=0.))))
+    analyzer.load_data_local(obj(rdm=payload))
+    with np.errstate(invalid='raise'):
+        analyzer.analyze_local()
+    result = analyzer.number_matrix.u
+    assert np.isfinite(result.eigerr).all()
+    np.testing.assert_allclose(result.eigerr, 0., atol=2e-14)
+    np.testing.assert_allclose(np.sort_complex(result.eigmean), np.sort_complex(diagonal), atol=2e-14)

@@ -1635,6 +1635,30 @@ class DMSettings(QAobject):
 #end class DMSettings
 
 
+def _density_matrix_statistics(values):
+    # simstats uses a real autocorrelation product. Treat complex matrix
+    # components independently and retain the existing real+i*imag error
+    # convention instead of giving the autocorrelation a complex time scale.
+    if np.iscomplexobj(values):
+        real = simstats(values.real)
+        imag = simstats(values.imag)
+        return tuple(r + 1j*i for r, i in zip(real, imag))
+    return simstats(values)
+
+
+def _density_matrix_jackknife_statistics(values):
+    count = len(values)
+    if count < 2:
+        raise ValueError('Density-matrix jackknife requires at least two retained blocks')
+    mean = values.mean(axis=0)
+    centered = values - mean
+    # Center before squaring. Subtracting two O(mean**2) sums can make a
+    # constant spectrum's zero variance negative and produce NaN error bars.
+    real_error = np.sqrt((count-1)*np.mean(centered.real**2, axis=0))
+    imag_error = np.sqrt((count-1)*np.mean(centered.imag**2, axis=0))
+    return mean, real_error + 1j*imag_error
+
+
 class DensityMatricesAnalyzer(HDFAnalyzer):
 
     allowed_settings = ('save_data','jackknife','diagonal','occ_tol','coup_tol','stat_tol')
@@ -1809,7 +1833,7 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
                         ddata[b] = np.diag(mat)
                         b+=1
                     #end for
-                    d,dvar,derr,dkap = simstats(ddata.transpose())
+                    d,dvar,derr,dkap = _density_matrix_statistics(ddata.transpose())
                     msres.update(
                         eigval  = d,
                         eigvec  = np.identity(len(d)),
@@ -1817,7 +1841,7 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
                         eigerr  = derr
                         )
                 else:
-                    m,mvar,merr,mkap = simstats(mdata.transpose((1,2,0)))
+                    m,mvar,merr,mkap = _density_matrix_statistics(mdata.transpose((1,2,0)))
 
                     mfull  = m
                     mefull = merr
@@ -1880,7 +1904,9 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
                         #end for
                     #end for
                     # remove elements with insignificant statistical deviation from zero
-                    significance = np.divide(abs(m),merr,out=np.full(m.shape,np.inf),where=merr>0)
+                    error_magnitude = np.abs(merr)
+                    significance = np.divide(abs(m),error_magnitude,
+                                             out=np.full(m.shape,np.inf),where=error_magnitude>0)
                     insig_stat = significance < stat_tol
                     # remove insignificant elements
                     insig_coup_stat = insig_coup | insig_stat
@@ -1910,12 +1936,11 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
 
                     if jackknife:
                         # obtain jackknife eigenvalue estimates
-                        nblocks  = len(mdata)
-                        mjdata   = np.zeros((nblocks,nsig,nsig),dtype=mdata.dtype)
-                        eigsum   = np.zeros((nsig,),dtype=mdata.dtype)
-                        eigsum2r = np.zeros((nsig,),dtype=mdata.dtype)
-                        eigsum2i = np.zeros((nsig,),dtype=mdata.dtype)
-                        i = complex(0,1)
+                        nblocks = len(mdata)
+                        if nblocks < 2:
+                            raise ValueError('Density-matrix jackknife requires at least two retained blocks')
+                        mjdata = np.zeros((nblocks,nsig,nsig),dtype=mdata.dtype)
+                        jack_eigenvalues = np.empty((nblocks,nsig),dtype=complex)
                         nb = float(nblocks)
                         for b in range(nblocks):
                             mb = mdata[b,...][sig_occ]
@@ -1924,15 +1949,9 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
                             mj = (nb*m-mb)/(nb-1)
                             mjdata[b,...] = mj
                             d,v = eig(mj)
-                            eigsum   += d
-                            eigsum2r += np.real(d)**2
-                            eigsum2i += np.imag(d)**2
+                            jack_eigenvalues[b] = d
                         #end for
-                        eigmean = eigsum/nb
-                        esr = np.real(eigsum)
-                        esi = np.imag(eigsum)
-                        eigvar  = (nb-1)/nb*(eigsum2r+i*eigsum2i-(esr**2+i*esi**2)/nb)
-                        eigerr  = sqrt(np.real(eigvar))+i*sqrt(np.imag(eigvar))
+                        eigmean,eigerr = _density_matrix_jackknife_statistics(jack_eigenvalues)
                         msres.update(
                             eigmean         = eigmean,
                             eigerr          = eigerr
@@ -1957,20 +1976,11 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
                             #end for
                             # obtain jackknife estimates of generalized eigenvalues
                             emjdata = mjdata
-                            eigsum[:]   = 0.0
-                            eigsum2r[:] = 0.0
-                            eigsum2i[:] = 0.0
                             for b in range(nblocks):
                                 d,v = eig(emjdata[b,...],nmjdata[b,...])
-                                eigsum   += d
-                                eigsum2r += np.real(d)**2
-                                eigsum2i += np.imag(d)**2
+                                jack_eigenvalues[b] = d
                             #end for
-                            geigmean = eigsum/nb
-                            esr = np.real(eigsum)
-                            esi = np.imag(eigsum)
-                            eigvar  = (nb-1)/nb*(eigsum2r+i*eigsum2i-(esr**2+i*esi**2)/nb)
-                            geigerr  = sqrt(np.real(eigvar))+i*sqrt(np.imag(eigvar))
+                            geigmean,geigerr = _density_matrix_jackknife_statistics(jack_eigenvalues)
                             # save the results
                             msres.update(
                                 eigocc   = eigocc,
