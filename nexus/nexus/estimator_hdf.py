@@ -91,6 +91,9 @@ def _density_manifest_axes(basis):
     packed = np.asarray(expansion.get('coefficients', np.empty((0, 2))))
     coefficients = packed[:, 0] + 1j * packed[:, 1]
     harmonics = np.asarray(expansion.get('spin_harmonics', []), dtype=int)
+    phases = np.asarray(expansion.get('cartesian_phase_shifts', np.zeros((len(indices), 3))), dtype=float)
+    if phases.shape != (len(indices), 3) or not np.isfinite(phases).all():
+        raise ValueError('Invalid Cartesian phase shifts in density-matrix source expansion')
     axes = []
     for index, local_index in enumerate(table['local_indices']):
         terms = []
@@ -98,6 +101,7 @@ def _density_manifest_axes(basis):
             source_index = int(indices[entry])
             terms.append(dict(source_index=source_index, coefficient=coefficients[entry],
                               spin_harmonic=int(harmonics[entry]),
+                              cartesian_phase_shift=phases[entry],
                               source=basis['sources'][f'source_{source_index}']))
         known = bool(table['source_norm_known'][index])
         axis = dict(manifest_index=index, sposet=table['sposets'][index], local_index=int(local_index),

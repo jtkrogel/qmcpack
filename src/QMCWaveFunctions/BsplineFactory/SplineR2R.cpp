@@ -67,6 +67,7 @@ void SplineR2R<ST>::storeParamsBeforeRotation()
   coef_copy_                = std::make_shared<std::vector<ST>>(coefs_tot_size);
 
   std::copy_n(spline_ptr->coefs, coefs_tot_size, coef_copy_->begin());
+  storeOrbitalProvenanceBeforeRotation();
 }
 
 /*
@@ -111,7 +112,6 @@ void SplineR2R<ST>::storeParamsBeforeRotation()
 template<typename ST>
 void SplineR2R<ST>::applyRotation(const ValueMatrix& rot_mat, bool use_stored_copy)
 {
-  invalidateOrbitalProvenance();
   // SplineInst is a MultiBspline. See src/spline2/MultiBspline.hpp
   const auto spline_ptr = SplineInst->getSplinePtr();
   assert(spline_ptr != nullptr);
@@ -152,6 +152,7 @@ void SplineR2R<ST>::applyRotation(const ValueMatrix& rot_mat, bool use_stored_co
         spl_coefs[cur_elem] = newval;
       }
   }
+  recordOrbitalRotation(rot_mat, use_stored_copy);
   // update coefficients on GPU from host
 
   if (offload_mapper_)

@@ -2987,6 +2987,13 @@ those output factors. Each matrix channel stores its absolute ``basis_manifest``
 path. This metadata identifies the calculation basis; it does not export an
 orbital grid or compare basis contents across restarts.
 
+For an explicitly selected rotated SPO set, the manifest describes the
+current coefficient rotation. A source expansion can include
+``cartesian_phase_shifts``, one three-vector per term in inverse Bohr. The
+term includes the factor ``exp(+i*phase_shift.r)``. This records the change
+of Bloch phase when a complex spline rotation mixes periodic parts from
+different k-points. Terms in manifests without this array have zero phase shift.
+
 Electron-ion Coulomb and ECP contributions, including spin-orbit terms, use
 equal electron/ion listener shares. Purely electronic one-body terms stay on
 their electron. Adding electron and ion fields counts each interaction once.

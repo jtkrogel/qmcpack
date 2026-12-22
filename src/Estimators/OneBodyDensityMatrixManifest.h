@@ -23,6 +23,7 @@ inline void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& i
   sectors = 0;
   sector_cells = 0;
   std::vector<std::uint64_t> offsets{0}, source_indices;
+  std::vector<orbital_provenance::Position> phase_shifts;
   std::vector<double> squared_norms;
   std::vector<std::complex<double>> coefficients;
   Matrix<double> cells(info.functions.size(), 9);
@@ -55,6 +56,7 @@ inline void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& i
       source_indices.push_back(term.source);
       coefficients.push_back(term.coefficient);
       harmonics.push_back(term.spin_harmonic);
+      phase_shifts.push_back(term.phase_shift);
     }
     offsets.push_back(source_indices.size());
   }
@@ -85,6 +87,15 @@ inline void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& i
     file.write(source_indices, "source_indices");
     file.write(packed, "coefficients");
     file.write(harmonics, "spin_harmonics");
+    if (std::any_of(phase_shifts.begin(), phase_shifts.end(),
+                    [](const auto& phase) { return phase != orbital_provenance::Position{}; }))
+    {
+      Matrix<double> phases(phase_shifts.size(), 3);
+      for (std::size_t i = 0; i < phase_shifts.size(); ++i)
+        for (int axis = 0; axis < 3; ++axis)
+          phases(i, axis) = phase_shifts[i][axis];
+      file.write(phases, "cartesian_phase_shifts");
+    }
   }
   file.pop();
 }

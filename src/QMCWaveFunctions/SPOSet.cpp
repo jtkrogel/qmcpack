@@ -24,8 +24,118 @@
 #include "hdf/hdf_archive.h"
 #include <limits>
 
+#include <map>
+#include <tuple>
+
 namespace qmcplusplus
 {
+template<typename T>
+std::shared_ptr<const OrbitalProvenance> SPOSetT<T>::OrbitalConstruction::resolve() const
+{
+  if (!parent)
+    return resolved;
+  std::call_once(resolve_once, [this]() {
+    const auto original = parent->resolve();
+    auto result = std::make_shared<OrbitalProvenance>();
+    result->sources = original->sources;
+    result->functions.resize(original->functions.size());
+    const bool periodic_parts = !bloch_vectors.empty();
+    for (std::size_t j = 0; j < result->functions.size(); ++j)
+    {
+      auto& output = result->functions[j];
+      const auto& target = original->functions[j];
+      output.sposet = target.sposet;
+      output.local_index = target.local_index;
+      output.spinor = target.spinor;
+      bool complete = true;
+      bool first = true;
+      using orbital_provenance::Position;
+      std::map<std::tuple<std::size_t, int, Position>, std::complex<double>> terms;
+      for (std::size_t k = 0; k < original->functions.size(); ++k)
+      {
+        const std::complex<double> coefficient(rotation[k][j]);
+        if (coefficient == std::complex<double>{})
+          continue;
+        const auto& input = original->functions[k];
+        output.complex_valued |= input.complex_valued || coefficient.imag() != 0;
+        complete &= !input.expansion.empty();
+        if (first)
+          output.sector = input.sector;
+        else if (output.sector.cell != input.sector.cell || output.sector.reduced_k != input.sector.reduced_k)
+          output.sector = {};
+        first = false;
+        for (const auto& term : input.expansion)
+        {
+          auto phase = term.phase_shift;
+          if (periodic_parts)
+            for (int axis = 0; axis < 3; ++axis)
+              phase[axis] += bloch_vectors[j][axis] - bloch_vectors[k][axis];
+          terms[{term.source, term.spin_harmonic, phase}] += coefficient * term.coefficient;
+        }
+      }
+      if (periodic_parts)
+        output.sector = target.sector;
+      if (complete)
+        for (const auto& [key, coefficient] : terms)
+          if (coefficient != std::complex<double>{})
+          {
+            const auto& [source, harmonic, phase] = key;
+            output.expansion.push_back({source, coefficient, harmonic, phase});
+          }
+    }
+    result->validate(result->functions.size());
+    resolved = std::move(result);
+  });
+  return resolved;
+}
+
+template<typename T>
+std::shared_ptr<const OrbitalProvenance> SPOSetT<T>::getOrbitalProvenance() const
+{
+  return orbital_construction_ && orbital_construction_->current ? orbital_construction_->current->resolve() : nullptr;
+}
+
+template<typename T>
+void SPOSetT<T>::setOrbitalProvenance(OrbitalProvenance provenance)
+{
+  provenance.validate(OrbitalSetSize);
+  if (!orbital_construction_)
+    orbital_construction_ = std::make_shared<OrbitalConstructionState>();
+  auto construction = std::make_shared<OrbitalConstruction>();
+  construction->resolved = std::make_shared<const OrbitalProvenance>(std::move(provenance));
+  orbital_construction_->current = std::move(construction);
+  orbital_construction_->rotation_reference.reset();
+}
+
+template<typename T>
+void SPOSetT<T>::storeOrbitalProvenanceBeforeRotation()
+{
+  if (orbital_construction_)
+    orbital_construction_->rotation_reference = orbital_construction_->current;
+}
+
+template<typename T>
+void SPOSetT<T>::recordOrbitalRotation(const ValueMatrix& rotation,
+                                     bool use_stored_copy,
+                                     std::vector<orbital_provenance::Position> bloch_vectors)
+{
+  if (!orbital_construction_)
+    return;
+  auto& state = *orbital_construction_;
+  if (!use_stored_copy)
+    state.rotation_reference = state.current;
+  if (!state.rotation_reference)
+  {
+    state.current.reset();
+    return;
+  }
+  auto construction = std::make_shared<OrbitalConstruction>();
+  construction->parent = state.rotation_reference;
+  construction->rotation = rotation;
+  construction->bloch_vectors = std::move(bloch_vectors);
+  state.current = std::move(construction);
+}
+
 template<typename T>
 SPOSetT<T>::SPOSetT(const std::string& my_name, size_t size) : my_name_(my_name), OrbitalSetSize(size)
 {}

@@ -125,6 +125,11 @@ public:
 
   std::unique_ptr<SPOSet> makeClone() const override;
 
+  std::shared_ptr<const OrbitalProvenance> getOrbitalProvenance() const override
+  {
+    return Phi_->getOrbitalProvenance();
+  }
+
   // myG_temp (myL_temp) is the Gradient (Laplacian) value of of the Determinant part of the wfn
   // myG_J is the Gradient of the all other parts of the wavefunction (typically just the Jastrow).
   //       It represents \frac{\nabla\psi_{J}}{\psi_{J}}

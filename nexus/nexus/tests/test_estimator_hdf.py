@@ -111,6 +111,8 @@ def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path):
             channel['basis_manifest'] = reference
             channel['matrix_layout'] = 'kpoint_blocks' if blocked else 'dense'
             if blocked:
+                hdf[reference + '/matrix_axes/source_expansion/cartesian_phase_shifts'] = [
+                    [0., 0., 0.], [-.25, .5, 0.], [0., 0., 0.], [0., 0., 0.]]
                 channel['kpoints'] = [[0., 0., 0.], [.25, 0., 0.]]
                 channel['kpoint_cell'] = np.diag([2., 3., 4.])
                 for index, selected in enumerate(([0, 2, 3], [1])):
@@ -130,6 +132,10 @@ def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path):
     assert [b['values'].shape for b in channel['blocks']] == [(2, 3, 3), (2, 1, 1)]
     assert [[a['local_index'] for a in b['axes']] for b in channel['blocks']] == [[7, 11, 3], [2]]
     np.testing.assert_array_equal(channel['kpoint_cell'], np.diag([2., 3., 4.]))
+    np.testing.assert_array_equal(block['axes'][0]['source_terms'][0]['cartesian_phase_shift'], [0., 0., 0.])
+    np.testing.assert_array_equal(
+        channel['blocks'][1]['axes'][0]['source_terms'][0]['cartesian_phase_shift'], [-.25, .5, 0.])
+
     for index, block in enumerate(channel['blocks']):
         np.testing.assert_array_equal(block['values'], ragged[index])
     assert list(read_density_matrices(path, name='resolved')) == ['resolved']

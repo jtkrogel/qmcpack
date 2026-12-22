@@ -112,19 +112,19 @@ public:
   inline int getOrbitalSetSize() const { return OrbitalSetSize; }
 
   /// Construction records are shared by clones; evaluation scratch remains private.
-  virtual std::shared_ptr<const OrbitalProvenance> getOrbitalProvenance() const
-  { return orbital_construction_ ? orbital_construction_->current : nullptr; }
-  void setOrbitalProvenance(OrbitalProvenance provenance)
-  {
-    provenance.validate(OrbitalSetSize);
-    if (!orbital_construction_) orbital_construction_ = std::make_shared<OrbitalConstructionState>();
-    orbital_construction_->current = std::make_shared<const OrbitalProvenance>(std::move(provenance));
-  }
+  virtual std::shared_ptr<const OrbitalProvenance> getOrbitalProvenance() const;
+  void setOrbitalProvenance(OrbitalProvenance provenance);
   // Coefficient-changing setup/optimization operations must invalidate the description
   // for every clone sharing that storage. Returned immutable snapshots remain valid.
   // Do not call this for private evaluation scratch. Estimators do not run during optimization.
   void invalidateOrbitalProvenance()
-  { if (orbital_construction_) orbital_construction_->current.reset(); }
+  {
+    if (orbital_construction_)
+    {
+      orbital_construction_->current.reset();
+      orbital_construction_->rotation_reference.reset();
+    }
+  }
 
   /// Query if this SPOSet is optimizable
   virtual bool isOptimizable() const { return false; }
@@ -732,9 +732,25 @@ public:
   virtual std::string getClassName() const = 0;
 
 protected:
+  void storeOrbitalProvenanceBeforeRotation();
+  void recordOrbitalRotation(const ValueMatrix& rotation,
+                             bool use_stored_copy,
+                             std::vector<orbital_provenance::Position> bloch_vectors = {});
+
+  struct OrbitalConstruction
+  {
+    std::shared_ptr<const OrbitalConstruction> parent;
+    ValueMatrix rotation;
+    std::vector<orbital_provenance::Position> bloch_vectors;
+    mutable std::once_flag resolve_once;
+    mutable std::shared_ptr<const OrbitalProvenance> resolved;
+
+    std::shared_ptr<const OrbitalProvenance> resolve() const;
+  };
   struct OrbitalConstructionState
   {
-    std::shared_ptr<const OrbitalProvenance> current;
+    std::shared_ptr<const OrbitalConstruction> current;
+    std::shared_ptr<const OrbitalConstruction> rotation_reference;
   };
   std::shared_ptr<OrbitalConstructionState> orbital_construction_;
   /// name of the object, unique identifier

@@ -68,7 +68,11 @@ public:
 
   std::unique_ptr<SPOSet> makeClone() const final;
 
-  void storeParamsBeforeRotation() final { C_copy = std::make_shared<OffloadValueMatrix>(*C); }
+  void storeParamsBeforeRotation() final
+  {
+    C_copy = std::make_shared<OffloadValueMatrix>(*C);
+    storeOrbitalProvenanceBeforeRotation();
+  }
 
   void applyRotation(const ValueMatrix& rot_mat, bool use_stored_copy) final;
 

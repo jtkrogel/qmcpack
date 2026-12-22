@@ -103,6 +103,7 @@ void SplineC2C<ST>::storeParamsBeforeRotation()
   const auto coefs_tot_size = spline_ptr->coefs_size;
   coef_copy_                = std::make_shared<std::vector<ST>>(coefs_tot_size);
   std::copy_n(spline_ptr->coefs, coefs_tot_size, coef_copy_->begin());
+  storeOrbitalProvenanceBeforeRotation();
 }
 
 /*
@@ -147,7 +148,6 @@ void SplineC2C<ST>::storeParamsBeforeRotation()
 template<typename ST>
 void SplineC2C<ST>::applyRotation(const ValueMatrix& rot_mat, bool use_stored_copy)
 {
-  invalidateOrbitalProvenance();
   const auto spline_ptr = SplineInst->getSplinePtr();
   assert(spline_ptr != nullptr);
   const auto spl_coefs      = spline_ptr->coefs;
@@ -197,6 +197,16 @@ void SplineC2C<ST>::applyRotation(const ValueMatrix& rot_mat, bool use_stored_co
         spl_coefs[cur_elem]     = newval_r;
         spl_coefs[cur_elem + 1] = newval_i;
       }
+  }
+  // The spline table stores periodic parts. Evaluation still uses the
+  // original Bloch vector of each output column (the stored vectors are -k).
+  if (orbital_construction_)
+  {
+    std::vector<orbital_provenance::Position> bloch_vectors(OrbitalSetSize);
+    for (std::size_t i = 0; i < bloch_vectors.size(); ++i)
+      for (int axis = 0; axis < 3; ++axis)
+        bloch_vectors[i][axis] = -kPoints[i][axis];
+    recordOrbitalRotation(rot_mat, use_stored_copy, std::move(bloch_vectors));
   }
   // update coefficients on GPU from host
 
