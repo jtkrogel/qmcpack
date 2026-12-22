@@ -113,6 +113,11 @@ def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path):
             if blocked:
                 hdf[reference + '/matrix_axes/source_expansion/cartesian_phase_shifts'] = [
                     [0., 0., 0.], [-.25, .5, 0.], [0., 0., 0.], [0., 0., 0.]]
+                gaussian = hdf[reference + '/sources/source_1']
+                gaussian['gaussian_basis_index'] = 0
+                context = hdf.create_group(reference + '/gaussian_bases/basis_0')
+                context['center_species'] = np.asarray(['He'], dtype=h5py.string_dtype())
+                context['centers_bohr'] = [[0., .5, 0.]]
                 channel['kpoints'] = [[0., 0., 0.], [.25, 0., 0.]]
                 channel['kpoint_cell'] = np.diag([2., 3., 4.])
                 for index, selected in enumerate(([0, 2, 3], [1])):
@@ -138,6 +143,9 @@ def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path):
 
     for index, block in enumerate(channel['blocks']):
         np.testing.assert_array_equal(block['values'], ragged[index])
+    context = channel['blocks'][1]['axes'][0]['source_terms'][0]['gaussian_basis']
+    assert context['center_species'] == ['He']
+    np.testing.assert_array_equal(context['centers_bohr'], [[0., .5, 0.]])
     assert list(read_density_matrices(path, name='resolved')) == ['resolved']
     with h5py.File(path, 'a') as hdf:
         hdf['resolved/number_matrix/u/basis_manifest'][...] = '/dense/orbital_manifest/basis_0'

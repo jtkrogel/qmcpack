@@ -776,6 +776,7 @@ void OneBodyDensityMatrices::applySourceNormalization(Communicate* comm)
       for (const auto& component : basis.functions.components)
       {
         const std::size_t count = component->getOrbitalSetSize();
+        const auto offset = complete.functions.size();
         for (std::size_t i = 0; i < count; ++i)
         {
           basis.selected_native_axes.push_back(complete.functions.size());
@@ -836,7 +837,41 @@ void OneBodyDensityMatrices::applySourceNormalization(Communicate* comm)
                 obdm_source::recoverImaginaryMeasurementComponents(*component, native, missing);
           completed = true;
         }
-        basis.component_evaluation_sizes.push_back(count + bool(partner) + missing.size());
+        auto gaussian = obdm_source::recoverGaussianImaginaryComponents(*component, native, original_offset);
+        if (gaussian.functions)
+        {
+          const auto imaginary_norms = obdm_source::deriveNativeNormalization(*gaussian.functions, lattice_);
+          if (std::any_of(gaussian.indices.begin(), gaussian.indices.end(),
+                          [&](std::size_t i) { return !complete_norms[offset + i].squared_norm; }))
+          {
+            const auto real_norms = obdm_source::deriveNativeNormalization(*component, lattice_);
+            for (const auto i : gaussian.indices)
+              complete_norms[offset + i] = real_norms[i];
+          }
+          for (std::size_t j = 0; j < gaussian.indices.size(); ++j)
+          {
+            const auto i = gaussian.indices[j];
+            auto& real = complete.functions[offset + i];
+            const std::size_t source_index = real.expansion.front().source;
+            auto conjugate = complete.sources[source_index];
+            complete.sources[source_index].real_projection = false;
+            conjugate.real_projection = false;
+            conjugate.conjugated = true;
+            const auto conjugate_index = complete.sources.size();
+            complete.sources.push_back(std::move(conjugate));
+            real.expansion = {{source_index, {.5, 0}}, {conjugate_index, {.5, 0}}};
+            auto imaginary = real;
+            imaginary.local_index = -1;
+            imaginary.measurement_auxiliary = true;
+            imaginary.expansion = {{source_index, {0, -.5}}, {conjugate_index, {0, .5}}};
+            imaginary.normalization = imaginary_norms[j];
+            complete.functions.push_back(std::move(imaginary));
+            complete_norms.push_back(imaginary_norms[j]);
+          }
+          basis.imaginary_components[component_index].functions = std::move(gaussian.functions);
+          completed = true;
+        }
+        basis.component_evaluation_sizes.push_back(count + bool(partner) + missing.size() + gaussian.indices.size());
         original_offset += count;
         ++component_index;
       }

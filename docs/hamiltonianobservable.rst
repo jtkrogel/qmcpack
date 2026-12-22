@@ -2994,6 +2994,15 @@ term includes the factor ``exp(+i*phase_shift.r)``. This records the change
 of Bloch phase when a complex spline rotation mixes periodic parts from
 different k-points. Terms in manifests without this array have zero phase shift.
 
+Gaussian entries give the actual coefficient dataset and its zero-based row.
+If the file stores imaginary coefficients separately, the corresponding
+dataset is recorded as ``imaginary_dataset``. A shared ``gaussian_bases``
+table records the AO basis definition, the ion species and centers in Bohr,
+and the periodic image counts. A real Gaussian reader may supply only the
+real coefficient row. For supported scalar bases, the 1RDM evaluates a
+private imaginary contributor when the source row needs it and reports
+the complex source orbital on a single matrix axis.
+
 Electron-ion Coulomb and ECP contributions, including spin-orbit terms, use
 equal electron/ion listener shares. Purely electronic one-body terms stay on
 their electron. Adding electron and ion fields counts each interaction once.

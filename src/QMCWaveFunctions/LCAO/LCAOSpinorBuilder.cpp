@@ -55,6 +55,8 @@ std::unique_ptr<SPOSet> LCAOSpinorBuilder::createSPOSetFromXML(xmlNodePtr cur)
       std::make_unique<LCAOrbitalSet>(spo_name + "_dn", std::unique_ptr<BasisSet_t>(myBasisSet->makeClone()), norbs,
                                       false, false);
   loadMO(*upspo, *dnspo, cur);
+  attachBasisProvenance(*upspo, basisset_name);
+  attachBasisProvenance(*dnspo, basisset_name);
 
   //create spinor and register up/dn
   auto spinor_set = std::make_unique<SpinorSet>(spo_name, std::move(upspo), std::move(dnspo));
@@ -124,6 +126,7 @@ bool LCAOSpinorBuilder::putFromH5(LCAOrbitalSet& up, LCAOrbitalSet& dn, xmlNodeP
 
   bool success     = true;
   bool file_opened = true;
+  std::vector<int> rows(up.getOrbitalSetSize());
   if (myComm.rank() == 0)
   {
     hdf_archive hin;
@@ -174,18 +177,18 @@ bool LCAOSpinorBuilder::putFromH5(LCAOrbitalSet& up, LCAOrbitalSet& dn, xmlNodeP
       Occ.resize(upReal.rows());
       success = putOccupation(up, occ_ptr);
 
-      int norbs = up.getOrbitalSetSize();
-
-      int n = 0, i = 0;
-      while (i < norbs)
+      try
       {
-        if (Occ[n] > 0.0)
+        rows = selectedCoefficientRows(up.getOrbitalSetSize(), upTemp.rows(), 0);
+        for (std::size_t i = 0; i < rows.size(); ++i)
         {
-          std::copy(upTemp[n], upTemp[n + 1], (*up.C)[i]);
-          std::copy(dnTemp[n], dnTemp[n + 1], (*dn.C)[i]);
-          i++;
+          std::copy_n(upTemp[rows[i]], upTemp.cols(), (*up.C)[i]);
+          std::copy_n(dnTemp[rows[i]], dnTemp.cols(), (*dn.C)[i]);
         }
-        n++;
+      }
+      catch (const UniformCommunicateError&)
+      {
+        success = false;
       }
 
       hin.close();
@@ -196,8 +199,24 @@ bool LCAOSpinorBuilder::putFromH5(LCAOrbitalSet& up, LCAOrbitalSet& dn, xmlNodeP
   if (!file_opened)
     throw UniformCommunicateError("LCAOSpinorBuilder::putFromH5 missing or incorrect path to H5 file");
 
+  myComm.bcast(success);
+  if (!success)
+    throw UniformCommunicateError("LCAO spinor: the occupation does not select enough available coefficient rows");
+  myComm.bcast(rows.data(), rows.size());
   myComm.bcast(*up.C);
   myComm.bcast(*dn.C);
+  OrbitalProvenance::Source source;
+  source.format = "gaussian_hdf5";
+  source.file = h5_path;
+  source.representation = "MO coefficient row in native AO order";
+  source.spin = 0;
+  source.dataset = "/Super_Twist/eigenset_0";
+  source.imaginary_dataset = source.dataset + "_imag";
+  setCoefficientProvenance(up, rows, source);
+  source.spin = 1;
+  source.dataset = "/Super_Twist/eigenset_1";
+  source.imaginary_dataset = source.dataset + "_imag";
+  setCoefficientProvenance(dn, rows, source);
 
 #else
   throw UniformCommunicateError("LCAOSpinorBuilder::putFromH5 Must build with QMC_COMPLEX");

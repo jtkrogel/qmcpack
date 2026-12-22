@@ -27,6 +27,7 @@
 #include "SplineC2R.h"
 #endif
 #include "Message/CommOperators.h"
+#include "Message/UniformCommunicateError.h"
 #include "spline2/SplineUtils.h"
 #include "spline2/MultiBspline.hpp"
 #include "spline2/MultiBsplineSetter.hpp"

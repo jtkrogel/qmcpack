@@ -68,7 +68,7 @@ def read_estimator_instances(path, *, estimator_type=None, name=None, legacy_typ
 def _read_manifest_tree(group):
     """Retain vector strings and typed metadata without joining axis labels."""
     import h5py
-    vectors = {'sposets', 'roles', 'normalization_domains', 'normalization_derivations'}
+    vectors = {'sposets', 'roles', 'normalization_domains', 'normalization_derivations', 'center_species'}
     result = {}
     for key, value in group.items():
         if hasattr(value, 'items'):
@@ -99,10 +99,17 @@ def _density_manifest_axes(basis):
         terms = []
         for entry in range(int(offsets[index]), int(offsets[index + 1])):
             source_index = int(indices[entry])
-            terms.append(dict(source_index=source_index, coefficient=coefficients[entry],
-                              spin_harmonic=int(harmonics[entry]),
-                              cartesian_phase_shift=phases[entry],
-                              source=basis['sources'][f'source_{source_index}']))
+            source = basis['sources'][f'source_{source_index}']
+            term = dict(source_index=source_index, coefficient=coefficients[entry],
+                        spin_harmonic=int(harmonics[entry]),
+                        cartesian_phase_shift=phases[entry], source=source)
+            if 'gaussian_basis_index' in source:
+                reference = f"basis_{int(source['gaussian_basis_index'])}"
+                contexts = basis.get('gaussian_bases', {})
+                if reference not in contexts:
+                    raise ValueError(f'Invalid Gaussian basis reference {reference}')
+                term['gaussian_basis'] = contexts[reference]
+            terms.append(term)
         known = bool(table['source_norm_known'][index])
         axis = dict(manifest_index=index, sposet=table['sposets'][index], local_index=int(local_index),
                     role=table['roles'][index], source_terms=terms,

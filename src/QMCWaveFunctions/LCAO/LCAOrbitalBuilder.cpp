@@ -41,6 +41,27 @@
 
 namespace qmcplusplus
 {
+namespace
+{
+std::pair<std::string, std::string> xmlSource(xmlNodePtr node)
+{
+  std::string file, path;
+  if (node->doc && node->doc->URL)
+    file = reinterpret_cast<const char*>(node->doc->URL);
+  if (xmlChar* node_path = xmlGetNodePath(node))
+  {
+    path = reinterpret_cast<const char*>(node_path);
+    xmlFree(node_path);
+  }
+  return {file, path};
+}
+
+std::string gaussianDataset(int spin, bool unsorted)
+{
+  return std::string(unsorted ? "/Super_Twist/eigenset_unsorted_" : "/Super_Twist/eigenset_") + std::to_string(spin);
+}
+}
+
 /** traits for a localized basis set; used by createBasisSet
    *
    * T radial function value type
@@ -170,6 +191,7 @@ LCAOrbitalBuilder::LCAOrbitalBuilder(ParticleSet& els, ParticleSet& ions, Commun
         err_msg << "Cannot create basisset " << basisset_name << " which already exists." << std::endl;
         throw std::runtime_error(err_msg.str());
       }
+      basis_definitions_.emplace(basisset_name, xmlSource(element));
       if (h5_path != "")
         basisset_map_[basisset_name] = loadBasisSetFromH5(element);
       else
@@ -183,6 +205,7 @@ LCAOrbitalBuilder::LCAOrbitalBuilder(ParticleSet& els, ParticleSet& ions, Commun
     app_warning() << "!!!!!!! Deprecated input style: missing basisset element. "
                   << "LCAO needs an explicit basisset XML element. "
                   << "Fallback on loading an implicit one." << std::endl;
+    basis_definitions_.emplace("LCAOBSet", xmlSource(cur));
     basisset_map_["LCAOBSet"] = loadBasisSetFromH5(cur);
   }
 
@@ -554,6 +577,7 @@ std::unique_ptr<SPOSet> LCAOrbitalBuilder::createSPOSetFromXML(xmlNodePtr cur)
     auto lcos = std::make_unique<LCAOrbitalSet>(spo_name, std::move(myBasisSet), norbs, identity, useOffload);
     if (!identity)
       loadMO(*lcos, cur);
+    attachBasisProvenance(*lcos, basisset_name);
     sposet = std::move(lcos);
   }
 
@@ -700,6 +724,89 @@ bool LCAOrbitalBuilder::loadMO(LCAOrbitalSet& spo, xmlNodePtr cur)
   return success;
 }
 
+std::vector<int> LCAOrbitalBuilder::selectedCoefficientRows(int count, int available, RealType threshold) const
+{
+  std::vector<int> rows;
+  rows.reserve(count);
+  for (int row = 0; row < std::min(available, static_cast<int>(Occ.size())) && rows.size() < count; ++row)
+    if (Occ[row] > threshold)
+      rows.push_back(row);
+  if (rows.size() != count)
+    throw UniformCommunicateError("LCAO: the occupation does not select enough available coefficient rows");
+  return rows;
+}
+
+void LCAOrbitalBuilder::setCoefficientProvenance(LCAOrbitalSet& spo,
+                                               const std::vector<int>& rows,
+                                               const OrbitalProvenance::Source& input) const
+{
+  OrbitalProvenance info;
+  info.sources.reserve(rows.size());
+  info.functions.reserve(rows.size());
+  for (int row : rows)
+  {
+    auto source = input;
+    source.row = row;
+    const std::size_t index = info.functions.size();
+    orbital_provenance::Function function;
+    function.sposet = spo.getName();
+    function.local_index = index;
+    function.storage_index = index;
+#ifdef QMC_COMPLEX
+    function.complex_valued = source.cartesian_k &&
+        std::any_of(source.cartesian_k->begin(), source.cartesian_k->end(), [](double k) { return k != 0; });
+    if (spo.C)
+      for (std::size_t column = 0; column < spo.C->cols(); ++column)
+        function.complex_valued |= (*spo.C)(index, column).imag() != 0;
+#endif
+    if (source.defining_cell && source.reduced_k)
+      function.sector = {*source.reduced_k, *source.defining_cell};
+    function.expansion = {{index}};
+    info.sources.push_back(std::move(source));
+    info.functions.push_back(std::move(function));
+  }
+  spo.setOrbitalProvenance(std::move(info));
+}
+
+void LCAOrbitalBuilder::attachBasisProvenance(LCAOrbitalSet& spo, const std::string& basis_name) const
+{
+  const auto& [xml_file, xml_path] = basis_definitions_.at(basis_name);
+  auto context = std::make_shared<orbital_provenance::GaussianBasis>();
+  context->name = basis_name;
+  context->file = h5_path.empty() ? xml_file : h5_path;
+  context->definition = h5_path.empty() ? xml_path : "/basisset";
+  context->center_set = sourcePtcl.getName();
+  for (int axis = 0; axis < 3; ++axis)
+    context->periodic_images[axis] = PBCImages[axis];
+  for (int ion = 0; ion < sourcePtcl.getTotalNum(); ++ion)
+  {
+    const auto& r = sourcePtcl.R[ion];
+    context->centers.push_back({r[0], r[1], r[2]});
+    context->center_species.push_back(sourcePtcl.getSpeciesSet().speciesName[sourcePtcl.GroupID[ion]]);
+  }
+  auto info = spo.getOrbitalProvenance();
+  if (!info && spo.isIdentity())
+  {
+    OrbitalProvenance::Source source;
+    source.format = "gaussian_atomic_orbital";
+    source.file = context->file;
+    source.dataset = context->definition;
+    source.representation = "unit AO coefficient in native AO order";
+    std::vector<int> rows(spo.getOrbitalSetSize());
+    for (std::size_t i = 0; i < rows.size(); ++i)
+      rows[i] = i;
+    setCoefficientProvenance(spo, rows, source);
+    info = spo.getOrbitalProvenance();
+  }
+  if (info)
+  {
+    auto annotated = *info;
+    for (auto& source : annotated.sources)
+      source.gaussian_basis = context;
+    spo.setOrbitalProvenance(std::move(annotated));
+  }
+}
+
 bool LCAOrbitalBuilder::putFromXML(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr)
 {
   int norbs = 0;
@@ -718,18 +825,16 @@ bool LCAOrbitalBuilder::putFromXML(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr)
     int BasisSetSize = spo.getBasisSetSize();
     Ctemp.resize(norbs * BasisSetSize);
     putContent(Ctemp, coeff_ptr);
-    int n = 0, i = 0;
-    std::vector<ValueType>::iterator cit(Ctemp.begin());
-    while (i < spo.getOrbitalSetSize())
-    {
-      if (Occ[n] > std::numeric_limits<RealType>::epsilon())
-      {
-        std::copy(cit, cit + BasisSetSize, (*spo.C)[i]);
-        i++;
-      }
-      n++;
-      cit += BasisSetSize;
-    }
+    const auto rows = selectedCoefficientRows(spo.getOrbitalSetSize(), norbs, std::numeric_limits<RealType>::epsilon());
+    for (std::size_t i = 0; i < rows.size(); ++i)
+      std::copy_n(Ctemp.begin() + rows[i] * BasisSetSize, BasisSetSize, (*spo.C)[i]);
+    OrbitalProvenance::Source source;
+    source.format = "gaussian_xml";
+    auto [file, path] = xmlSource(coeff_ptr);
+    source.file = std::move(file);
+    source.dataset = std::move(path);
+    source.representation = "MO coefficient row in native AO order";
+    setCoefficientProvenance(spo, rows, source);
   }
   return true;
 }
@@ -750,6 +855,7 @@ bool LCAOrbitalBuilder::putFromH5(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr)
   int Ctemp_rows = 0;
   int Ctemp_cols = 0;
   Matrix<RealType> Ctemp;
+  bool legacy_dataset = false, has_imaginary_dataset = false;
   if (myComm.rank() == 0)
   {
     hdf_archive hin;
@@ -766,12 +872,14 @@ bool LCAOrbitalBuilder::putFromH5(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr)
     std::string setname(name.data(), name_len);
     if (!hin.readEntry(Ctemp, setname))
     {
+      legacy_dataset = true;
       name_len = std::snprintf(name.data(), name.size(), "%s%d", "/KPTS_0/eigenset_", setVal);
       if (name_len < 0)
         throw std::runtime_error("Error generating name");
       setname = std::string(name.data(), name_len);
       hin.read(Ctemp, setname);
     }
+    has_imaginary_dataset = hin.is_dataset(setname + "_imag");
     hin.close();
 
     Ctemp_rows = Ctemp.rows();
@@ -798,20 +906,25 @@ bool LCAOrbitalBuilder::putFromH5(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr)
     throw UniformCommunicateError(err_msg.str());
   }
 
+  const auto rows = selectedCoefficientRows(norbs, Ctemp_rows, 0);
   if (myComm.rank() == 0)
-  {
-    int n = 0, i = 0;
-    while (i < norbs)
-    {
-      if (Occ[n] > 0.0)
-      {
-        std::copy(Ctemp[n], Ctemp[n + 1], (*spo.C)[i]);
-        i++;
-      }
-      n++;
-    }
-  }
+    for (std::size_t i = 0; i < rows.size(); ++i)
+      std::copy_n(Ctemp[rows[i]], Ctemp_cols, (*spo.C)[i]);
   myComm.bcast(*spo.C);
+  myComm.bcast(legacy_dataset);
+  myComm.bcast(has_imaginary_dataset);
+  OrbitalProvenance::Source source;
+  source.format = "gaussian_hdf5";
+  source.file = h5_path;
+  source.dataset = legacy_dataset ? "/KPTS_0/eigenset_" + std::to_string(setVal) : gaussianDataset(setVal, false);
+  source.spin = setVal;
+  source.representation = "MO coefficient row in native AO order";
+  if (has_imaginary_dataset)
+  {
+    source.imaginary_dataset = source.dataset + "_imag";
+    source.real_projection = true;
+  }
+  setCoefficientProvenance(spo, rows, source);
   return true;
 }
 
@@ -864,6 +977,8 @@ bool LCAOrbitalBuilder::putPBCFromH5(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr)
   aAttrib.add(SuperTwist, "twist");
   aAttrib.put(curtemp);
 
+  Matrix<ValueType> Ctemp;
+  int rows_available = 0, columns_available = 0;
   if (myComm.rank() == 0)
   {
     hdf_archive hin;
@@ -887,23 +1002,48 @@ bool LCAOrbitalBuilder::putPBCFromH5(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr)
       APP_ABORT("Requested Super Twist in XML and Super Twist in HDF5 do not Match!!! Aborting.");
     }
     //SuperTwist=SuperTwistH5;
-    Matrix<ValueType> Ctemp;
     LoadFullCoefsFromH5(hin, setVal, SuperTwist, Ctemp, MultiDet);
-
-    int n = 0, i = 0;
-    while (i < spo.getOrbitalSetSize())
-    {
-      if (Occ[n] > 0.0)
-      {
-        std::copy(Ctemp[n], Ctemp[n + 1], (*spo.C)[i]);
-        i++;
-      }
-      n++;
-    }
-
+    rows_available = Ctemp.rows();
+    columns_available = Ctemp.cols();
     hin.close();
   }
+  myComm.bcast(rows_available);
+  myComm.bcast(columns_available);
+  myComm.bcast(IsComplex);
+  if (columns_available != spo.getBasisSetSize())
+    throw UniformCommunicateError("LCAO: periodic MO coefficient column count does not match the AO basis");
+  const auto rows = selectedCoefficientRows(spo.getOrbitalSetSize(), rows_available, 0);
+  if (myComm.rank() == 0)
+    for (std::size_t i = 0; i < rows.size(); ++i)
+      std::copy_n(Ctemp[rows[i]], columns_available, (*spo.C)[i]);
   myComm.bcast(*spo.C);
+  OrbitalProvenance::Source source;
+  source.format = "gaussian_hdf5";
+  source.file = h5_path;
+  source.dataset = gaussianDataset(setVal, MultiDet);
+  source.spin = setVal;
+  source.representation = "MO coefficient row in native AO order";
+  source.phase_convention = "exp(+i k.T) on Gaussian lattice images";
+  source.cartesian_k = orbital_provenance::Position{SuperTwist[0], SuperTwist[1], SuperTwist[2]};
+  orbital_provenance::Cell cell;
+  orbital_provenance::Position reduced{};
+  const auto& lattice = targetPtcl.getLattice();
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j)
+    {
+      cell[3 * i + j] = lattice.R(i, j);
+      reduced[i] += lattice.R(i, j) * SuperTwist[j] / (2 * M_PI);
+    }
+  source.defining_cell = cell;
+  source.reduced_k = reduced;
+  if (IsComplex)
+  {
+    source.imaginary_dataset = source.dataset + "_imag";
+#ifndef QMC_COMPLEX
+    source.real_projection = true;
+#endif
+  }
+  setCoefficientProvenance(spo, rows, source);
   return true;
 }
 

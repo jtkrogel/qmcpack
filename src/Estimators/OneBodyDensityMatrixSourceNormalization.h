@@ -24,6 +24,16 @@ std::unique_ptr<SPOSet> makePackedC2RMeasurementComponents(const SPOSet& origina
 
 // Rebuild only missing imaginary measurement channels from accessible source
 // coefficients at the original mesh/phase. Trial evaluation is unchanged.
+struct GaussianImaginaryComponents
+{
+  std::vector<std::size_t> indices;
+  std::unique_ptr<SPOSet> functions;
+};
+
+GaussianImaginaryComponents recoverGaussianImaginaryComponents(const SPOSet& original,
+                                                              const OrbitalProvenance& provenance,
+                                                              std::size_t offset);
+
 std::unique_ptr<SPOSet> recoverImaginaryMeasurementComponents(const SPOSet& original,
     const OrbitalProvenance& info, const std::vector<std::size_t>& indices);
 

@@ -65,7 +65,10 @@ public:
           continue;
         if (!norms[i].squared_norm || !norms[j].squared_norm)
           throw std::runtime_error("1RDM basis: real-pair source norms are unavailable");
-        if (*norms[i].squared_norm <= 0 || *norms[j].squared_norm <= 0)
+        const auto selected = [&](std::size_t index) {
+          return selected_axes.empty() || std::find(selected_axes.begin(), selected_axes.end(), index) != selected_axes.end();
+        };
+        if ((*norms[i].squared_norm <= 0 || *norms[j].squared_norm <= 0) && selected(i) && selected(j))
           throw std::runtime_error("1RDM basis: a zero real contributor cannot define two independent orbitals");
         if (norms[i].domain != norms[j].domain || norms[i].cell != norms[j].cell)
           throw std::runtime_error("1RDM basis: real-pair normalization domains differ");
@@ -272,9 +275,11 @@ private:
       std::swap(a, b);
     const auto& source = native.sources[a->source];
     const auto& conjugate = native.sources[b->source];
-    if (source.format != "eshdf_plane_wave" || source.conjugated || !conjugate.conjugated ||
+    if ((source.format != "eshdf_plane_wave" && source.format != "gaussian_hdf5") ||
+        source.conjugated || !conjugate.conjugated ||
         source.file != conjugate.file || source.dataset != conjugate.dataset ||
         source.spin != conjugate.spin || source.kpoint != conjugate.kpoint || source.band != conjugate.band ||
+        source.row != conjugate.row ||
         !close(b->coefficient, std::conj(a->coefficient)))
       return {};
     return RealSource{a->source, b->source, a->coefficient};

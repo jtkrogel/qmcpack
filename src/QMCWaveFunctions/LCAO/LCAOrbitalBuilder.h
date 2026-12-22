@@ -98,6 +98,13 @@ protected:
   // The following items were previously in SPOSet
   ///occupation number
   Vector<RealType> Occ;
+  std::map<std::string, std::pair<std::string, std::string>> basis_definitions_;
+
+  std::vector<int> selectedCoefficientRows(int count, int available, RealType threshold) const;
+  void setCoefficientProvenance(LCAOrbitalSet& spo,
+                                const std::vector<int>& rows,
+                                const OrbitalProvenance::Source& input) const;
+  void attachBasisProvenance(LCAOrbitalSet& spo, const std::string& basis_name) const;
   bool loadMO(LCAOrbitalSet& spo, xmlNodePtr cur);
   bool putOccupation(LCAOrbitalSet& spo, xmlNodePtr occ_ptr);
   bool putFromXML(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr);

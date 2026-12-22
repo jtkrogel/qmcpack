@@ -14,6 +14,8 @@
 #endif
 #include "QMCWaveFunctions/LCAO/LCAOrbitalSet.h"
 #include "QMCWaveFunctions/LCAO/GaussianOrbitalMetric.h"
+#include "hdf/hdf_archive.h"
+#include <map>
 #ifdef QMC_COMPLEX
 #include "QMCWaveFunctions/BsplineFactory/SplineC2C.h"
 #else
@@ -342,6 +344,55 @@ std::unique_ptr<SPOSet> recoverImaginaryComponents(const SplineR2R<ST>& original
 
 } // namespace
 
+
+GaussianImaginaryComponents recoverGaussianImaginaryComponents(const SPOSet& original,
+                                                              const OrbitalProvenance& provenance,
+                                                              std::size_t offset)
+{
+  GaussianImaginaryComponents result;
+  const auto* localized = dynamic_cast<const LCAOrbitalSet*>(&original);
+  if (!localized || typeid(original) != typeid(LCAOrbitalSet))
+    return result;
+  using Real = SPOSet::RealType;
+  std::map<std::pair<std::string, std::string>, Matrix<Real>> matrices;
+  std::vector<const Real*> selected_rows;
+  const int columns = localized->getBasisSetSize();
+  for (std::size_t i = 0; i < original.getOrbitalSetSize(); ++i)
+  {
+    const auto& function = provenance.functions[offset + i];
+    if (function.storage_index < 0 || function.expansion.size() != 1)
+      continue;
+    const auto& source = provenance.sources[function.expansion.front().source];
+    if (source.format != "gaussian_hdf5" || !source.real_projection)
+      continue;
+    auto [entry, inserted] = matrices.try_emplace({source.file, source.imaginary_dataset});
+    auto& coefficients = entry->second;
+    if (inserted)
+    {
+      hdf_archive archive;
+      if (!archive.open(source.file, H5F_ACC_RDONLY) || !archive.readEntry(coefficients, source.imaginary_dataset))
+        throw std::runtime_error("1RDM Gaussian source: unable to read " + source.file + ":" + source.imaginary_dataset);
+    }
+    if (source.row < 0 || source.row >= coefficients.rows() || columns != coefficients.cols())
+      throw std::runtime_error("1RDM Gaussian source: imaginary coefficient matrix does not match the selected AO row");
+    const Real* row = coefficients[source.row];
+    if (std::any_of(row, row + columns, [](Real value) { return value != 0; }))
+    {
+      result.indices.push_back(i);
+      selected_rows.push_back(row);
+    }
+  }
+  if (!selected_rows.empty())
+  {
+    auto auxiliary = std::make_unique<LCAOrbitalSet>(original.getName() + "_imaginary_measurement",
+        std::unique_ptr<LCAOrbitalSet::basis_type>(localized->myBasisSet->makeClone()), selected_rows.size(), false, false);
+    for (std::size_t i = 0; i < selected_rows.size(); ++i)
+      std::copy_n(selected_rows[i], columns, (*auxiliary->C)[i]);
+    auxiliary->finalizeConstruction();
+    result.functions = std::move(auxiliary);
+  }
+  return result;
+}
 
 std::unique_ptr<SPOSet> recoverImaginaryMeasurementComponents(const SPOSet& original,
     const OrbitalProvenance& info, const std::vector<std::size_t>& indices)

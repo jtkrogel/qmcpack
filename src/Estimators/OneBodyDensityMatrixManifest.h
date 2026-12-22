@@ -10,6 +10,7 @@
 #include "OhmmsPETE/OhmmsMatrix.h"
 #include "hdf/hdf_archive.h"
 #include <filesystem>
+#include <unordered_map>
 
 namespace qmcplusplus::obdm
 {
@@ -104,25 +105,47 @@ inline void writeManifestSources(hdf_archive& file, const OrbitalProvenance& inf
 {
   const std::uint64_t count = info.sources.size();
   file.write(count, "source_count");
+  using orbital_provenance::GaussianBasis;
+  std::unordered_map<const GaussianBasis*, int> gaussian_basis_indices;
+  std::vector<const GaussianBasis*> gaussian_bases;
   file.push("sources", true);
   for (std::size_t i = 0; i < info.sources.size(); ++i)
   {
     const auto& source = info.sources[i];
     file.push("source_" + std::to_string(i), true);
     file.write(source.format, "format");
-    file.write(source.file, "file");
-    const auto resolved = source.file.empty() ? std::string{} :
-        std::filesystem::absolute(source.file).lexically_normal().string();
-    file.write(resolved, "resolved_file");
-    file.write(source.dataset, "dataset");
+    if (!source.file.empty())
+    {
+      file.write(source.file, "file");
+      const auto resolved = std::filesystem::absolute(source.file).lexically_normal().string();
+      file.write(resolved, "resolved_file");
+    }
+    if (!source.dataset.empty())
+      file.write(source.dataset, "dataset");
+    if (!source.imaginary_dataset.empty())
+    {
+      file.write(source.imaginary_dataset, "imaginary_dataset");
+      file.write(source.real_projection, "real_projection");
+    }
+    if (source.gaussian_basis)
+    {
+      const auto* basis = source.gaussian_basis.get();
+      const auto [entry, inserted] = gaussian_basis_indices.emplace(basis, gaussian_bases.size());
+      if (inserted)
+        gaussian_bases.push_back(basis);
+      file.write(entry->second, "gaussian_basis_index");
+    }
     file.write(source.row, "row");
     file.write(source.spin, "spin");
     file.write(source.kpoint, "kpoint_index");
     file.write(source.band, "band_index");
     file.write(source.conjugated, "conjugated");
-    file.write(source.phase_convention, "phase_convention");
-    file.write(source.representation, "representation");
-    file.write(source.storage_type, "storage_type");
+    if (!source.phase_convention.empty())
+      file.write(source.phase_convention, "phase_convention");
+    if (!source.representation.empty())
+      file.write(source.representation, "representation");
+    if (!source.storage_type.empty())
+      file.write(source.storage_type, "storage_type");
     if (source.defining_cell)
     {
       Matrix<double> cell(3, 3);
@@ -143,6 +166,34 @@ inline void writeManifestSources(hdf_archive& file, const OrbitalProvenance& inf
     file.pop();
   }
   file.pop();
+  if (!gaussian_bases.empty())
+  {
+    file.push("gaussian_bases", true);
+    for (std::size_t i = 0; i < gaussian_bases.size(); ++i)
+    {
+      const auto& basis = *gaussian_bases[i];
+      file.push("basis_" + std::to_string(i), true);
+      file.write(basis.name, "name");
+      if (!basis.file.empty())
+      {
+        const auto resolved = std::filesystem::absolute(basis.file).lexically_normal().string();
+        file.write(resolved, "file");
+      }
+      if (!basis.definition.empty())
+        file.write(basis.definition, "definition");
+      if (!basis.center_set.empty())
+        file.write(basis.center_set, "center_set");
+      file.write(basis.center_species, "center_species");
+      Matrix<double> positions(basis.centers.size(), 3);
+      for (std::size_t center = 0; center < basis.centers.size(); ++center)
+        for (int axis = 0; axis < 3; ++axis)
+          positions(center, axis) = basis.centers[center][axis];
+      file.write(positions, "centers_bohr");
+      file.write(std::vector<int>(basis.periodic_images.begin(), basis.periodic_images.end()), "periodic_images");
+      file.pop();
+    }
+    file.pop();
+  }
 }
 
 template<class Factors>

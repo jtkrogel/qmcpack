@@ -89,9 +89,19 @@ struct TranslationSector
     volume(cell);
   }
 };
+struct GaussianBasis
+{
+  std::string name, file, definition, center_set;
+  std::vector<Position> centers;
+  std::vector<std::string> center_species;
+  std::array<int, 3> periodic_images{};
+};
 struct SourceOrbital
 {
   std::string format, file, dataset;
+  std::string imaginary_dataset;
+  bool real_projection = false;
+  std::shared_ptr<const GaussianBasis> gaussian_basis;
   int row = -1, spin = -1, kpoint = -1, band = -1;
   bool conjugated = false;
   std::optional<Position> cartesian_k; // inverse Bohr, when meaningful
