@@ -111,6 +111,9 @@ def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path):
             channel['basis_manifest'] = reference
             channel['matrix_layout'] = 'kpoint_blocks' if blocked else 'dense'
             if blocked:
+                hdf[reference + '/matrix_axes/requested_sposets'] = np.asarray(
+                    ['first', 'first', 'second', 'second'], dtype=h5py.string_dtype())
+                hdf[reference + '/matrix_axes/requested_local_indices'] = [0, 1, 0, 1]
                 hdf[reference + '/matrix_axes/source_expansion/cartesian_phase_shifts'] = [
                     [0., 0., 0.], [-.25, .5, 0.], [0., 0., 0.], [0., 0., 0.]]
                 gaussian = hdf[reference + '/sources/source_1']
@@ -131,11 +134,18 @@ def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path):
     block = records['dense']['channels']['u']['blocks'][0]
     np.testing.assert_array_equal(block['values'], dense)  # No second basis transformation.
     assert [axis['local_index'] for axis in block['axes']] == [11, 7]
+    assert all('requested_sposet' not in axis for axis in block['axes'])
     assert block['axes'][0]['source_terms'][0]['source']['band_index'] == 11
     assert block['axes'][0]['source_terms'][0]['coefficient'] == pytest.approx(np.exp(.74j))
     channel = records['resolved']['channels']['u']
     assert [b['values'].shape for b in channel['blocks']] == [(2, 3, 3), (2, 1, 1)]
     assert [[a['local_index'] for a in b['axes']] for b in channel['blocks']] == [[7, 11, 3], [2]]
+    assert [[a['requested_sposet'] for a in b['axes']] for b in channel['blocks']] == [
+        ['first', 'second', 'second'], ['first'],
+    ]
+    assert [[a['requested_local_index'] for a in b['axes']] for b in channel['blocks']] == [
+        [0, 0, 1], [1],
+    ]
     np.testing.assert_array_equal(channel['kpoint_cell'], np.diag([2., 3., 4.]))
     np.testing.assert_array_equal(block['axes'][0]['source_terms'][0]['cartesian_phase_shift'], [0., 0., 0.])
     np.testing.assert_array_equal(

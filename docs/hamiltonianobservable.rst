@@ -2983,7 +2983,12 @@ Unsupported or incomplete constructions are diagnosed.
 source file/dataset/band references, both real contributors, normalization
 domains and derivations, selected native indices, measured-axis roles, and a
 sparse contributor-to-axis transformation. Coefficients have real/imaginary
-columns; row offsets and contributor indices are zero-based. Raw coefficients
+columns. The ``matrix_axes/requested_sposets`` and
+``matrix_axes/requested_local_indices`` datasets identify the SPO names
+selected in the estimator input and their zero-based local axes, including
+rotated SPO aliases. The separate contributor entries identify the native
+functions used in construction. Row offsets and contributor indices are
+zero-based. Raw coefficients
 act on native values before the effective output factors; normalized
 coefficients act on individually normalized contributors and already include
 those output factors. Each matrix channel stores its absolute ``basis_manifest``

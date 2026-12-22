@@ -68,7 +68,8 @@ def read_estimator_instances(path, *, estimator_type=None, name=None, legacy_typ
 def _read_manifest_tree(group):
     """Retain vector strings and typed metadata without joining axis labels."""
     import h5py
-    vectors = {'sposets', 'roles', 'normalization_domains', 'normalization_derivations', 'center_species'}
+    vectors = {'sposets', 'requested_sposets', 'roles', 'normalization_domains',
+               'normalization_derivations', 'center_species'}
     result = {}
     for key, value in group.items():
         if hasattr(value, 'items'):
@@ -94,6 +95,13 @@ def _density_manifest_axes(basis):
     phases = np.asarray(expansion.get('cartesian_phase_shifts', np.zeros((len(indices), 3))), dtype=float)
     if phases.shape != (len(indices), 3) or not np.isfinite(phases).all():
         raise ValueError('Invalid Cartesian phase shifts in density-matrix source expansion')
+    requested_sposets = table.get('requested_sposets')
+    requested_indices = table.get('requested_local_indices')
+    if requested_sposets is not None or requested_indices is not None:
+        count = len(table['local_indices'])
+        if (requested_sposets is None or len(requested_sposets) != count or
+                np.shape(requested_indices) != (count,)):
+            raise ValueError('Invalid requested SPO mapping in density-matrix manifest')
     axes = []
     for index, local_index in enumerate(table['local_indices']):
         terms = []
@@ -117,6 +125,9 @@ def _density_manifest_axes(basis):
                     normalization_domain=table['normalization_domains'][index],
                     normalization_derivation=table['normalization_derivations'][index],
                     effective_factor=float(table['effective_factors'][index]))
+        if requested_sposets is not None:
+            axis['requested_sposet'] = requested_sposets[index]
+            axis['requested_local_index'] = int(requested_indices[index])
         if bool(table.get('translation_sector_known', np.zeros(len(offsets) - 1))[index]):
             axis['kpoint'] = np.asarray(table['translation_sectors'][index])
             axis['kpoint_cell'] = np.asarray(table['translation_cells'][index]).reshape(3, 3)

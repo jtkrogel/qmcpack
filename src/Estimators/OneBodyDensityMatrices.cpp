@@ -1525,8 +1525,25 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
   for (std::size_t index = 0; index < bases_.size(); ++index)
   {
     file.push("basis_" + std::to_string(index), true);
-    obdm::writeBasisManifest(file, *bases_[index].construction, bases_[index].norms);
-    file.write(bases_[index].selected_native_axes, "selected_native_axes");
+    const auto& basis = bases_[index];
+    obdm::writeBasisManifest(file, *basis.construction, basis.norms);
+    file.write(basis.selected_native_axes, "selected_native_axes");
+    std::vector<std::string> requested_sposets;
+    std::vector<int> requested_local_indices;
+    const auto& component_offsets = basis.functions.component_offsets;
+    requested_sposets.reserve(component_offsets.back());
+    requested_local_indices.reserve(component_offsets.back());
+    for (std::size_t component = 0; component < basis.names.size(); ++component)
+    {
+      const int count = component_offsets[component + 1] - component_offsets[component];
+      requested_sposets.insert(requested_sposets.end(), count, basis.names[component]);
+      for (int local = 0; local < count; ++local)
+        requested_local_indices.push_back(local);
+    }
+    file.push("matrix_axes", true);
+    file.write(requested_sposets, "requested_sposets");
+    file.write(requested_local_indices, "requested_local_indices");
+    file.pop();
     file.pop();
   }
   file.pop();
