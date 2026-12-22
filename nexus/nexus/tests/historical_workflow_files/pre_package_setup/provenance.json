@@ -1,0 +1,36 @@
+{
+  "boundary": "setup",
+  "source_origins": {
+    "nexus_base": "/tmp/nexus-historical-preparation/sources/pre_package/nexus/lib/nexus_base.py",
+    "machines": "/tmp/nexus-historical-preparation/sources/pre_package/nexus/lib/machines.py",
+    "project_manager": "/tmp/nexus-historical-preparation/sources/pre_package/nexus/lib/project_manager.py",
+    "simulation": "/tmp/nexus-historical-preparation/sources/pre_package/nexus/lib/simulation.py"
+  },
+  "python": "3.10.12 (main, Dec  2 2026, 15:13:05) [GCC 11.4.0]",
+  "source_revision": "b87b5be77e782193b0b6d2b041c0b21100a9482d",
+  "layout": "legacy",
+  "flags": {
+    "setup": true,
+    "sent_files": true,
+    "submitted": false,
+    "finished": false,
+    "analyzed": false
+  },
+  "image": "runs/A/sim_A/sim.p",
+  "files": {
+    "runs/A/A.in": "b2d840d995955f279267fa0a8e90165537aed084d75682c41b751a77b077c7b0",
+    "runs/A/sim_A/input.p": "f122822e076e7aab1ce13d5a6beeedd37a4a8b750a61dacde8a153c5829373ae",
+    "runs/A/sim_A/sim.p": "cc084e910bc7dff91558b171caf425ec05f909d592e9baf498fffb25a27b7414"
+  },
+  "fixture_types_sha256": "a42a9df2e4d9e0dd1af3bc2514b3a3583b3ee9b1515da5a795d50edb664460da",
+  "worker_sha256": "18576e7bdf176c888fe17d1988061715516ea0221ef459f0736a4f84ec5230d8",
+  "dependencies": {
+    "numpy": "2.2.5",
+    "scipy": "1.15.3",
+    "h5py": "3.13.0",
+    "matplotlib": "3.10.3"
+  },
+  "generation_command": "python3 -B history_driver.py --boundary setup",
+  "relative_workflow_paths": true,
+  "state_files_rewritten": false
+}

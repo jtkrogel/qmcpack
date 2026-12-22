@@ -4738,6 +4738,72 @@ class Leonardo(Supercomputer):
 
 
 # Active
+# Riker at OLCF: shared CPU nodes.
+class Riker(Supercomputer):
+    """OLCF Riker CPU/shared-node Slurm execution.
+
+    Memory defaults to 1 GiB per requested CPU. Override it using existing
+    Job.sub_options, e.g. dict(memory='--mem=4G'). GPU support is deliberately
+    separate from this initial CPU definition; do not reuse Andes geometry.
+    """
+
+    name = 'riker'
+    requires_account = True
+    batch_capable = True
+
+    def pre_process_job(self, job):
+        if job.queue is None:
+            job.queue = 'batch'
+        if job.queue != 'batch' or job.gpus not in (None, 0):
+            raise ValueError('Riker CPU definition supports only the batch partition without GPUs')
+        for name in ('cores', 'nodes', 'threads', 'processes_per_node'):
+            value = job[name]
+            if value is not None and (not isinstance(value, int) or value <= 0):
+                raise ValueError(f'Riker {name} must be a positive integer')
+
+    def post_process_job(self, job):
+        job.run_options.add(
+            N=f'-N {job.nodes}',
+            n=f'-n {job.processes}',
+            c=f'-c {job.threads}',
+        )
+        if 'cpu_bind' not in job.run_options:
+            job.run_options.add(cpu_bind='--cpu-bind=cores')
+
+    def write_job_header(self, job):
+        if job.threads > self.cores_per_node or (job.processes_per_node is not None and job.processes_per_node * job.threads > self.cores_per_node):
+            raise ValueError('Riker process/thread request exceeds CPU node capacity')
+        c = '#!/bin/bash\n'
+        c += f'#SBATCH --job-name={job.name}\n'
+        c += f'#SBATCH --account={job.account}\n'
+        c += f'#SBATCH --partition={job.queue}\n'
+        c += f'#SBATCH --nodes={job.nodes}\n'
+        c += f'#SBATCH --ntasks={job.processes}\n'
+        if job.processes_per_node is not None:
+            c += f'#SBATCH --ntasks-per-node={job.processes_per_node}\n'
+        c += f'#SBATCH --cpus-per-task={job.threads}\n'
+        # Submission options are passed on the sbatch command line. Avoid
+        # introducing a conflicting header default when memory is explicit.
+        memory_options = ('--mem', '--mem-per-cpu', '--mem-per-gpu')
+        tokens = job.sub_options.write().split()
+        if not any(token == option or token.startswith(option + '=')
+                   for token in tokens for option in memory_options):
+            c += '#SBATCH --mem-per-cpu=1024M\n'
+        c += f'#SBATCH --time={job.sbatch_walltime()}\n'
+        c += f'#SBATCH --output={job.outfile}\n'
+        c += f'#SBATCH --error={job.errfile}\n'
+        if job.qos is not None:
+            c += f'#SBATCH --qos={job.qos}\n'
+        if job.reservation is not None:
+            c += f'#SBATCH --reservation={job.reservation}\n'
+        if job.email is not None:
+            c += f'#SBATCH --mail-user={job.email}\n'
+            c += '#SBATCH --mail-type=ALL\n'
+        c += '\ncd "$SLURM_SUBMIT_DIR"\n'
+        return c
+
+
+# Active
 # Andes at ORNL
 ## Added 19/03/2021 by A Zen
 class Andes(Supercomputer):
@@ -5367,6 +5433,7 @@ CadesMoab(     156,   2,    18,  128,  100, 'mpirun',     'qsub',   'qstat',    
 CadesSlurm(    156,   2,    18,  128,  100, 'mpirun',   'sbatch',  'squeue', 'scancel')
 Summit(       4608,   2,    21,  512,  100,  'jsrun',     'bsub',   'bjobs',   'bkill')
 Rhea(          512,   2,     8,  128, 1000,   'srun',   'sbatch',  'squeue', 'scancel')
+Riker(         128,   2,    64, 2267, 1000,   'srun',   'sbatch',  'squeue', 'scancel')
 Andes(         704,   2,    16,  256, 1000,   'srun',   'sbatch',  'squeue', 'scancel')
 Tomcat3(         8,   1,    64,  192, 1000, 'mpirun',   'sbatch',   'sacct', 'scancel')
 SuperMUC_NG(  6336,   1,    48,   96, 1000,'mpiexec',   'sbatch',   'sacct', 'scancel')

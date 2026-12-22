@@ -1,0 +1,148 @@
+{
+  "source_revision": "b87b5be77e782193b0b6d2b041c0b21100a9482d",
+  "layout": "legacy",
+  "python": "3.10.12 (main, Dec  2 2026, 15:13:05) [GCC 11.4.0]",
+  "packages": {
+    "numpy": "2.2.5",
+    "scipy": "1.15.3",
+    "h5py": "3.13.0",
+    "matplotlib": "3.10.3",
+    "pytest": "9.0.3",
+    "pytest-order": "1.4.0"
+  },
+  "generator_sha256": "0039b1c4b4c7309f8f893a8a784bcf4c85ff143b1195deaa61c152d5cead40a8",
+  "source_origins": {
+    "nexus_base": "/tmp/nexus-historical-preparation/sources/pre_package/nexus/lib/nexus_base.py",
+    "pwscf": "/tmp/nexus-historical-preparation/sources/pre_package/nexus/lib/pwscf.py",
+    "pwscf_input": "/tmp/nexus-historical-preparation/sources/pre_package/nexus/lib/pwscf_input.py",
+    "machines": "/tmp/nexus-historical-preparation/sources/pre_package/nexus/lib/machines.py",
+    "pwscf_analyzer": "/tmp/nexus-historical-preparation/sources/pre_package/nexus/lib/pwscf_analyzer.py"
+  },
+  "scientific_executable_invoked": false,
+  "state_files_rewritten": false,
+  "fixture_kind": "genuine_old_analyzer_of_existing_recorded_relaxation",
+  "analyzer_image": "results/relax/sim_relax/analyzer.p",
+  "expected": {
+    "elem": [
+      "C",
+      "C",
+      "C",
+      "C",
+      "C",
+      "C",
+      "C",
+      "C",
+      "C",
+      "C",
+      "C",
+      "C",
+      "C",
+      "C",
+      "C"
+    ],
+    "pos_bohr": [
+      [
+        -0.089936864,
+        -0.089936864,
+        -0.089936864
+      ],
+      [
+        3.463098014,
+        3.463098014,
+        -0.089936864
+      ],
+      [
+        5.05974172,
+        5.05974172,
+        1.700773468
+      ],
+      [
+        -0.089936864,
+        3.463098014,
+        3.463098014
+      ],
+      [
+        1.700773468,
+        5.05974172,
+        5.05974172
+      ],
+      [
+        3.370149845,
+        6.749333595,
+        3.370149835
+      ],
+      [
+        5.05974172,
+        8.418709962,
+        5.05974172
+      ],
+      [
+        3.463098014,
+        -0.089936864,
+        3.463098014
+      ],
+      [
+        5.05974172,
+        1.700773468,
+        5.05974172
+      ],
+      [
+        6.749333595,
+        3.370149845,
+        3.370149845
+      ],
+      [
+        8.418709962,
+        5.05974172,
+        5.05974172
+      ],
+      [
+        3.370149845,
+        3.370149845,
+        6.749333595
+      ],
+      [
+        5.05974172,
+        5.05974172,
+        8.418709962
+      ],
+      [
+        6.749333595,
+        6.749333595,
+        6.749333595
+      ],
+      [
+        8.43290286,
+        8.43290286,
+        8.43290286
+      ]
+    ],
+    "axes_bohr": [
+      [
+        6.74632229,
+        6.74632229,
+        0.0
+      ],
+      [
+        -0.0,
+        6.74632229,
+        6.74632229
+      ],
+      [
+        6.74632229,
+        -0.0,
+        6.74632229
+      ]
+    ],
+    "energy_Ry": -168.41267772,
+    "relaxation_steps": 4
+  },
+  "recorded_input_sha256": "fbc18fd1808335d0a88aaa6e600686a9f7d4e176df96988281c23dbb94d3ab5c",
+  "recorded_output_sha256": "4d02b5da8f23b12f4e83d0be85385393145c9d3de42b5ca5df2efe35fb414b25",
+  "files": {
+    "relax/relax.in": "fbc18fd1808335d0a88aaa6e600686a9f7d4e176df96988281c23dbb94d3ab5c",
+    "relax/relax.out": "4d02b5da8f23b12f4e83d0be85385393145c9d3de42b5ca5df2efe35fb414b25",
+    "relax/relax.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "results/relax/sim_relax/analyzer.p": "c84cbc4507b9b5e0599d2e8451bec0e1b27d9c1b74844fa085fbe12097db29ab"
+  }
+}

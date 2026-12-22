@@ -1,0 +1,46 @@
+{
+  "revision": "b87b5be77e782193b0b6d2b041c0b21100a9482d",
+  "python": "3.12.11 | packaged by conda-forge | (main, Jun  4 2025, 14:45:31) [GCC 13.3.0]",
+  "source_origins": {
+    "nexus": "/lustre/orion/mat151/scratch/jtkrogel/nexus_workflow_testing/sources/historical-0b1cfc25e937/pre_package/nexus/lib/nexus.py",
+    "machines": "/lustre/orion/mat151/scratch/jtkrogel/nexus_workflow_testing/sources/historical-0b1cfc25e937/pre_package/nexus/lib/machines.py",
+    "simulation": "/lustre/orion/mat151/scratch/jtkrogel/nexus_workflow_testing/sources/historical-0b1cfc25e937/pre_package/nexus/lib/simulation.py",
+    "project_manager": "/lustre/orion/mat151/scratch/jtkrogel/nexus_workflow_testing/sources/historical-0b1cfc25e937/pre_package/nexus/lib/project_manager.py"
+  },
+  "boundary": "finished_output_retrieved_before_analysis",
+  "scientific_executable_invoked": true,
+  "state_files_rewritten": false,
+  "scheduler_id": 241972,
+  "energy_Ry": -20.29445473,
+  "flags": {
+    "setup": true,
+    "sent_files": true,
+    "submitted": true,
+    "finished": true,
+    "got_output": true,
+    "analyzed": false,
+    "failed": false
+  },
+  "binary_sha256": "3090c0720a1294b09b018375cf96781fc8199b97258a748ec5037087d4c7bbea",
+  "state_files": {
+    "runs/diamond/scf/sim_scf/sim.p": {
+      "sha256": "5ccf16e61b81949bf135ed0c7ed2333c899254cf4dc2df02207ee2a076271833",
+      "bytes": 835
+    },
+    "runs/diamond/scf/sim_scf/input.p": {
+      "sha256": "4efc77e449d94013a8634249ccb6bf99b6d7d0030db415508f442536e0d3c893",
+      "bytes": 946
+    }
+  },
+  "fixture_kind": "genuine_old_native_QE_finished_state",
+  "files": {
+    "runs/diamond/scf/scf.in": "e1697cf7ab519531d194175d485442722a1a76461a4ac9bc6417e0af8ce37da5",
+    "runs/diamond/scf/scf.out": "6b2b2cab10357cafd0d7c430600d6471a9e7dc4c5d86234b00d332608810f17b",
+    "runs/diamond/scf/scf.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "runs/diamond/scf/pwscf_output/pwscf.save/data-file-schema.xml": "404f2d4526e55817a8bf9fe3d8c646d15956ded0c59a1b29947ec5b17222575f",
+    "runs/diamond/scf/pwscf_output/pwscf.save/charge-density.hdf5": "804321bd958282de7a6177538cd3acc6c1868c1b0872e6e7ea5bd702faabce1b",
+    "runs/diamond/scf/sim_scf/sim.p": "5ccf16e61b81949bf135ed0c7ed2333c899254cf4dc2df02207ee2a076271833",
+    "runs/diamond/scf/sim_scf/input.p": "4efc77e449d94013a8634249ccb6bf99b6d7d0030db415508f442536e0d3c893"
+  },
+  "original_case": "/lustre/orion/mat151/scratch/jtkrogel/nexus_workflow_testing/scientific_cases/historical-20261221T234345Z-c6a677"
+}

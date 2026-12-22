@@ -1035,6 +1035,12 @@ def test_job_run_command():
         ('amos'           , 'n2_t2'         ) : 'srun test.x',
         ('amos'           , 'n2_t2_e'       ) : 'srun test.x',
         ('amos'           , 'n2_t2_p2'      ) : 'srun test.x',
+        ('riker'          , 'n1'            ) : 'srun -N 1 -c 1 --cpu-bind=cores -n 128 test.x',
+        ('riker'          , 'n1_p1'         ) : 'srun -N 1 -c 1 --cpu-bind=cores -n 1 test.x',
+        ('riker'          , 'n2'            ) : 'srun -N 2 -c 1 --cpu-bind=cores -n 256 test.x',
+        ('riker'          , 'n2_t2'         ) : 'srun -N 2 -c 2 --cpu-bind=cores -n 128 test.x',
+        ('riker'          , 'n2_t2_e'       ) : 'srun -N 2 -c 2 --cpu-bind=cores -n 128 test.x',
+        ('riker'          , 'n2_t2_p2'      ) : 'srun -N 2 -c 2 --cpu-bind=cores -n 4 test.x',
         ('andes'          , 'n1'            ) : 'srun -N 1 -n 32 test.x',
         ('andes'          , 'n1_p1'         ) : 'srun -N 1 -n 1 test.x',
         ('andes'          , 'n2'            ) : 'srun -N 2 -n 64 test.x',
@@ -1515,6 +1521,24 @@ srun test.x''',
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 srun test.x''',
+        riker = '''#!/bin/bash
+#SBATCH --job-name=jobname
+#SBATCH --account=ABC123
+#SBATCH --partition=batch
+#SBATCH --nodes=2
+#SBATCH --ntasks=256
+#SBATCH --ntasks-per-node=128
+#SBATCH --cpus-per-task=1
+#SBATCH --mem-per-cpu=1024M
+#SBATCH --time=06:30:00
+#SBATCH --output=test.out
+#SBATCH --error=test.err
+
+cd "$SLURM_SUBMIT_DIR"
+
+export ENV_VAR=1
+export OMP_NUM_THREADS=1
+srun -N 2 -c 1 --cpu-bind=cores -n 256 test.x''',
         andes = '''#!/bin/bash
 #SBATCH --job-name jobname
 #SBATCH --account=ABC123

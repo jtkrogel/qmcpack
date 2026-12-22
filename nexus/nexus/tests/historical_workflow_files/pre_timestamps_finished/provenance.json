@@ -1,0 +1,46 @@
+{
+  "boundary": "finished",
+  "source_origins": {
+    "nexus.nexus_base": "/tmp/nexus-historical-preparation/sources/pre_timestamps/nexus/nexus/nexus_base.py",
+    "nexus.machines": "/tmp/nexus-historical-preparation/sources/pre_timestamps/nexus/nexus/machines.py",
+    "nexus.project_manager": "/tmp/nexus-historical-preparation/sources/pre_timestamps/nexus/nexus/project_manager.py",
+    "nexus.simulation": "/tmp/nexus-historical-preparation/sources/pre_timestamps/nexus/nexus/simulation.py"
+  },
+  "python": "3.10.12 (main, Dec  2 2026, 15:13:05) [GCC 11.4.0]",
+  "source_revision": "2cd56c56531ef4d0371331238a1b0dffa9bf16da",
+  "layout": "packaged",
+  "flags": {
+    "setup": true,
+    "sent_files": true,
+    "submitted": true,
+    "finished": true,
+    "analyzed": false
+  },
+  "image": "runs/A/sim_A/sim.p",
+  "files": {
+    "events.jsonl": "a7afbd443b5542cd87ea92d917c79b9c5b5d800a953820f630c957937e3eccba",
+    "runs/A/A.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "runs/A/A.result.json": "0668fdc5748cfdbce74af1d15f55993d91d75b77694305f7cf890e77714d6caf",
+    "runs/A/A.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "runs/A/A.in": "b2d840d995955f279267fa0a8e90165537aed084d75682c41b751a77b077c7b0",
+    "runs/A/sim_A/input.p": "f122822e076e7aab1ce13d5a6beeedd37a4a8b750a61dacde8a153c5829373ae",
+    "runs/A/sim_A/sim.p": "0f04c9840246d7fd701fbd2ca665d01180961fc6dff1178937fc02f5bc89cd06",
+    "results/runs/A/A.err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "results/runs/A/A.result.json": "0668fdc5748cfdbce74af1d15f55993d91d75b77694305f7cf890e77714d6caf",
+    "results/runs/A/A.out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "results/runs/A/A.in": "b2d840d995955f279267fa0a8e90165537aed084d75682c41b751a77b077c7b0",
+    "results/runs/A/sim_A/input.p": "f122822e076e7aab1ce13d5a6beeedd37a4a8b750a61dacde8a153c5829373ae",
+    "results/runs/A/sim_A/sim.p": "aa3edd85323dfcbdb6d96425d17c977d2d90966c63d1487d24452ea771b6b823"
+  },
+  "fixture_types_sha256": "a42a9df2e4d9e0dd1af3bc2514b3a3583b3ee9b1515da5a795d50edb664460da",
+  "worker_sha256": "18576e7bdf176c888fe17d1988061715516ea0221ef459f0736a4f84ec5230d8",
+  "dependencies": {
+    "numpy": "2.2.5",
+    "scipy": "1.15.3",
+    "h5py": "3.13.0",
+    "matplotlib": "3.10.3"
+  },
+  "generation_command": "python3 -B history_driver.py --boundary finished",
+  "relative_workflow_paths": true,
+  "state_files_rewritten": false
+}
