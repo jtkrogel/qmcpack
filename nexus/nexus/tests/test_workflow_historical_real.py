@@ -16,7 +16,15 @@ from . import create_pseudo_files, isolate_nexus_core
 FIXTURES = Path(__file__).with_name('historical_workflow_files') / 'pwscf_analyzers'
 
 
-@pytest.mark.parametrize('version', ['current'])
+@pytest.mark.parametrize('version', [
+    'current',
+    pytest.param('pre_package', marks=pytest.mark.xfail(
+        strict=True, raises=AttributeError,
+        reason='WF-BUG-017: old Pwscf analyzer fields are not migrated')),
+    pytest.param('pre_timestamps', marks=pytest.mark.xfail(
+        strict=True, raises=AttributeError,
+        reason='WF-BUG-018: removed obj_nexus type prevents loading real old caches')),
+])
 def test_historical_relaxation_cache_feeds_new_written_scf(tmp_path, version):
     @isolate_nexus_core
     def check(tmp_path):

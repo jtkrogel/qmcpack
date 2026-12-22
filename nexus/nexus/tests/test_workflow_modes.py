@@ -33,10 +33,73 @@ def test_direct_local_chain_uses_environment_and_presub_commands(workflow_contex
     assert read_starts(workflow_context) == Counter(A=1, B=1)
 
 
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason='WF-BUG-023: postsub is concatenated onto the application command')
+@pytest.mark.parametrize('direct', [False, True])
+def test_postsub_command_does_not_change_application_arguments(workflow_context, direct):
+    a = make_sim(workflow_context, 'A', 5)
+    a.job.local = direct
+    a.job.postsub = 'printf complete > postsub.marker'
+    run_project(workflow_context, [a])
+    assert a.completed() and not a.failed
+    assert json.loads(a.result_path().read_text())['value'] == 5
+    assert (Path(a.locdir)/'postsub.marker').read_text() == 'complete'
+    assert read_starts(workflow_context) == Counter(A=1)
 
 
+@pytest.mark.skip(reason='WF-BUG-024 excluded by user; outcomes remain subclass-owned')
+@pytest.mark.parametrize('direct', [False, True])
+def test_nonzero_launch_status_cannot_be_reported_success(workflow_context, monkeypatch, direct):
+    context = workflow_context
+    a = make_sim(context, 'A', 5)
+    a.job.local = direct
+    wrapper = context.root/'fails_after_valid_output.py'
+    wrapper.write_text('import subprocess,sys\n'
+                       'subprocess.run([sys.executable,*sys.argv[1:]],check=True)\n'
+                       'raise SystemExit(42)\n')
+    worker = Path(__file__).with_name('workflow_worker.py')
+    a.job.app_command = shlex.join([sys.executable, str(wrapper), str(worker),
+                                   a.infile, a.result_path().name])
+    observed = []
+    if direct:
+        import nexus.simulation as module
+        actual_popen = module.Popen
+        def observe_popen(*args, **kwargs):
+            process = actual_popen(*args, **kwargs)
+            communicate = process.communicate
+            def communicate_and_record(*args, **kwargs):
+                result = communicate(*args, **kwargs)
+                observed.append(process.returncode)
+                return result
+            process.communicate = communicate_and_record
+            return process
+        monkeypatch.setattr(module, 'Popen', observe_popen)
+    else:
+        determine = a.job.determine_end_status
+        def record_status(status):
+            observed.append(os.waitstatus_to_exitcode(status))
+            return determine(status)
+        a.job.determine_end_status = record_status
+    run_project(context, [a])
+    require_precondition(observed == [42], 'actual child return code was not observed')
+    require_precondition(json.loads(a.result_path().read_text())['value'] == 5,
+                         'controlled application must leave complete-looking valid output')
+    assert a.failed, 'A nonzero application launch was reported as successful'
+    assert a.finished
+    assert read_starts(context) == Counter(A=1)
 
 
+@pytest.mark.skip(reason='WF-BUG-022 setup-alone contract unresolved; generate-only deferral already exists')
+def test_setup_only_chain_does_not_require_completed_producer(workflow_context):
+    a = make_sim(workflow_context, 'A', 5)
+    b = make_sim(workflow_context, 'B', 3, [(a, 'value', 'artifact')])
+    nexus_config.stages = SimStage.setup
+    manager = run_project(workflow_context, [a, b])
+    assert not a.failed and not b.failed, 'Preparation requested an unavailable runtime result'
+    assert not manager.progressing_cascades
+    assert all(sim.setup and not sim.submitted for sim in (a, b))
+    assert not workflow_context.event_log.exists()
+    assert all((Path(sim.locdir)/sim.infile).is_file() for sim in (a, b))
 
 
 def test_finished_unanalyzed_producer_resumes_then_feeds_new_consumer(tmp_path):

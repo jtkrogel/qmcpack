@@ -34,7 +34,12 @@ def observed_job(request, monkeypatch):
         Machine.machines.pop(machine.name)
 
 
-@pytest.mark.parametrize('observed_job', ['flux'], indirect=True)
+@pytest.mark.parametrize('observed_job', [
+    *[pytest.param(backend, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+        reason='WF-BUG-003: failed queue observations erase active jobs in classic scheduler adapters'))
+      for backend in ('qstat', 'qstata', 'llq', 'bjobs', 'sacct')],
+    'flux',
+], indirect=True)
 @pytest.mark.parametrize('returncode', [1, 127])
 def test_query_failure_preserves_active_job_across_adapters(observed_job, monkeypatch, returncode):
     backend, machine, job = observed_job

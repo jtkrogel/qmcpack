@@ -41,7 +41,14 @@ def finish_and_validate(root,manifest,drivers,copy=False):
     return expected
 
 
-@pytest.mark.parametrize('boundary',['input_write', 'input_image_write', 'analyzer_image_write', 'before_submit', 'analysis', 'analysis_committed', 'incorporation'])
+@pytest.mark.parametrize('boundary',[
+    'input_write', 'input_image_write', 'analyzer_image_write',
+    pytest.param('sim_image_write', marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+        reason='WF-BUG-001: interrupted serialization leaves an unreadable simulation image')),
+    pytest.param('copy', marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+        reason='WF-BUG-012: interrupted file copy is reused as its own input source')),
+    'before_submit','analysis','analysis_committed','incorporation',
+])
 def test_kill_resume_preserves_results_and_application_count(tmp_path,boundary):
     reference=tmp_path/'reference'
     reference_manifest,_=manifest_for(reference,copy=boundary=='copy')
@@ -86,7 +93,11 @@ def test_repeated_kills_across_static_workflow_boundaries(tmp_path):
         stop_owned_processes(tmp_path,drivers)
 
 
-@pytest.mark.parametrize('boundary',['before_submit'])
+@pytest.mark.parametrize('boundary',[
+    'before_submit',
+    pytest.param('after_submit', marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+        reason='WF-BUG-011: accepted job identity is lost and current upstream resubmits it')),
+])
 def test_generic_slurm_submission_window_resumes(tmp_path,emulated_queue,boundary):
     manifest,spec=manifest_for(tmp_path,backend='generic_slurm')
     emulated_queue('configure',{'hold':True})

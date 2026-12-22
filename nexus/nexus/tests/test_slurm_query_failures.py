@@ -44,3 +44,21 @@ def test_successful_empty_query_can_report_departed_job(tracked_generic_job, mon
     machine.query_queue()
     assert request.finished
     assert request.internal_id in machine.finished
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason='WF-BUG-003: failed Slurm queries are treated as an empty successful queue')
+@pytest.mark.parametrize('returncode', [1, 127])
+def test_failed_query_does_not_finish_running_jobs(tracked_generic_job, monkeypatch, returncode):
+    machine, request = tracked_generic_job
+    monkeypatch.setattr('nexus.machines.execute',
+                        lambda command: ('', 'scheduler temporarily unavailable', returncode))
+    try:
+        machine.query_queue()
+    except (NexusError, RuntimeError, OSError):
+        # Either a diagnostic exception or a retry strategy is acceptable;
+        # loss of the running-job record on an invalid observation is not.
+        pass
+    assert not request.finished
+    assert request.internal_id in machine.running
+    assert request.system_id in machine.processes

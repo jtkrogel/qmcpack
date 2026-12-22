@@ -24,6 +24,20 @@ def test_nonterminal_queue_states_remain_tracked(tracked_generic_job, state, mea
     assert request.system_id in machine.processes
 
 
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason='WF-BUG-003: invalid query replaces the last valid queue observation')
+@pytest.mark.parametrize('invalid', [
+    '101 generic task\n',
+    '101 generic task testuser UNKNOWN 0:01 1 generic001\n',
+])
+def test_invalid_query_preserves_previous_observation(tracked_generic_job, invalid):
+    machine, request = tracked_generic_job
+    machine.query_queue(out='101 generic task testuser R 0:01 1 generic001\n')
+    previous = dict(machine.system_queue)
+    with pytest.raises((ValueError, RuntimeError)):
+        machine.query_queue(out=invalid)
+    assert dict(machine.system_queue) == previous
+    assert not request.finished and request.system_id in machine.processes
 
 
 @pytest.mark.parametrize('state', ['F', 'CA', 'TO', 'NF', 'OOM'])
@@ -61,7 +75,11 @@ def test_transient_terminal_queue_record_defers_outcome_to_simulation(
 
 
 @pytest.mark.parametrize('tracked_generic_job', ['sacct'], indirect=True)
-@pytest.mark.parametrize('step_first', [True])
+@pytest.mark.parametrize('step_first', [
+    True,
+    pytest.param(False, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+        reason='WF-BUG-020: a completed step overwrites its active parent accounting row')),
+])
 def test_accounting_step_completion_cannot_finish_running_parent(tracked_generic_job, step_first):
     machine, request = tracked_generic_job
     assert machine.queue_querier == 'sacct'

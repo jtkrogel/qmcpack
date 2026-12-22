@@ -9,9 +9,40 @@ from nexus.project_manager import ProjectManager
 from .test_workflow_dags import make_sim, read_starts, run_project, workflow_context
 
 
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason='WF-BUG-006: cycles are not validated before recursive cascade operations')
+@pytest.mark.parametrize('shape', ['self', 'rootless_cycle', 'reachable_cycle'])
+def test_cycles_are_rejected_before_progress(workflow_context, shape):
+    a = make_sim(workflow_context, 'A', 2)
+    b = make_sim(workflow_context, 'B', 3)
+    if shape == 'self':
+        a.depends(a, 'value')
+    elif shape == 'rootless_cycle':
+        a.depends(b, 'artifact')
+        b.depends(a, 'artifact')
+    else:
+        c = make_sim(workflow_context, 'C', 5, [(b, 'artifact')])
+        b.depends(a, 'value')
+        b.depends(c, 'artifact')
+    manager = ProjectManager()
+    manager.add_simulations()
+    error = None
+    try:
+        manager.init_cascades()
+    except Exception as caught:
+        error = caught
+    assert error is not None, 'Invalid cyclic workflow was silently accepted'
+    assert not isinstance(error, RecursionError), 'Graph validation overflowed Python recursion'
+    assert re.search(r'cycle|cyclic|self.?depend', str(error), re.I), str(error)
+    assert not workflow_context.machine.waiting
+    assert not workflow_context.event_log.exists()
 
 
-@pytest.mark.parametrize('call_style', ['no_arguments'])
+@pytest.mark.parametrize('call_style', [
+    'no_arguments',
+    *[pytest.param(style, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
+        reason='WF-BUG-007: explicit public run_project arguments must warn and include all created simulations'))
+      for style in ('subset_list', 'subset_positional', 'all_list', 'all_positional')],
+])
 def test_public_run_project_uses_all_created_simulations(workflow_context, call_style):
     import warnings
     from nexus import run_project as public_run_project

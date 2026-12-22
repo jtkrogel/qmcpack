@@ -218,3 +218,23 @@ def test_analyzer_selected_jastrow_passes_to_written_consumers(tmp_path):
                 for item in ElementTree.parse(destination).findall('.//jastrow//coefficients')}
         assert actual.keys()==expected.keys()
         for key in expected:np.testing.assert_allclose(actual[key],expected[key],rtol=1e-8,atol=1e-10)
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason='WF-BUG-014: unquoted charge-density link commands fail for paths with spaces')
+@isolate_nexus_core
+def test_pwscf_charge_density_paths_with_spaces(tmp_path):
+    configure(tmp_path)
+    create_pseudo_files(tmp_path,['C.BFD.upf'])
+    producer=pwscf('scf',path='source with spaces',calculation='scf')
+    source=Path(producer.locdir)/producer.input.control.outdir/'pwscf.save/charge-density.hdf5'
+    source.parent.mkdir(parents=True)
+    with h5py.File(source,'w') as data:data['test_density']=[17.0,23.0]
+    consumer=pwscf('nscf',path='consumer with spaces',calculation='nscf',sync_from_scf=False)
+    consumer.depends(producer,'charge_density')
+    consumer.create_directories()
+    consumer.get_dependencies()
+    target=Path(consumer.locdir)/consumer.input.control.outdir/'pwscf.save/charge-density.hdf5'
+    assert target.is_symlink(),'Dependency incorporation did not create the charge-density link'
+    assert target.resolve()==source.resolve()
+    with h5py.File(target,'r') as received:
+        np.testing.assert_array_equal(received['test_density'][...],[17.0,23.0])
