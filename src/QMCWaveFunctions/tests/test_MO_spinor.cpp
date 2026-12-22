@@ -9,6 +9,7 @@
 // File created by: Cody A. Melton, cmelton@sandia.gov, Sandia National Laboratories
 //////////////////////////////////////////////////////////////////////////////////////
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "Utilities/for_testing/Catch2Approx.h"
 
 #include "Message/Communicate.h"
@@ -411,12 +412,20 @@ void test_lcao_spinor_excited()
   auto& bb                      = *sposet_builder_ptr;
 
   // only pick up the last sposet
-  std::unique_ptr<SPOSet> spo;
+  xmlNodePtr spo_node = nullptr;
   processChildren(bnode, [&](const std::string& cname, const xmlNodePtr element) {
     if (cname == "sposet")
-      spo = bb.createSPOSet(element);
+      spo_node = element;
   });
+  REQUIRE(spo_node);
+  auto spo = bb.createSPOSet(spo_node);
   REQUIRE(spo);
+
+  xmlNodePtr occupation = xmlFirstElementChild(spo_node);
+  REQUIRE(occupation);
+  xmlNodeSetContent(occupation, BAD_CAST "-1 3");
+  CHECK_THROWS_WITH(bb.createSPOSet(spo_node),
+                    "LCAO: excited occupation index 3 is outside the available coefficient rows (1 to 2)");
 
   const int OrbitalSetSize = spo->getOrbitalSetSize();
   CHECK(OrbitalSetSize == 1);

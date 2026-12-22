@@ -124,8 +124,8 @@ bool LCAOSpinorBuilder::putFromH5(LCAOrbitalSet& up, LCAOrbitalSet& dn, xmlNodeP
   if (up.getBasisSetSize() == 0 || dn.getBasisSetSize() == 0)
     throw UniformCommunicateError("LCASpinorBuilder::loadMO  detected ZERO BasisSetSize");
 
-  bool success     = true;
   bool file_opened = true;
+  std::string occupation_error;
   std::vector<int> rows(up.getOrbitalSetSize());
   if (myComm.rank() == 0)
   {
@@ -174,11 +174,9 @@ bool LCAOSpinorBuilder::putFromH5(LCAOrbitalSet& up, LCAOrbitalSet& dn, xmlNodeP
       assert(upReal.rows() == dnReal.rows());
       assert(upReal.cols() == dnReal.cols());
 
-      Occ.resize(upReal.rows());
-      success = putOccupation(up, occ_ptr);
-
       try
       {
+        putOccupation(up, occ_ptr, upTemp.rows());
         rows = selectedCoefficientRows(up.getOrbitalSetSize(), upTemp.rows(), 0);
         for (std::size_t i = 0; i < rows.size(); ++i)
         {
@@ -186,9 +184,9 @@ bool LCAOSpinorBuilder::putFromH5(LCAOrbitalSet& up, LCAOrbitalSet& dn, xmlNodeP
           std::copy_n(dnTemp[rows[i]], dnTemp.cols(), (*dn.C)[i]);
         }
       }
-      catch (const UniformCommunicateError&)
+      catch (const UniformCommunicateError& error)
       {
-        success = false;
+        occupation_error = error.what();
       }
 
       hin.close();
@@ -199,9 +197,9 @@ bool LCAOSpinorBuilder::putFromH5(LCAOrbitalSet& up, LCAOrbitalSet& dn, xmlNodeP
   if (!file_opened)
     throw UniformCommunicateError("LCAOSpinorBuilder::putFromH5 missing or incorrect path to H5 file");
 
-  myComm.bcast(success);
-  if (!success)
-    throw UniformCommunicateError("LCAO spinor: the occupation does not select enough available coefficient rows");
+  myComm.bcast(occupation_error);
+  if (!occupation_error.empty())
+    throw UniformCommunicateError(occupation_error);
   myComm.bcast(rows.data(), rows.size());
   myComm.bcast(*up.C);
   myComm.bcast(*dn.C);
@@ -222,7 +220,7 @@ bool LCAOSpinorBuilder::putFromH5(LCAOrbitalSet& up, LCAOrbitalSet& dn, xmlNodeP
   throw UniformCommunicateError("LCAOSpinorBuilder::putFromH5 Must build with QMC_COMPLEX");
 #endif
 
-  return success;
+  return true;
 }
 
 } // namespace qmcplusplus

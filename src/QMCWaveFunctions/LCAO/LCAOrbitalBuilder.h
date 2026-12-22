@@ -106,7 +106,7 @@ protected:
                                 const OrbitalProvenance::Source& input) const;
   void attachBasisProvenance(LCAOrbitalSet& spo, const std::string& basis_name) const;
   bool loadMO(LCAOrbitalSet& spo, xmlNodePtr cur);
-  bool putOccupation(LCAOrbitalSet& spo, xmlNodePtr occ_ptr);
+  bool putOccupation(LCAOrbitalSet& spo, xmlNodePtr occ_ptr, int coefficient_rows = -1);
   bool putFromXML(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr);
   bool putFromH5(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr);
   bool putPBCFromH5(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr);

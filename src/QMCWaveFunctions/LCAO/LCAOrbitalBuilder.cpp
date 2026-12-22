@@ -1048,7 +1048,7 @@ bool LCAOrbitalBuilder::putPBCFromH5(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr)
 }
 
 
-bool LCAOrbitalBuilder::putOccupation(LCAOrbitalSet& spo, xmlNodePtr occ_ptr)
+bool LCAOrbitalBuilder::putOccupation(LCAOrbitalSet& spo, xmlNodePtr occ_ptr, int coefficient_rows)
 {
   //die??
   if (spo.getBasisSetSize() == 0)
@@ -1056,9 +1056,15 @@ bool LCAOrbitalBuilder::putOccupation(LCAOrbitalSet& spo, xmlNodePtr occ_ptr)
     APP_ABORT("LCAOrbitalBuilder::putOccupation detected ZERO BasisSetSize");
     return false;
   }
-  Occ.resize(std::max(spo.getBasisSetSize(), spo.getOrbitalSetSize()));
+  const int occupied = spo.getOrbitalSetSize();
+  if (coefficient_rows < 0)
+    coefficient_rows = std::max(spo.getBasisSetSize(), occupied);
+  if (coefficient_rows < occupied)
+    throw UniformCommunicateError("LCAO: fewer coefficient rows than requested orbitals");
+
+  Occ.resize(coefficient_rows);
   Occ = 0.0;
-  for (int i = 0; i < spo.getOrbitalSetSize(); i++)
+  for (int i = 0; i < occupied; i++)
     Occ[i] = 1.0;
   std::vector<int> occ_in;
   std::string occ_mode("table");
@@ -1076,12 +1082,14 @@ bool LCAOrbitalBuilder::putOccupation(LCAOrbitalSet& spo, xmlNodePtr occ_ptr)
   if (occ_mode == "excited")
   {
     putContent(occ_in, occ_ptr);
-    for (int k = 0; k < occ_in.size(); k++)
+    for (int orbital : occ_in)
     {
-      if (occ_in[k] < 0) //remove this, -1 is to adjust the base
-        Occ[-occ_in[k] - 1] = 0.0;
-      else
-        Occ[occ_in[k] - 1] = 1.0;
+      if (orbital == 0 || orbital < -coefficient_rows || orbital > coefficient_rows)
+        throw UniformCommunicateError("LCAO: excited occupation index " + std::to_string(orbital) +
+                                      " is outside the available coefficient rows (1 to " +
+                                      std::to_string(coefficient_rows) + ")");
+      // Negative indices remove an orbital; positive indices add one.
+      Occ[std::abs(orbital) - 1] = orbital > 0 ? 1.0 : 0.0;
     }
   }
   else if (occ_mode == "table")
