@@ -9,8 +9,7 @@ from nexus.project_manager import ProjectManager
 from .test_workflow_dags import make_sim, read_starts, run_project, workflow_context
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='WF-BUG-006: cycles are not validated before recursive cascade operations')
-@pytest.mark.parametrize('shape', ['self', 'rootless_cycle', 'reachable_cycle'])
+@pytest.mark.parametrize('shape', ['self', 'rootless_cycle', 'reachable_cycle', 'disconnected_cycle'])
 def test_cycles_are_rejected_before_progress(workflow_context, shape):
     a = make_sim(workflow_context, 'A', 2)
     b = make_sim(workflow_context, 'B', 3)
@@ -19,6 +18,10 @@ def test_cycles_are_rejected_before_progress(workflow_context, shape):
     elif shape == 'rootless_cycle':
         a.depends(b, 'artifact')
         b.depends(a, 'artifact')
+    elif shape == 'disconnected_cycle':
+        a.depends(b, 'artifact')
+        b.depends(a, 'artifact')
+        make_sim(workflow_context, 'independent', 11)
     else:
         c = make_sim(workflow_context, 'C', 5, [(b, 'artifact')])
         b.depends(a, 'value')
@@ -76,3 +79,18 @@ def test_downstream_input_exception_is_attributed_to_its_node(workflow_context, 
     assert b.failed, 'The failing downstream node was not marked failed'
     assert not a.failed, 'A healthy completed ancestor inherited its consumer error'
     assert read_starts(workflow_context) == {'A': 1, 'independent': 1}
+
+
+def test_cycle_in_unlisted_descendants_is_rejected(workflow_context):
+    a = make_sim(workflow_context, 'root', 2)
+    b = make_sim(workflow_context, 'B', 3, [(a, 'artifact')])
+    c = make_sim(workflow_context, 'C', 5, [(b, 'artifact')])
+    b.depends(c, 'artifact')
+    manager = ProjectManager()
+    manager.add_simulations(a)
+    from nexus.developer import NexusError
+    with pytest.raises(NexusError, match='Cyclic simulation dependencies') as error:
+        manager.init_cascades()
+    assert 'B' in str(error.value) and 'C' in str(error.value)
+    assert not workflow_context.event_log.exists()
+    assert not workflow_context.machine.waiting
