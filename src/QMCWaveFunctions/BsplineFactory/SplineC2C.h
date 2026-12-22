@@ -120,6 +120,7 @@ public:
 
   virtual std::string getClassName() const override { return "SplineC2C"; }
   bool isParticleContextIndependent() const override { return true; }
+  const MultiBsplineBase<ST>& getCoefficientTable() const { return *SplineInst; }
   virtual std::string getKeyword() const override { return "SplineC2C"; }
   virtual bool isOMPoffload() const override { return bool(offload_mapper_); }
 

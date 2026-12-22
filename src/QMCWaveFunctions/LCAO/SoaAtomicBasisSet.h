@@ -80,6 +80,8 @@ public:
     //  Rnl[nl]->resetParameters(active);
   }
 
+  const auto& getPeriodicImageCounts() const { return PBCImages; }
+
   // Exact localized Gaussian source functions, before radial interpolation,
   // truncation or periodic image sums. The remaining construction is recorded
   // separately; these records never assert an all-space norm for a Bloch sum.

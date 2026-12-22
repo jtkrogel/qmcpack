@@ -3,6 +3,21 @@
 // See LICENSE file in top directory for details.
 // Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
+#include "OneBodyDensityMatrixSourceNormalization.h"
+#include "QMCWaveFunctions/RotatedSPOs.h"
+#ifdef QMC_COMPLEX
+#include "QMCWaveFunctions/SpinorSet.h"
+#endif
+#include "spline2/MultiBspline.hpp"
+#include "spline2/MultiBsplineOffloadMapper.hpp"
+#ifdef HAVE_MPI
+#include "spline2/MultiBsplineMPIShared.hpp"
+#endif
+#ifdef QMC_COMPLEX
+#include "QMCWaveFunctions/BsplineFactory/SplineC2C.h"
+#else
+#include "QMCWaveFunctions/BsplineFactory/SplineR2R.h"
+#endif
 #include <catch2/catch_test_macros.hpp>
 #include "EstimatorBenchmark.h"
 #include "Concurrency/OpenMP.h"
@@ -1718,3 +1733,202 @@ TEST_CASE("1RDM pure density initialization is bounded and requires positive sup
   CHECK(*calls==129);
 }
 }
+
+namespace qmcplusplus
+{
+TEST_CASE("1RDM source norm consumer respects the established domain and never evaluates a fallback", "[estimators][obdm_source_normalization]")
+{
+  const auto lattice = densityCell(2.);
+  auto count = std::make_shared<size_t>(0);
+  auto native = std::make_unique<CountedLocalizedSPO>(
+      std::make_unique<DensityAnalyticSPO>("known",1,0,-1,DensityAnalyticSPO::Kind::constant),true,count);
+  auto info = std::make_shared<OrbitalProvenance>();
+  orbital_provenance::Function function;
+  function.sposet="known"; function.local_index=0;
+  orbital_provenance::Cell frame;
+  for (int i=0;i<3;++i) for(int j=0;j<3;++j) frame[3*i+j]=lattice.R(i,j);
+  function.normalization={32.,orbital_provenance::NormDomain::simulation_cell,frame,"independent fixture source amplitude"};
+  info->functions.push_back(function);
+  native->setOrbitalProvenance(*info);
+  const auto norms=obdm_source::deriveNativeNormalization(*native,lattice);
+  REQUIRE(norms.size()==1);
+  CHECK(*norms[0].squared_norm==Approx(32.));
+  CHECK(norms[0].factor()==Approx(1/std::sqrt(32.)));
+  CHECK_THROWS_AS(obdm_source::deriveNativeNormalization(*native,densityCell(3.)),std::runtime_error);
+  CHECK(*count==0);
+  native->invalidateOrbitalProvenance();
+  CHECK_THROWS_AS(obdm_source::deriveNativeNormalization(*native,lattice),std::runtime_error);
+  CHECK(*count==0);
+}
+}
+
+namespace qmcplusplus
+{
+TEST_CASE("1RDM derives norms from current native spline coefficients", "[estimators][obdm_source_normalization]")
+{
+  const auto lattice=densityCell(2.);
+  Ugrid grid[3]{}; BCtype_d boundary[3]{};
+  for (int d=0;d<3;++d)
+  {
+    grid[d].start=0; grid[d].end=1; grid[d].num=4;
+    boundary[d].lCode=boundary[d].rCode=PERIODIC;
+  }
+  auto storage=std::make_unique<MultiBspline<double>>(grid,boundary,2);
+  auto& table=storage->getBlock(0);
+  std::fill_n(table.coefs,table.coefs_size,0.);
+  for (std::size_t i=0;i<table.coefs_size;i+=table.z_stride)
+  {
+    table.coefs[i]=2.; table.coefs[i+1]=-3.;
+  }
+#ifdef QMC_COMPLEX
+  SplineC2C<double> spline("current",1,lattice,std::move(storage));
+#else
+  SplineR2R<double> spline("current",2,lattice,std::move(storage));
+#endif
+  const auto norms=obdm_source::deriveNativeNormalization(spline,lattice);
+#ifdef QMC_COMPLEX
+  REQUIRE(norms.size()==1);
+  CHECK(*norms[0].squared_norm==Approx(104.));
+#else
+  REQUIRE(norms.size()==2);
+  CHECK(*norms[0].squared_norm==Approx(32.));
+  CHECK(*norms[1].squared_norm==Approx(72.));
+#endif
+  for (std::size_t i=0;i<table.coefs_size;i+=table.z_stride) table.coefs[i]=4.;
+  const auto changed=obdm_source::deriveNativeNormalization(spline,lattice);
+#ifdef QMC_COMPLEX
+  CHECK(*changed[0].squared_norm==Approx(200.));
+#else
+  CHECK(*changed[0].squared_norm==Approx(128.));
+#endif
+}
+}
+
+namespace qmcplusplus
+{
+TEST_CASE("1RDM Gaussian source metric follows current rotations composites and spinors", "[estimators][obdm_source_normalization]")
+{
+  for (bool interpolate : {false,true})
+  {
+    CAPTURE(interpolate);
+    Lattice lattice; lattice.R.diagonal(20.); lattice.BoxBConds=0; lattice.reset();
+    SimulationCell cell(lattice); ParticleSet ions(cell),electrons(cell);
+    ions.setName("ion0"); electrons.setName("e");
+    ions.getSpeciesSet().addSpecies("He"); ions.create({1}); electrons.create({1});
+    ions.R[0]={.23,.17,-.31}; ions.update();
+    const std::string xml="<tmp><basisset name='LCAOBSet' keyword='GTO' transform='"+
+      std::string(interpolate ? "yes" : "no")+"'><atomicBasisSet angular='spherical' elementType='He' "
+      "normalized='no' type='Gaussian'><grid type='log' ri='1e-6' rf='100' npts='1001'/>"
+      "<basisGroup rid='s1' n='1' l='0' type='Gaussian'><radfunc exponent='.7' contraction='1'/></basisGroup>"
+      "<basisGroup rid='s2' n='2' l='0' type='Gaussian'><radfunc exponent='.18' contraction='1'/></basisGroup>"
+      "</atomicBasisSet></basisset></tmp>";
+    Libxml2Document document; REQUIRE(document.parseFromString(xml));
+    LCAOrbitalBuilder builder(electrons,ions,*OHMMS::Controller,document.getRoot());
+    Libxml2Document selection; REQUIRE(selection.parseFromString("<sposet name='raw' size='2'/>"));
+    auto raw=builder.createSPOSetFromXML(selection.getRoot());
+    const auto identity=obdm_source::deriveNativeNormalization(*raw,lattice);
+    REQUIRE(identity.size()==2);
+    CHECK(*identity[0].squared_norm==Approx(1.)); CHECK(*identity[1].squared_norm==Approx(1.));
+    auto& source=dynamic_cast<LCAOrbitalSet&>(*raw);
+    auto measured=std::make_unique<LCAOrbitalSet>("measured",
+      std::unique_ptr<LCAOrbitalSet::basis_type>(source.myBasisSet->makeClone()),2,false,false);
+    // Independent normalized-s Gaussian overlap: (2 sqrt(a b)/(a+b))^(3/2).
+    const double overlap=std::pow(2*std::sqrt(.7*.18)/(.7+.18),1.5);
+    const double scale=3/std::sqrt(1-overlap*overlap);
+    using Value=QMCTraits::ValueType;
+#ifdef QMC_COMPLEX
+    const Value phase=std::polar(1.,.41);
+#else
+    const Value phase=-1.;
+#endif
+    (*measured->C)(0,0)=2.; (*measured->C)(0,1)=0.;
+    (*measured->C)(1,0)=-scale*overlap*phase; (*measured->C)(1,1)=scale*phase;
+    const auto before=obdm_source::deriveNativeNormalization(*measured,lattice);
+    const double tolerance=std::is_same_v<QMCTraits::RealType,float> ? 1e-5 : 2e-11;
+    REQUIRE(before.size()==2);
+    CHECK(*before[0].squared_norm==Approx(4.).epsilon(tolerance));
+    CHECK(*before[1].squared_norm==Approx(9.).epsilon(tolerance));
+    measured->storeParamsBeforeRotation();
+    SPOSet::ValueMatrix rotation(2,2);
+    rotation(0,0)=.6; rotation(0,1)=.8; rotation(1,0)=-.8; rotation(1,1)=.6;
+    measured->applyRotation(rotation,true);
+    auto rotated=std::make_unique<RotatedSPOs>("explicit_rotation",std::move(measured));
+    const auto current=obdm_source::deriveNativeNormalization(*rotated,lattice);
+    CHECK(*current[0].squared_norm==Approx(7.2).epsilon(tolerance));
+    CHECK(*current[1].squared_norm==Approx(5.8).epsilon(tolerance));
+    std::vector<std::unique_ptr<SPOSet>> pieces;
+    pieces.push_back(rotated->makeClone()); pieces.push_back(raw->makeClone());
+    CompositeSPOSet<Value> composite("ordered",std::move(pieces));
+    const auto concatenated=obdm_source::deriveNativeNormalization(composite,lattice);
+    REQUIRE(concatenated.size()==4);
+    for(int i=0;i<2;++i)
+    {
+      CHECK(*concatenated[i].squared_norm==Approx(*current[i].squared_norm).epsilon(tolerance));
+      CHECK(*concatenated[i+2].squared_norm==Approx(1.).epsilon(tolerance));
+    }
+#ifdef QMC_COMPLEX
+    auto down=rotated->Phi_->makeClone(); auto& down_lcao=dynamic_cast<LCAOrbitalSet&>(*down);
+    down_lcao.C=std::make_shared<LCAOrbitalSet::OffloadValueMatrix>(*down_lcao.C);
+    for (std::size_t i=0;i<down_lcao.C->size();++i) down_lcao.C->data()[i]*=.5;
+    SpinorSet spinor("whole",std::move(rotated),std::move(down));
+    const auto joint=obdm_source::deriveNativeNormalization(spinor,lattice);
+    REQUIRE(joint.size()==2);
+    CHECK(*joint[0].squared_norm==Approx(9.).epsilon(tolerance));
+    CHECK(*joint[1].squared_norm==Approx(7.25).epsilon(tolerance));
+#endif
+    auto periodic_cell=lattice; periodic_cell.BoxBConds=1; periodic_cell.reset();
+    CHECK_THROWS_AS(obdm_source::deriveNativeNormalization(*raw,periodic_cell),std::runtime_error);
+  }
+}
+}
+
+#ifdef HAVE_MPI
+namespace qmcplusplus
+{
+TEST_CASE("1RDM source metric covers all MPI shared spline blocks", "[estimators][obdm_source_normalization]")
+{
+  auto& world=*OHMMS::Controller;
+  if (world.size()!=2) SKIP("Requires exactly two shared-memory MPI ranks");
+  const auto lattice=densityCell(2.);
+  Ugrid grid[3]{}; BCtype_d boundary[3]{};
+  for (int d=0;d<3;++d)
+  {
+    grid[d].start=0; grid[d].end=1; grid[d].num=4;
+    boundary[d].lCode=boundary[d].rCode=PERIODIC;
+  }
+#ifdef QMC_COMPLEX
+  constexpr int components=2;
+#else
+  constexpr int components=1;
+#endif
+  constexpr int orbitals=9;
+  auto storage=std::make_unique<MultiBsplineMPIShared<double>>(grid,boundary,components*orbitals,
+      std::make_unique<Communicate>(world.split(1)),2);
+  const auto& offsets=storage->getBlockOffsets();
+  REQUIRE(storage->getNumBlocks()==2);
+  if (world.rank()==0)
+    for (std::size_t b=0;b<storage->getNumBlocks();++b)
+    {
+      auto& table=storage->getBlock(b);
+      std::fill_n(table.coefs,table.coefs_size,0.);
+      for (std::size_t point=0;point<table.coefs_size;point+=table.z_stride)
+        for (std::size_t slot=0;slot<offsets[b+1]-offsets[b];++slot)
+          table.coefs[point+slot]=offsets[b]+slot+1.;
+    }
+  world.barrier();
+#ifdef QMC_COMPLEX
+  SplineC2C<double> spline("blocked",orbitals,lattice,std::move(storage));
+#else
+  SplineR2R<double> spline("blocked",orbitals,lattice,std::move(storage));
+#endif
+  const auto norms=obdm_source::deriveNativeNormalization(spline,lattice);
+  REQUIRE(norms.size()==orbitals);
+  for (int orbital=0;orbital<orbitals;++orbital)
+  {
+    double expected=0;
+    for (int c=0;c<components;++c) expected+=std::pow(components*orbital+c+1.,2)*lattice.Volume;
+    CHECK(*norms[orbital].squared_norm==Approx(expected).epsilon(2e-12));
+  }
+}
+}
+#endif

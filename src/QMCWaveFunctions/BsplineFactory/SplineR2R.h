@@ -99,6 +99,7 @@ public:
   SplineR2R(const SplineR2R& in);
   virtual std::string getClassName() const override { return "SplineR2R"; }
   bool isParticleContextIndependent() const override { return true; }
+  const MultiBsplineBase<ST>& getCoefficientTable() const { return *SplineInst; }
   virtual std::string getKeyword() const override { return "SplineR2R"; }
   bool isRotationSupported() const override { return true; }
   virtual bool isOMPoffload() const override { return bool(offload_mapper_); }

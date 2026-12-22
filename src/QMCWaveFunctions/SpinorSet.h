@@ -30,6 +30,8 @@ public:
 
   std::shared_ptr<const OrbitalProvenance> getOrbitalProvenance() const override;
 
+  const SPOSet& getUpComponent() const { return *spo_up; }
+  const SPOSet& getDownComponent() const { return *spo_dn; }
   std::string getClassName() const override { return "SpinorSet"; }
   bool isOptimizable() const override { return spo_up->isOptimizable() || spo_dn->isOptimizable(); }
   bool isParticleContextIndependent() const override

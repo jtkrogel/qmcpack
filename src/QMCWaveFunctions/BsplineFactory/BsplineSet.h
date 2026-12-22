@@ -61,6 +61,7 @@ public:
   virtual std::string getKeyword() const = 0;
 
   auto& getHalfG() const { return HalfG; }
+  const Lattice& getPrimitiveLattice() const { return prim_lattice_; }
 
   inline void init_base(int n)
   {

@@ -156,6 +156,7 @@ struct SoaBasisSetBase
   // the responsibility of the owning orbital builder.
   virtual std::shared_ptr<const std::vector<gaussian_metric::AtomicFunction>> getSourceGaussianFunctions() const
   { return nullptr; }
+  virtual bool sourceGaussianIsUnperiodized() const { return false; }
 
   inline int getBasisSetSize() { return BasisSetSize; }
 

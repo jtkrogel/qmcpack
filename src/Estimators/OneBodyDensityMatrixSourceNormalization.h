@@ -1,0 +1,18 @@
+//////////////////////////////////////////////////////////////////////////////////////
+// This file is distributed under the University of Illinois/NCSA Open Source License.
+// See LICENSE file in top directory for details.
+// Copyright (c) 2026 QMCPACK developers.
+//////////////////////////////////////////////////////////////////////////////////////
+#ifndef QMCPLUSPLUS_ONE_BODY_DENSITY_MATRIX_SOURCE_NORMALIZATION_H
+#define QMCPLUSPLUS_ONE_BODY_DENSITY_MATRIX_SOURCE_NORMALIZATION_H
+#include "QMCWaveFunctions/SPOSet.h"
+namespace qmcplusplus::obdm_source
+{
+// Construction-derived norms associated with the supplied computational functions.
+// Gaussian records describe the analytic source before radial interpolation/cutoff.
+// A logical source-basis adapter must request norms after its reconstruction;
+// these records do not prescribe undoing a selected rotation or repairing a Gram matrix.
+std::vector<orbital_provenance::Normalization> deriveNativeNormalization(const SPOSet& functions,
+                                                                        const Lattice& lattice);
+}
+#endif

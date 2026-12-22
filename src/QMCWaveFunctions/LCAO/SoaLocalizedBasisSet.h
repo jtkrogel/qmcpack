@@ -55,6 +55,19 @@ public:
   // evaluation; the electron's identity/group is not an orbital argument.
   bool isParticleContextIndependent() const override { return true; }
 
+  bool sourceGaussianIsUnperiodized() const override
+  {
+    for (std::size_t center = 0; center < NumCenters; ++center)
+    {
+      const auto& atomic = LOBasisSet[ions_.getGroupID(center)];
+      if (!atomic) return false;
+      const auto& images = atomic->getPeriodicImageCounts();
+      for (int d = 0; d < 3; ++d)
+        if (images[d] != 0) return false;
+    }
+    return true;
+  }
+
   std::shared_ptr<const std::vector<gaussian_metric::AtomicFunction>> getSourceGaussianFunctions() const override
   {
     auto result = std::make_shared<std::vector<gaussian_metric::AtomicFunction>>(BasisSetSize);
