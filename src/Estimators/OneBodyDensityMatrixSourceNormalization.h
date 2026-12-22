@@ -8,8 +8,12 @@
 #include "QMCWaveFunctions/SPOSet.h"
 namespace qmcplusplus::obdm_source
 {
+// Validate known phase/frame construction errors independently of normalization
+// mode. Numerical norm replacement cannot repair the selected orbital identity.
+void validateNativeConstruction(const SPOSet& functions, const Lattice& lattice);
+
 // Construction-derived norms associated with the supplied computational functions.
-// Gaussian records describe the analytic source before radial interpolation/cutoff.
+// Gaussian records describe the analytic source before image truncation/radial interpolation/cutoff.
 // A logical source-basis adapter must request norms after its reconstruction;
 // these records do not prescribe undoing a selected rotation or repairing a Gram matrix.
 std::vector<orbital_provenance::Normalization> deriveNativeNormalization(const SPOSet& functions,

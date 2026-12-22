@@ -213,8 +213,7 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
   if ((input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::NUMERICAL ||
        input_.get_check_normalization()) && !lattice_.getExplicitlyDefined())
     throw UniformCommunicateError("OneBodyDensityMatrices: numerical normalization/check requires an explicitly defined cell");
-  if (input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::SOURCE || all_space_density_)
-    applySourceNormalization(comm);
+  applySourceNormalization(comm); // Known construction errors are invalid in numerical mode too.
   if (all_space_density_)
     for(auto& basis:bases_) basis.proposal_norms=basis.norms;
 
@@ -580,6 +579,9 @@ void OneBodyDensityMatrices::applySourceNormalization(Communicate* comm)
   {
     for (auto& basis : bases_)
     {
+      obdm_source::validateNativeConstruction(basis.functions,lattice_);
+      if (input_.get_normalization() != OneBodyDensityMatricesInput::Normalization::SOURCE && !all_space_density_)
+        continue;
       basis.source_normalizations = obdm_source::deriveNativeNormalization(basis.functions,lattice_);
       if (basis.source_normalizations.size() != basis.size())
         throw std::runtime_error("source norm count differs from basis size");

@@ -43,6 +43,7 @@ set(UTEST_INPUT_FILES ${ALIASED_FILES}
     ${qmcpack_SOURCE_DIR}/src/QMCWaveFunctions/tests/rot_multi_2det_Be_STO.wfnoj.xml)
 
 set(SRCS
+    test_PeriodicGaussianMetric.cpp
     test_OneBodyDensityMatrixSourceNorms.cpp
     test_SpinResolvedInput.cpp
     test_accumulator.cpp

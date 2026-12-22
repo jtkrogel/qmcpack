@@ -68,6 +68,23 @@ public:
     return true;
   }
 
+  std::shared_ptr<const std::vector<gaussian_metric::PeriodicImages>> getSourceGaussianPeriodicImages() const override
+  {
+    auto result = std::make_shared<std::vector<gaussian_metric::PeriodicImages>>();
+    std::vector<bool> visited(LOBasisSet.size(),false);
+    for (std::size_t center = 0; center < NumCenters; ++center)
+    {
+      const auto species = ions_.getGroupID(center);
+      if (!LOBasisSet[species]) return nullptr;
+      if (!visited[species])
+      {
+        result->push_back(LOBasisSet[species]->getSourceGaussianPeriodicImages());
+        visited[species] = true;
+      }
+    }
+    return result;
+  }
+
   std::shared_ptr<const std::vector<gaussian_metric::AtomicFunction>> getSourceGaussianFunctions() const override
   {
     auto result = std::make_shared<std::vector<gaussian_metric::AtomicFunction>>(BasisSetSize);

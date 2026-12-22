@@ -29,7 +29,7 @@
 
 namespace qmcplusplus
 {
-namespace gaussian_metric { struct AtomicFunction; }
+namespace gaussian_metric { struct AtomicFunction; struct PeriodicImages; }
 
 /** base class for a basis set
  *
@@ -157,6 +157,9 @@ struct SoaBasisSetBase
   virtual std::shared_ptr<const std::vector<gaussian_metric::AtomicFunction>> getSourceGaussianFunctions() const
   { return nullptr; }
   virtual bool sourceGaussianIsUnperiodized() const { return false; }
+  virtual std::shared_ptr<const std::vector<gaussian_metric::PeriodicImages>> getSourceGaussianPeriodicImages() const
+  { return nullptr; }
+
 
   inline int getBasisSetSize() { return BasisSetSize; }
 

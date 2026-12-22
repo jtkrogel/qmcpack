@@ -82,6 +82,29 @@ public:
 
   const auto& getPeriodicImageCounts() const { return PBCImages; }
 
+  gaussian_metric::PeriodicImages getSourceGaussianPeriodicImages() const
+  {
+    gaussian_metric::PeriodicImages result;
+    for (int d = 0; d < 3; ++d)
+    {
+      result.cartesian_k[d] = SuperTwist[d];
+      result.counts[d] = PBCImages[d];
+    }
+    const auto count = periodic_image_phase_factors_.size();
+    if (periodic_image_displacements_.size() != 3 * count)
+      throw std::runtime_error("Gaussian periodic construction: displacement and phase extents differ");
+    result.displacements.resize(count);
+    result.phases.resize(count);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      result.phases[i] = periodic_image_phase_factors_[i];
+      for (int d = 0; d < 3; ++d)
+        result.displacements[i][d] = periodic_image_displacements_(i,d);
+    }
+    return result;
+  }
+
+
   // Exact localized Gaussian source functions, before radial interpolation,
   // truncation or periodic image sums. The remaining construction is recorded
   // separately; these records never assert an all-space norm for a Bloch sum.

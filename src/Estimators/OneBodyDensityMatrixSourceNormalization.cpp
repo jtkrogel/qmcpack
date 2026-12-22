@@ -5,6 +5,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 #include "OneBodyDensityMatrixSourceNormalization.h"
 #include "OneBodyDensityMatrixSourceNorms.h"
+#include "PeriodicGaussianMetric.h"
 #include "QMCWaveFunctions/CompositeSPOSet.h"
 #include "QMCWaveFunctions/RotatedSPOs.h"
 #ifdef QMC_COMPLEX
@@ -68,6 +69,64 @@ void validateTiling(const Lattice& primitive, const Lattice& simulation)
         throw std::runtime_error("1RDM source normalization: spline cell is not commensurate with simulation cell");
   }
 }
+orbital_provenance::Position gaussianTwist(const LCAOrbitalSet::basis_type& basis, const Lattice& lattice)
+{
+  const auto data = basis.getSourceGaussianPeriodicImages();
+  if (!data || data->empty() || basis.sourceGaussianIsUnperiodized())
+    throw std::runtime_error("1RDM source normalization: periodic Gaussian image construction is unavailable");
+  const auto k = data->front().cartesian_k;
+  const double geometry_tolerance = std::max(1e-10,32.*std::numeric_limits<QMCTraits::RealType>::epsilon());
+  if (!orbital_provenance::finite(k))
+    throw std::runtime_error("1RDM source normalization: nonfinite Gaussian Cartesian twist");
+#ifndef QMC_COMPLEX
+  // Native real Gaussian evaluation does not apply the non-Gamma nearest-image
+  // correction. Do not claim that it represents the intended Bloch functions.
+  for (int i = 0; i < 3; ++i)
+  {
+    double angle = 0;
+    for (int d = 0; d < 3; ++d) angle += k[d]*lattice.R(i,d);
+    if (!orbital_provenance::finite(angle) || std::abs(std::remainder(angle,2*std::acos(-1.))) > 1e-10)
+      throw std::runtime_error("1RDM source normalization: native real non-Gamma Gaussian Bloch phases are unsupported");
+  }
+#endif
+  for (const auto& images : *data)
+  {
+    std::size_t expected = 1;
+    for (int d = 0; d < 3; ++d)
+    {
+      if (!orbital_provenance::finite(images.cartesian_k[d]) ||
+          std::abs(images.cartesian_k[d]-k[d]) > 1e-12 || images.counts[d] < 0 ||
+          std::size_t(images.counts[d])+1 > images.phases.size()/expected)
+        throw std::runtime_error("1RDM source normalization: inconsistent Gaussian image counts or species twists");
+      expected *= std::size_t(images.counts[d])+1;
+    }
+    if (expected != images.phases.size() || expected != images.displacements.size())
+      throw std::runtime_error("1RDM source normalization: Gaussian periodic table extent differs from image counts");
+    std::size_t index = 0;
+    for (int i = 0; i <= images.counts[0]; ++i)
+      for (int j = 0; j <= images.counts[1]; ++j)
+        for (int l = 0; l <= images.counts[2]; ++l, ++index)
+        {
+          const std::array<int,3> n{((i%2)*2-1)*((i+1)/2),
+                                    ((j%2)*2-1)*((j+1)/2),
+                                    ((l%2)*2-1)*((l+1)/2)};
+          double angle = 0;
+          for (int d = 0; d < 3; ++d)
+          {
+            const double translation = n[0]*lattice.R(0,d)+n[1]*lattice.R(1,d)+n[2]*lattice.R(2,d);
+            if (!orbital_provenance::finite(translation) || !orbital_provenance::finite(images.displacements[index][d]) ||
+                std::abs(images.displacements[index][d]-translation) > geometry_tolerance*std::max(1.,std::abs(translation)))
+              throw std::runtime_error("1RDM source normalization: Gaussian image frame differs from simulation cell");
+            angle += k[d]*translation;
+          }
+          const auto phase = images.phases[index];
+          if (!orbital_provenance::finite(angle) || !orbital_provenance::finite(phase.real()) || !orbital_provenance::finite(phase.imag()) ||
+              std::abs(phase-std::polar(1.,angle)) > geometry_tolerance)
+            throw std::runtime_error("1RDM source normalization: Gaussian image phases differ from positive Bloch convention");
+        }
+  }
+  return k;
+}
 template<class Spline>
 std::vector<Norm> splineNorms(const Spline& spline, const Lattice& lattice, int components)
 {
@@ -101,6 +160,29 @@ std::vector<Norm> splineNorms(const Spline& spline, const Lattice& lattice, int 
   return result;
 }
 } // namespace
+
+void validateNativeConstruction(const SPOSet& functions, const Lattice& lattice)
+{
+  if (const auto* composite = dynamic_cast<const CompositeSPOSet<QMCTraits::ValueType>*>(&functions))
+  {
+    for (const auto& component : composite->components) validateNativeConstruction(*component,lattice);
+    return;
+  }
+  if (const auto* rotated = dynamic_cast<const RotatedSPOs*>(&functions))
+    return validateNativeConstruction(*rotated->Phi_,lattice);
+#ifdef QMC_COMPLEX
+  if (const auto* spinor = dynamic_cast<const SpinorSet*>(&functions))
+  {
+    validateNativeConstruction(spinor->getUpComponent(),lattice);
+    validateNativeConstruction(spinor->getDownComponent(),lattice);
+    return;
+  }
+#endif
+  if (const auto* localized = dynamic_cast<const LCAOrbitalSet*>(&functions);
+      localized && typeid(functions)==typeid(LCAOrbitalSet) && periodic(lattice) && localized->myBasisSet &&
+      !localized->myBasisSet->sourceGaussianIsUnperiodized() && localized->myBasisSet->getSourceGaussianFunctions())
+    gaussianTwist(*localized->myBasisSet,lattice);
+}
 
 std::vector<Norm> deriveNativeNormalization(const SPOSet& functions, const Lattice& lattice)
 {
@@ -158,29 +240,37 @@ std::vector<Norm> deriveNativeNormalization(const SPOSet& functions, const Latti
 #endif
   if (const auto* localized = dynamic_cast<const LCAOrbitalSet*>(&functions); localized && typeid(functions)==typeid(LCAOrbitalSet))
   {
-    if (periodic(lattice) || !localized->myBasisSet || !localized->myBasisSet->sourceGaussianIsUnperiodized())
-      throw std::runtime_error("1RDM source normalization: a periodic Gaussian sum requires a periodic AO metric");
+    const bool pbc = periodic(lattice);
+    if (!localized->myBasisSet || (!pbc && !localized->myBasisSet->sourceGaussianIsUnperiodized()))
+      throw std::runtime_error("1RDM source normalization: Gaussian construction does not match the boundary domain");
     const auto atomic = localized->myBasisSet->getSourceGaussianFunctions();
     if (!atomic) throw std::runtime_error("1RDM source normalization: Gaussian AO construction is unavailable");
-    gaussian_metric::MolecularMetric metric(*atomic);
-    if (metric.size() != localized->getBasisSetSize())
-      throw std::runtime_error("1RDM source normalization: Gaussian AO metric extent differs from coefficient basis");
-    std::vector<Norm> result;
-    std::vector<QMCTraits::ValueType> coefficients(metric.size());
-    for (int orbital = 0; orbital < localized->getOrbitalSetSize(); ++orbital)
+    auto contract = [&](const auto& metric)
     {
-      double norm;
-      if (localized->isIdentity()) norm = metric(orbital,orbital);
-      else
+      if (metric.size() != localized->getBasisSetSize())
+        throw std::runtime_error("1RDM source normalization: Gaussian AO metric extent differs from coefficient basis");
+      std::vector<Norm> result;
+      std::vector<QMCTraits::ValueType> coefficients(metric.size());
+      for (int orbital = 0; orbital < localized->getOrbitalSetSize(); ++orbital)
       {
-        if (!localized->C || localized->C->rows() <= orbital || localized->C->cols() != metric.size())
-          throw std::runtime_error("1RDM source normalization: incomplete Gaussian MO coefficients");
-        for (std::size_t a = 0; a < metric.size(); ++a) coefficients[a] = (*localized->C)(orbital,a);
-        norm = metric.squaredNorm(coefficients);
+        double norm;
+        if (localized->isIdentity()) norm = std::real(metric(orbital,orbital));
+        else
+        {
+          if (!localized->C || localized->C->rows() <= orbital || localized->C->cols() != metric.size())
+            throw std::runtime_error("1RDM source normalization: incomplete Gaussian MO coefficients");
+          for (std::size_t a = 0; a < metric.size(); ++a) coefficients[a] = (*localized->C)(orbital,a);
+          norm = metric.squaredNorm(coefficients);
+        }
+        result.push_back({norm,pbc ? Domain::simulation_cell : Domain::all_space,pbc ? cellOf(lattice) : Cell{},
+          pbc ? "analytic source Bloch Gaussian C^dagger S_AO(k) C before native image truncation/radial interpolation/cutoff"
+              : "analytic Gaussian source AO metric C^dagger S_AO C before native radial interpolation/cutoff"});
       }
-      result.push_back({norm,Domain::all_space,{},
-          "analytic Gaussian source AO metric C^dagger S_AO C before native radial interpolation/cutoff"});
-    }
+      return result;
+    };
+    if (pbc)
+      return contract(PeriodicGaussianMetric(*atomic,cellOf(lattice),gaussianTwist(*localized->myBasisSet,lattice)));
+    auto result = contract(gaussian_metric::MolecularMetric(*atomic));
     return result;
   }
   throw std::runtime_error("1RDM source normalization unavailable for " + functions.getClassName());

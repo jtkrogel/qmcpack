@@ -20,6 +20,15 @@ struct Primitive
 {
   double exponent, coefficient; // coefficient after native primitive normalization
 };
+// Read-only snapshot of native periodic construction, separate from the
+// ideal source AO functions. Consumers validate the phase and lattice frame.
+struct PeriodicImages
+{
+  Position cartesian_k;
+  std::array<int, 3> counts;
+  std::vector<Position> displacements;
+  std::vector<std::complex<double>> phases;
+};
 struct AtomicFunction
 {
   Position center;

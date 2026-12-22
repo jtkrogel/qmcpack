@@ -2744,6 +2744,28 @@ or missing source normalization is diagnosed rather than silently replaced by
 numerical integration. Factors apply to both matrix arguments and the density
 proposal. A selected orbital rotation is retained.
 
+Gaussian source factors use the analytic AO overlap metric of the actual MO
+coefficients. In periodic cells this is the Bloch metric, including intercell
+AO overlaps with the positive Cartesian phase ``exp(+i*k*T)``. The estimator
+uses equivalent reduced lattice vectors and keeps source-center Bloch phases;
+equivalent cell bases leave the metric unchanged, while translating one AO
+retains the required Bloch phase in its metric elements. Image-overlap sums use bounded,
+empirical convergence checks, not spatial normalization quadrature.
+
+These Gaussian factors normalize the analytic source functions before native
+radial interpolation, cutoffs and finite image sums. Those approximations must
+be sufficiently converged for the intended accuracy. A source factor alone
+does not certify their error; use ``check_normalization`` to test the evaluated
+functions, or explicitly select numerical replacement when needed. The current
+native interpolated radial builder uses a hard-coded 1001-point logarithmic
+grid. An XML radial grid does not currently change that interpolation grid.
+Image phases and displacement frames are checked against the simulation cell.
+Missing or inconsistent construction information is rejected. Native real
+non-Gamma Gaussian construction is currently rejected because
+its nearest-image Bloch correction is not represented correctly; this estimator
+path does not change orbital evaluation. Numerical normalization does not
+bypass known image-phase or cell-frame errors.
+
 ``normalization=numerical`` explicitly requests finite-cell norm replacement.
 ``check_normalization=yes`` requests an independent check of the effective
 factors; its default is ``no``. Both numerical operations require an explicitly
