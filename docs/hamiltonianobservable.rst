@@ -2734,6 +2734,38 @@ normalization and packing convention are written as metadata. Analysis commands
 using a configured name can select it with ``check_stats.py -q sh_coeff,name``.
 
 
+Batched 1RDM orbital normalization
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``OneBodyDensityMatrices`` accepts ``normalization=source|numerical`` as a
+parameter; the default is ``source``. Construction information and coefficient
+metrics determine source factors without spatial norm integration. Unsupported
+or missing source normalization is diagnosed rather than silently replaced by
+numerical integration. Factors apply to both matrix arguments and the density
+proposal. A selected orbital rotation is retained.
+
+``normalization=numerical`` explicitly requests finite-cell norm replacement.
+``check_normalization=yes`` requests an independent check of the effective
+factors; its default is ``no``. Both numerical operations require an explicitly
+defined simulation cell. The numerical grid starts at ``normalization_points``
+(default 16 per axis), refines with noncommensurate sizes, and stops if the norms
+do not converge within ``normalization_tolerance`` (default ``1e-4``) or the work
+bound is reached. The grid bound is 511 points per axis and the work bound is
+100 million orbital-value contributions over all measured bases. Input starting
+grids larger than 255 are rejected. A requested check uses an additional grid
+with symmetric shifted points and stops on failure. These are empirical
+finite-cell convergence tests. For open boundaries they do not certify that
+omitted tails are negligible. The output records the effective factors, numerical
+norms when computed, grid size and observed error.
+
+``normalized`` and ``volume_normed`` are deprecated and will soon be removed.
+Supplying either emits a deprecation warning. Explicit ``normalization`` takes
+precedence, with an inconsistency warning when it contradicts ``normalized``.
+Without a new mode, ``normalized=no`` selects numerical replacement;
+``normalized=yes`` or omission selects source handling. ``volume_normed`` never
+imposes an independent scale. Periodic measurements use the full cell;
+deprecated scale cropping emits a warning and resolves to ``scale=1``.
+
 Batched estimator spin selection
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

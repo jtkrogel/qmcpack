@@ -10,12 +10,16 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include "string_utils.h"
+#include "Platforms/Host/OutputManager.h"
 #include "CPU/math.hpp"
 #include "EstimatorInput.h"
 #include "OneBodyDensityMatricesInput.h"
 
 namespace qmcplusplus
 {
+
+template bool InputSection::setIfInInput<qmcplusplus::OneBodyDensityMatricesInput::Normalization>(
+    qmcplusplus::OneBodyDensityMatricesInput::Normalization& var, const std::string& tag);
 
 template bool InputSection::setIfInInput<qmcplusplus::OneBodyDensityMatricesInput::Integrator>(
     qmcplusplus::OneBodyDensityMatricesInput::Integrator& var,
@@ -62,8 +66,20 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
   setIfInInput(name_, "name");
   explicit_spin_summed_ = setIfInInput(spin_summed_, "spin_summed");
   setIfInInput(use_drift_, "use_drift");
-  setIfInInput(normalized_, "normalized");
-  setIfInInput(volume_normalized_, "volume_normed");
+  const bool legacy_normalized = setIfInInput(normalized_, "normalized");
+  const bool legacy_volume = setIfInInput(volume_normalized_, "volume_normed");
+  const bool explicit_mode = setIfInInput(normalization_, "normalization");
+  if (!explicit_mode && legacy_normalized)
+    normalization_ = normalized_ ? Normalization::SOURCE : Normalization::NUMERICAL;
+  input_section_.recordEffective("normalization", normalization_);
+  setIfInInput(check_normalization_, "check_normalization");
+  setIfInInput(normalization_tolerance_, "normalization_tolerance");
+  if (legacy_normalized || legacy_volume)
+    app_warning() << "OneBodyDensityMatrices: normalized and volume_normed are deprecated and soon to be removed; "
+                  << "use normalization=source|numerical. volume_normed does not impose a scale.\n";
+  if (explicit_mode && legacy_normalized && normalized_ != (normalization_ == Normalization::SOURCE))
+    app_warning() << "OneBodyDensityMatrices: inconsistent legacy normalized value ignored in favor of normalization.\n";
+
   setIfInInput(rstats_, "rstats");
   setIfInInput(write_acceptance_ratio_, "acceptance_ratio");
   setIfInInput(integrator_, "integrator");
@@ -90,6 +106,15 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
     }
 }
 
+void OneBodyDensityMatricesInput::useFullPeriodicRegion()
+{
+  input_section_.recordEffective("requested_scale", scale_);
+  if (scale_ != 1)
+    app_warning() << "OneBodyDensityMatrices: scale cropping is deprecated and inconsistent with full-cell periodic measurement; using scale=1.\n";
+  scale_ = 1;
+  input_section_.recordEffective("scale", scale_);
+}
+
 void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::checkParticularValidity()
 {
   using namespace estimatorinput;
@@ -110,6 +135,14 @@ void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::checkParti
   for (const auto& name : {"points", "samples", "normalization_points"})
     if (has(name) && get<int>(name) <= 0)
       throw UniformCommunicateError(error_tag + name + " must be positive");
+  if (has("normalization_points") && get<int>("normalization_points") > 255)
+    throw UniformCommunicateError(error_tag + "normalization_points must not exceed 255 for bounded refinement");
+  if (has("normalization_tolerance"))
+  {
+    const Real tolerance = get<Real>("normalization_tolerance");
+    if (!qmcplusplus::isfinite(tolerance) || tolerance <= 0 || tolerance >= 1)
+      throw UniformCommunicateError(error_tag + "normalization_tolerance must be finite and in (0,1)");
+  }
   if (has("warmup") && get<int>("warmup") < 0)
     throw UniformCommunicateError(error_tag + "warmup must be nonnegative");
   if (has("timestep"))

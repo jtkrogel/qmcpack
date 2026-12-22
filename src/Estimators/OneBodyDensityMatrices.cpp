@@ -4,6 +4,7 @@
 // Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
 #include "OneBodyDensityMatrices.h"
+#include "OneBodyDensityMatrixSourceNormalization.h"
 #include "QMCWaveFunctions/TrialWaveFunction.h"
 #include "Numerics/MatrixOperators.h"
 #include "Concurrency/OpenMP.h"
@@ -108,6 +109,22 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
   // Check rank-varying configuration before any local validation can throw
   // while another rank is entering a reference broadcast.
   validateReferenceDefinition(particles, comm);
+  if (comm)
+  {
+    // Agree branch-controlling inputs before any rank enters source or numerical
+    // normalization collectives. This concerns live setup, not restart basis identity.
+    std::vector<Real> controls{Real(input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::NUMERICAL),
+      Real(input_.get_check_normalization()),Real(lattice_.getExplicitlyDefined()),
+      Real(input_.get_normalization_points()),input_.get_normalization_tolerance(),input_.get_scale()};
+    auto root_controls = controls;
+    comm->bcast(root_controls.data(),static_cast<int>(root_controls.size()));
+    int mismatch = controls != root_controls;
+    comm->allreduce(mismatch);
+    if (mismatch)
+      throw UniformCommunicateError("OneBodyDensityMatrices: normalization controls/cell definition differ across MPI ranks");
+  }
+  if (lattice_.BoxBConds[0] && lattice_.BoxBConds[1] && lattice_.BoxBConds[2])
+    input_.useFullPeriodicRegion();
   input_.resolveSpin(is_spinor_, "OneBodyDensityMatrices");
   if (particles.getTotalNum() <= 0 || species.size() != particles.groups() || !species.hasAttribute("membersize"))
     throw UniformCommunicateError("OneBodyDensityMatrices: inconsistent or empty particle species");
@@ -184,12 +201,15 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
       proposal_weights_[index] += Real(1) / active_species;
   }
   basis_size_ = bases_.front().size();
-  const Real norm = input_.get_volume_normalized() ? 1 / std::sqrt(volume_) : 1;
-  for (auto& basis : bases_)
-    basis.norms = norm;
+  if ((input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::NUMERICAL ||
+       input_.get_check_normalization()) && !lattice_.getExplicitlyDefined())
+    throw UniformCommunicateError("OneBodyDensityMatrices: numerical normalization/check requires an explicitly defined cell");
+  if (input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::SOURCE)
+    applySourceNormalization(comm);
+
   if (sampling_ == Sampling::METROPOLIS)
     initializeProposalContext(particles, comm);
-  if (!input_.get_normalized())
+  if (input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::NUMERICAL || input_.get_check_normalization())
   {
     if (proposal_context_)
       normalizeBasis(*proposal_context_, comm);
@@ -513,6 +533,28 @@ void OneBodyDensityMatrices::validateParticles(const ParticleSet& particles) con
   }
 }
 
+void OneBodyDensityMatrices::applySourceNormalization(Communicate* comm)
+{
+  std::string message;
+  int failed = 0;
+  try
+  {
+    for (auto& basis : bases_)
+    {
+      basis.source_normalizations = obdm_source::deriveNativeNormalization(basis.functions,lattice_);
+      if (basis.source_normalizations.size() != basis.size())
+        throw std::runtime_error("source norm count differs from basis size");
+      for (std::size_t i = 0; i < basis.size(); ++i)
+        basis.norms[i] = basis.source_normalizations[i].factor();
+    }
+  }
+  catch (const std::exception& error) { failed = 1; message = error.what(); }
+  if (comm) comm->allreduce(failed);
+  if (failed)
+    throw UniformCommunicateError("OneBodyDensityMatrices: source normalization failed: " +
+                                  (message.empty() ? "failure on another MPI rank" : message));
+}
+
 void OneBodyDensityMatrices::normalizeBasis(ParticleSet& particles, Communicate* comm)
 {
   if (!comm)
@@ -536,34 +578,75 @@ void OneBodyDensityMatrices::normalizeBasis(ParticleSet& particles, Communicate*
 
 void OneBodyDensityMatrices::normalizeBasisImpl(ParticleSet& particles)
 {
-  const size_t n = input_.get_normalization_points();
-  const size_t n2 = checkedProduct(n, n), count = checkedProduct(n2, n);
-  const Real dV = volume_ / count;
+  // Convergence is an empirical finite-cell check. It cannot prove that OBC
+  // tails outside this cell are negligible, nor replace missing basis identity.
+  constexpr std::size_t work_limit = 100000000;
+  std::size_t work = 0;
+  const Real tolerance = input_.get_normalization_tolerance();
   for (auto& basis : bases_)
   {
-    if (basis.representative < 0)
-      continue;
-    Vector<Real> sums(basis.size());
-    sums = 0;
-    for (size_t point = 0; point < count; ++point)
-    {
-      const Position u{Real(point / n2) + 0.5, Real((point / n) % n) + 0.5, Real(point % n) + 0.5};
-      const Position r = lattice_.toCart(u * (input_.get_scale() / n)) + rcorner_;
-      // Two orthogonal spin angles integrate |exp(is)u+exp(-is)d|^2 exactly
-      // with the normalized spin measure ds/(2*pi), cancelling interference.
-      const int spin_points = is_spinor_ ? 2 : 1;
-      for (int spin = 0; spin < spin_points; ++spin)
+    if (basis.representative < 0) continue;
+    const auto integrate = [&](std::size_t n, Real offset) {
+      if (n > 511)
+        throw UniformCommunicateError("OneBodyDensityMatrices: numerical normalization grid exceeds its bound");
+      const std::size_t n2 = checkedProduct(n,n), count = checkedProduct(n2,n);
+      const std::size_t terms = checkedProduct(basis.size(),is_spinor_ ? 2 : 1);
+      if (terms > work_limit || count > (work_limit-work)/terms)
+        throw UniformCommunicateError("OneBodyDensityMatrices: numerical norm work bound reached; lower normalization_points or revise the integration cell");
+      work += count*terms;
+      std::vector<long double> sum(basis.size(),0);
+      for (std::size_t point = 0; point < count; ++point)
       {
-        basis.evaluate(particles, r, spin * M_PI / 2, is_spinor_, false);
-        for (size_t b = 0; b < basis.size(); ++b)
-          sums[b] += std::norm(FullPrecValue(basis.values[b])) * dV / spin_points;
+        const Position u{Real(point/n2)+offset,Real((point/n)%n)+offset,Real(point%n)+offset};
+        const Position r = lattice_.toCart(u*(input_.get_scale()/n))+rcorner_;
+        const int spins = is_spinor_ ? 2 : 1;
+        for (int spin = 0; spin < spins; ++spin)
+        {
+          basis.evaluate(particles,r,spin*M_PI/2,is_spinor_,false);
+          for (std::size_t orbital = 0; orbital < basis.size(); ++orbital)
+            sum[orbital] += std::norm(FullPrecValue(basis.values[orbital]))*(volume_/count/spins);
+        }
       }
-    }
-    for (size_t b = 0; b < basis.size(); ++b)
+      std::vector<Real> result(sum.begin(),sum.end());
+      for (Real value : result)
+        if (!qmcplusplus::isfinite(value) || value <= 0)
+          throw UniformCommunicateError("OneBodyDensityMatrices: zero/nonfinite numerical orbital norm");
+      return result;
+    };
+    std::size_t n = input_.get_normalization_points();
+    auto previous = integrate(n,.5);
+    std::vector<Real> current;
+    Real error;
+    do
     {
-      if (!qmcplusplus::isfinite(sums[b]) || sums[b] <= 0)
-        throw UniformCommunicateError("OneBodyDensityMatrices: basis has zero/nonfinite measured norm");
-      basis.norms[b] = 1 / std::sqrt(sums[b]);
+      n = 2*n+1;
+      if (n > 511)
+        throw UniformCommunicateError("OneBodyDensityMatrices: numerical orbital norms did not converge within the grid bound");
+      current = integrate(n,.5);
+      error = 0;
+      for (std::size_t i = 0; i < basis.size(); ++i)
+        error = std::max(error,std::abs(current[i]/previous[i]-1));
+      previous = current;
+    } while (error > tolerance/2);
+    basis.numerical_squared_norms = current;
+    basis.normalization_grid = n;
+    basis.normalization_error = error;
+    if (input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::NUMERICAL)
+      for (std::size_t i = 0; i < basis.size(); ++i) basis.norms[i] = 1/std::sqrt(current[i]);
+    if (input_.get_check_normalization())
+    {
+      // Different grid size and offset from every replacement quadrature.
+      const std::size_t checking_grid = n <= 509 ? n+2 : n-2;
+      auto checked = integrate(checking_grid,Real(1)/3);
+      const auto partner = integrate(checking_grid,Real(2)/3);
+      for (std::size_t i = 0; i < basis.size(); ++i) checked[i] = (checked[i]+partner[i])/2;
+      for (std::size_t i = 0; i < basis.size(); ++i)
+      {
+        const Real deviation = std::abs(checked[i]*basis.norms[i]*basis.norms[i]-1);
+        basis.normalization_error = std::max(basis.normalization_error,deviation);
+        if (deviation > tolerance)
+          throw UniformCommunicateError("OneBodyDensityMatrices: requested orbital normalization check failed (finite-cell norm or omitted OBC tails)");
+      }
     }
   }
 }
@@ -935,7 +1018,7 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
   std::string convention = "adjoint: conj(phi(r_i))^T conj(Psi_i(x)/Psi) weight(x) phi(x)";
   std::string measure = is_spinor_ ? "d^3r ds/(2*pi) over measurement cell and spin circle" : "d^3r over measurement cell";
   std::string proposal = "q=(1-density_fraction)/V+density_fraction*sum_nonempty_species average_basis(abs(phi)^2)/number_nonempty_species";
-  std::string normalization = input_.get_normalized() ? "input promises normalized basis under specified measure" : "numerical midpoint normalization";
+  std::string normalization = input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::SOURCE ? "source/construction-derived normalization" : "converged finite-cell numerical normalization; OBC omitted tails are not certified";
   file.write(samples_, "sample_count");
   file.write(convention, "matrix_convention");
   file.write(measure, "integration_measure");
@@ -960,6 +1043,10 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
     h5desc_.back().set_dimensions(shape, input_.separateSpinChannels() ? data_offsets_[s] : 0);
     h5desc_.back().addProperty(basis.names, "basis_sposets", file);
     h5desc_.back().addProperty(basis.norms, "basis_factors", file);
+    h5desc_.back().addProperty(basis.normalization_grid, "normalization_grid", file);
+    h5desc_.back().addProperty(basis.normalization_error, "normalization_error", file);
+    if (!basis.numerical_squared_norms.empty())
+      h5desc_.back().addProperty(basis.numerical_squared_norms, "numerical_squared_norms", file);
   }
 }
 } // namespace qmcplusplus

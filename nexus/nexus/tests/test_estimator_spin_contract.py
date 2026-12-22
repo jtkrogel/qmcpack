@@ -62,3 +62,16 @@ def test_rdm_spin_sum_requires_shared_basis(selection):
                        density_matrix_basis(species='d', sposets='a')])
     with pytest.raises(ValueError, match='explicitly shared'):
         estimator.write()
+
+@pytest.mark.parametrize('mode', ['source','numerical'])
+@pytest.mark.parametrize('check', [False,True])
+def test_rdm_normalization_controls_round_trip(mode,check):
+    from ..xmlreader import XMLreader
+    options=dict(name='rdm',basis=['a','b'],normalization=mode,check_normalization=check,
+                 normalization_tolerance=1e-4,normalization_points=16)
+    output=onebodydensitymatrices(**options).write()
+    tree=XMLreader('',xml=output).obj
+    tree.condense()
+    assert onebodydensitymatrices(tree.estimator).write()==output
+    assert 'name="normalization"' in output
+    assert 'name="check_normalization"' in output

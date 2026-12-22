@@ -146,9 +146,34 @@ class DensityAnalyticSPO : public SPOSet
 {
 public:
   enum class Kind { fourier, constant, polynomial, spinor, compact, environment };
-  DensityAnalyticSPO(std::string name, int size, int axis, int group, Kind kind)
+  DensityAnalyticSPO(const Lattice& lattice, std::string name, int size, int axis, int group, Kind kind)
       : SPOSet(name, size), axis_(axis), group_(group), kind_(kind)
-  {}
+  {
+    OrbitalProvenance info;
+    orbital_provenance::Cell frame;
+    for(int i=0;i<3;++i) for(int j=0;j<3;++j) frame[3*i+j]=lattice.R(i,j);
+    const double length=lattice.R(axis,axis);
+    if (kind==Kind::polynomial || kind==Kind::compact || kind==Kind::environment)
+      REQUIRE(lattice.Volume==Approx(1.));
+    for(int b=0;b<size;++b)
+    {
+      double norm=lattice.Volume;
+      if(kind==Kind::spinor) norm*=1.16;
+#ifndef QMC_COMPLEX
+      if(kind==Kind::fourier && b>0)
+      {
+        const int frequency=(b+1)/2;
+        norm*=1+(b%2 ? 1. : -1.)*std::sin(2*frequency*length)/(2*frequency*length);
+      }
+#endif
+      orbital_provenance::Function f;
+      f.sposet=name; f.local_index=b; f.spinor=kind==Kind::spinor;
+      f.normalization={norm,orbital_provenance::NormDomain::simulation_cell,frame,
+                       "closed-form synthetic orbital integral over the fixture cell"};
+      info.functions.push_back(f);
+    }
+    setOrbitalProvenance(std::move(info));
+  }
   std::string getClassName() const override { return "DensityAnalyticSPO"; }
   bool isParticleContextIndependent() const override { return group_ == -1 && kind_ != Kind::environment; }
   std::unique_ptr<SPOSet> makeClone() const override { return std::make_unique<DensityAnalyticSPO>(*this); }
@@ -250,12 +275,18 @@ public:
   CountedLocalizedSPO(std::unique_ptr<SPOSet> inner, bool sharing, std::shared_ptr<size_t> calls)
       : SPOSet("counted_lcao", inner->getOrbitalSetSize()), inner_(std::move(inner)),
         sharing_(sharing), calls_(std::move(calls))
-  {}
+  {
+    if(auto info=inner_->getOrbitalProvenance()) setOrbitalProvenance(*info);
+  }
   std::string getClassName() const override { return "CountedLocalizedSPO"; }
   bool isParticleContextIndependent() const override
   { return sharing_ && inner_->isParticleContextIndependent(); }
   std::unique_ptr<SPOSet> makeClone() const override
-  { return std::make_unique<CountedLocalizedSPO>(inner_->makeClone(), sharing_, calls_); }
+  {
+    auto clone = std::make_unique<CountedLocalizedSPO>(inner_->makeClone(), sharing_, calls_);
+    if (auto info = getOrbitalProvenance()) clone->setOrbitalProvenance(*info);
+    return clone;
+  }
   void evaluateValue(const ParticleSet& particles, int p, ValueVector& values) override
   { ++*calls_; inner_->evaluateValue(particles, p, values); }
   void evaluateVGL(const ParticleSet& particles, int p, ValueVector& values,
@@ -272,6 +303,7 @@ Lattice densityCell(double length)
   Lattice lattice;
   lattice.BoxBConds = true;
   lattice.R.diagonal(length);
+  lattice.explicitly_defined=true;
   lattice.reset();
   return lattice;
 }
@@ -306,7 +338,7 @@ TEST_CASE("1RDM separate bases preserve adjoint Fourier moments and output shape
     densityParticles(particles, counts, names);
     SPOSet::SPOMap spos;
     for (int s = 0; s < 2; ++s)
-      spos.emplace(names[s], std::make_unique<DensityAnalyticSPO>(names[s], names[s] == "u" ? 2 : 3,
+      spos.emplace(names[s], std::make_unique<DensityAnalyticSPO>(lattice,names[s], names[s] == "u" ? 2 : 3,
                                                                names[s] == "u" ? 0 : 1, s, DensityAnalyticSPO::Kind::fourier));
     std::string xml = "<estimator type='OneBodyDensityMatrices' name='rdm'>";
     for (int s = 0; s < 2; ++s)
@@ -410,7 +442,7 @@ TEST_CASE("1RDM constant density samples use one warmup and a normalized measure
     ParticleSet particles(cell);
     densityParticles(particles, {1, 1}, {"u", "d"});
     SPOSet::SPOMap spos;
-    spos.emplace("constant", std::make_unique<DensityAnalyticSPO>("constant", 1, 0, -1, DensityAnalyticSPO::Kind::constant));
+    spos.emplace("constant", std::make_unique<DensityAnalyticSPO>(lattice,"constant", 1, 0, -1, DensityAnalyticSPO::Kind::constant));
     const auto xml = std::string("<estimator type='OneBodyDensityMatrices' name='rdm'>") +
         "<parameter name='basis'>constant</parameter><parameter name='integrator'>density</parameter>"
         "<parameter name='samples'>65</parameter><parameter name='warmup'>" + std::to_string(warmup) +
@@ -451,8 +483,8 @@ TEST_CASE("1RDM unequal basis mixture has consistent density and drift", "[estim
   ParticleSet particles(cell);
   densityParticles(particles, {1, 1}, {"u", "d"});
   SPOSet::SPOMap spos;
-  spos.emplace("up", std::make_unique<DensityAnalyticSPO>("up", 2, 0, 0, DensityAnalyticSPO::Kind::polynomial));
-  spos.emplace("down", std::make_unique<DensityAnalyticSPO>("down", 1, 0, 1, DensityAnalyticSPO::Kind::polynomial));
+  spos.emplace("up", std::make_unique<DensityAnalyticSPO>(lattice,"up", 2, 0, 0, DensityAnalyticSPO::Kind::polynomial));
+  spos.emplace("down", std::make_unique<DensityAnalyticSPO>(lattice,"down", 1, 0, 1, DensityAnalyticSPO::Kind::polynomial));
   Libxml2Document doc;
   REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='rdm'>"
     "<basis species='u' sposets='up'/><basis species='d' sposets='down'/>"
@@ -485,7 +517,7 @@ TEST_CASE("1RDM numerical spinor normalization integrates the spin circle", "[es
   particles.setSpinor(true);
   particles.spins[0] = 0.3;
   SPOSet::SPOMap spos;
-  spos.emplace("spinor", std::make_unique<DensityAnalyticSPO>("spinor", 1, 0, 0, DensityAnalyticSPO::Kind::spinor));
+  spos.emplace("spinor", std::make_unique<DensityAnalyticSPO>(lattice,"spinor", 1, 0, 0, DensityAnalyticSPO::Kind::spinor));
   Libxml2Document doc;
   REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='rdm'>"
     "<parameter name='basis'>spinor</parameter><parameter name='normalized'>no</parameter>"
@@ -517,7 +549,7 @@ TEST_CASE("1RDM shared context-dependent SPOs keep species representatives", "[e
   ParticleSet particles(cell);
   densityParticles(particles, {1, 1}, {"u", "d"});
   SPOSet::SPOMap spos;
-  spos.emplace("context", std::make_unique<DensityAnalyticSPO>("context", 2, 0, -2, DensityAnalyticSPO::Kind::polynomial));
+  spos.emplace("context", std::make_unique<DensityAnalyticSPO>(lattice,"context", 2, 0, -2, DensityAnalyticSPO::Kind::polynomial));
   REQUIRE_FALSE(spos.at("context")->isParticleContextIndependent());
   Libxml2Document doc;
   REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='rdm'>"
@@ -567,7 +599,7 @@ TEST_CASE("1RDM spinor contraction matches the analytic spin integral", "[estima
     particles.spins[0] = 0.3;
     particles.spins[1] = 1.7;
     SPOSet::SPOMap spos;
-    spos.emplace("spinor", std::make_unique<DensityAnalyticSPO>("spinor", 1, 0, 0, DensityAnalyticSPO::Kind::spinor));
+    spos.emplace("spinor", std::make_unique<DensityAnalyticSPO>(lattice,"spinor", 1, 0, 0, DensityAnalyticSPO::Kind::spinor));
     Libxml2Document doc;
     const auto xml = std::string("<estimator type='OneBodyDensityMatrices' name='rdm'>") +
         "<parameter name='basis'>spinor</parameter><parameter name='normalized'>no</parameter>"
@@ -613,7 +645,7 @@ TEST_CASE("1RDM numerical normalization initializes cloned distance tables", "[e
   particles.addTable(ions);
   const auto original = particles.R;
   SPOSet::SPOMap bases;
-  bases.emplace("constant", std::make_unique<DensityAnalyticSPO>("constant", 1, 0, -1,
+  bases.emplace("constant", std::make_unique<DensityAnalyticSPO>(lattice,"constant", 1, 0, -1,
                                                                 DensityAnalyticSPO::Kind::constant));
   Libxml2Document doc;
   REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='norm_tables'>"
@@ -657,7 +689,7 @@ TEST_CASE("1RDM density chains keep a fixed proposal across physical walker cont
   second.R[1][1] = 0.9;
   second.update();
   SPOSet::SPOMap bases;
-  bases.emplace("context", std::make_unique<DensityAnalyticSPO>("context", 1, 0, -1,
+  bases.emplace("context", std::make_unique<DensityAnalyticSPO>(lattice,"context", 1, 0, -1,
                                                                DensityAnalyticSPO::Kind::environment));
   Libxml2Document doc;
   REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='reference_rdm'>"
@@ -779,7 +811,7 @@ TEST_CASE("1RDM density reference and numerical norms agree across MPI ranks", "
   particles.addTable(ions);
   particles.update();
   SPOSet::SPOMap bases;
-  bases.emplace("context", std::make_unique<DensityAnalyticSPO>("context", 1, 0, -1,
+  bases.emplace("context", std::make_unique<DensityAnalyticSPO>(lattice,"context", 1, 0, -1,
                                                                DensityAnalyticSPO::Kind::environment));
   Libxml2Document doc;
   REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='reference_rdm_mpi'>"
@@ -831,8 +863,8 @@ TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap"
     particles.R[1][0] = 0.8;
     particles.update();
     SPOSet::SPOMap bases;
-    bases.emplace("up", std::make_unique<DensityAnalyticSPO>("up", 1, 0, 0, DensityAnalyticSPO::Kind::compact));
-    bases.emplace("down", std::make_unique<DensityAnalyticSPO>("down", 1, 0, 1, DensityAnalyticSPO::Kind::compact));
+    bases.emplace("up", std::make_unique<DensityAnalyticSPO>(lattice,"up", 1, 0, 0, DensityAnalyticSPO::Kind::compact));
+    bases.emplace("down", std::make_unique<DensityAnalyticSPO>(lattice,"down", 1, 0, 1, DensityAnalyticSPO::Kind::compact));
     Libxml2Document doc;
     const std::string xml = std::string("<estimator type='OneBodyDensityMatrices' name='disjoint'>") +
       "<basis species='u' sposets='up'/><basis species='d' sposets='down'/>"
@@ -841,9 +873,15 @@ TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap"
       "<parameter name='timestep'>0.08</parameter><parameter name='normalized'>" + (normalized ? "yes" : "no") +
       "</parameter><parameter name='use_drift'>" + (drift_enabled ? "yes" : "no") + "</parameter></estimator>";
     REQUIRE(doc.parseFromString(xml));
-    OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
+    OneBodyDensityMatricesInput input(doc.getRoot());
+    const double requested_accuracy=input.get_normalization_tolerance();
+    OneBodyDensityMatrices estimator(std::move(input), lattice,
                                     particles.getSpeciesSet(), bases, particles);
-    const double tolerance = std::is_same_v<QMCTraits::RealType, float> ? 4e-6 : 1e-11;
+    const double arithmetic_tolerance=std::is_same_v<QMCTraits::RealType,float> ? 4e-6 : 1e-11;
+    // Preserve the strict closed-form source oracle. Explicit numerical mode
+    // promises its requested accuracy, including inversion of q for weights.
+    const double tolerance=normalized ? arithmetic_tolerance :
+        arithmetic_tolerance+requested_accuracy/(1-requested_accuracy);
     CHECK(Access::norms(estimator, 0)[0] == Approx(1).margin(tolerance));
     CHECK(Access::norms(estimator, 1)[0] == Approx(1).margin(tolerance));
     const auto oracle = [](double x) {
@@ -855,7 +893,7 @@ TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap"
     {
       const double x = (point + 0.5) / 200;
       const auto [q, drift, spin] = Access::proposal(estimator, particles, {x, 0.5, 0.5});
-      CHECK(q == Approx(oracle(x)).margin(tolerance));
+      CHECK(q == Approx(oracle(x)).epsilon(tolerance).margin(arithmetic_tolerance));
       integral += q / 200;
     }
     CHECK(integral == Approx(1).margin(tolerance));
@@ -1144,7 +1182,7 @@ TEST_CASE("Density and momentum ratios prepare real multideterminant spin groups
       return total;
     };
     SPOSet::SPOMap bases;
-    bases.emplace("constant", std::make_unique<DensityAnalyticSPO>("constant", 1, 0, -1,
+    bases.emplace("constant", std::make_unique<DensityAnalyticSPO>(particles.getLattice(),"constant", 1, 0, -1,
                                                                   DensityAnalyticSPO::Kind::constant));
     Libxml2Document rdm_input, momentum_input;
     REQUIRE(rdm_input.parseFromString("<estimator type='OneBodyDensityMatrices' name='ci_rdm'>"
@@ -1280,7 +1318,7 @@ TEST_CASE("1RDM bounded matrix tiles versus corrected full-sample storage", "[.]
     ParticleSet particles(cell);
     densityParticles(particles, {np / 2, np - np / 2}, {"u", "d"});
     SPOSet::SPOMap bases;
-    bases.emplace("fourier", std::make_unique<DensityAnalyticSPO>("fourier", basis_size, 0, -1,
+    bases.emplace("fourier", std::make_unique<DensityAnalyticSPO>(lattice,"fourier", basis_size, 0, -1,
                                                                  DensityAnalyticSPO::Kind::fourier));
     Libxml2Document doc;
     REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='rdm_benchmark'>"
@@ -1380,7 +1418,7 @@ TEST_CASE("1RDM fixed proposal context memory with target distance tables", "[.]
     ions.update();
     particles.addTable(particles); particles.addTable(ions); particles.update();
     SPOSet::SPOMap bases;
-    bases.emplace("constant", std::make_unique<DensityAnalyticSPO>("constant", 1, 0, -1, DensityAnalyticSPO::Kind::constant));
+    bases.emplace("constant", std::make_unique<DensityAnalyticSPO>(lattice,"constant", 1, 0, -1, DensityAnalyticSPO::Kind::constant));
     for (const std::string integrator : {"uniform", "density"})
     {
       if (bench::mode() != "both" && bench::mode() != integrator) continue;
@@ -1447,7 +1485,7 @@ TEST_CASE("1RDM contraction orders preserve weighted species entries and partial
       if (counts[s])
       {
         const int size = names[s] == "u" ? 3 : 2, axis = names[s] == "u" ? 0 : 1;
-        bases.emplace(names[s], std::make_unique<DensityAnalyticSPO>(names[s], size, axis, s,
+        bases.emplace(names[s], std::make_unique<DensityAnalyticSPO>(lattice,names[s], size, axis, s,
             density ? DensityAnalyticSPO::Kind::polynomial : DensityAnalyticSPO::Kind::fourier));
         xml += "<basis species='" + names[s] + "' sposets='" + names[s] + "'/>";
       }
@@ -1527,7 +1565,7 @@ TEST_CASE("1RDM basis-first workspaces remain independent in active OpenMP crowd
   const auto lattice = densityCell(2 * M_PI); const SimulationCell cell(lattice);
   ParticleSet prototype(cell); densityParticles(prototype, {9, 2}, {"u", "d"}); prototype.update();
   SPOSet::SPOMap bases;
-  bases.emplace("fourier", std::make_unique<DensityAnalyticSPO>("fourier", 3, 0, -1, DensityAnalyticSPO::Kind::fourier));
+  bases.emplace("fourier", std::make_unique<DensityAnalyticSPO>(lattice,"fourier", 3, 0, -1, DensityAnalyticSPO::Kind::fourier));
   Libxml2Document doc;
   REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='parallel_association'><parameter name='basis'>fourier</parameter>"
       "<parameter name='integrator'>uniform</parameter><parameter name='samples'>5</parameter></estimator>"));
@@ -1584,7 +1622,7 @@ TEST_CASE("1RDM basis-first contraction preserves complex spin ratios", "[estima
     for (int p=0; p<9; ++p) particles.spins[p]=.13+.31*p;
     const auto initial_spins=particles.spins;
     SPOSet::SPOMap bases;
-    bases.emplace("spinor", std::make_unique<DensityAnalyticSPO>("spinor", 3, 0, 0, DensityAnalyticSPO::Kind::spinor));
+    bases.emplace("spinor", std::make_unique<DensityAnalyticSPO>(lattice,"spinor", 3, 0, 0, DensityAnalyticSPO::Kind::spinor));
     Libxml2Document doc;
     REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='spin_association'>"
         "<parameter name='basis'>spinor</parameter><parameter name='integrator'>density</parameter>"
@@ -1621,7 +1659,7 @@ TEST_CASE("1RDM stores only requested spin channels", "[estimators][spin_contrac
   SimulationCell cell(lattice); ParticleSet particles(cell);
   densityParticles(particles,{1,2},{"u","d"});
   SPOSet::SPOMap spos;
-  spos.emplace("constant",std::make_unique<DensityAnalyticSPO>("constant",1,0,-1,DensityAnalyticSPO::Kind::constant));
+  spos.emplace("constant",std::make_unique<DensityAnalyticSPO>(lattice,"constant",1,0,-1,DensityAnalyticSPO::Kind::constant));
   RuntimeOptions options; TrialWaveFunction psi(options);
   OperatorEstBase::MCPWalker walker(3); FakeRandom<QMCTraits::FullPrecRealType> rng;
   for (const std::string selection : {"", " spin_summed='yes'", " spin_summed='no'"})
@@ -1682,7 +1720,7 @@ TEST_CASE("1RDM mixture has the requested normalized density and drift", "[estim
     auto calls=std::make_shared<size_t>(0);
     SPOSet::SPOMap spos;
     spos.emplace("compact",std::make_unique<CountedLocalizedSPO>(
-        std::make_unique<DensityAnalyticSPO>("compact",1,0,0,DensityAnalyticSPO::Kind::compact),true,calls));
+        std::make_unique<DensityAnalyticSPO>(lattice,"compact",1,0,0,DensityAnalyticSPO::Kind::compact),true,calls));
     std::ostringstream xml;
     xml<<"<estimator type='OneBodyDensityMatrices' name='mixture'><parameter name='basis'>compact</parameter>"
         "<parameter name='integrator'>density</parameter><parameter name='density_fraction'>"<<fraction<<
@@ -1716,7 +1754,7 @@ TEST_CASE("1RDM pure density initialization is bounded and requires positive sup
   auto calls=std::make_shared<size_t>(0);
   SPOSet::SPOMap spos;
   spos.emplace("compact",std::make_unique<CountedLocalizedSPO>(
-      std::make_unique<DensityAnalyticSPO>("compact",1,0,0,DensityAnalyticSPO::Kind::compact),true,calls));
+      std::make_unique<DensityAnalyticSPO>(lattice,"compact",1,0,0,DensityAnalyticSPO::Kind::compact),true,calls));
   Libxml2Document document;
   REQUIRE(document.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>compact</parameter>"
       "<parameter name='integrator'>density</parameter><parameter name='density_fraction'>1</parameter>"
@@ -1741,7 +1779,7 @@ TEST_CASE("1RDM source norm consumer respects the established domain and never e
   const auto lattice = densityCell(2.);
   auto count = std::make_shared<size_t>(0);
   auto native = std::make_unique<CountedLocalizedSPO>(
-      std::make_unique<DensityAnalyticSPO>("known",1,0,-1,DensityAnalyticSPO::Kind::constant),true,count);
+      std::make_unique<DensityAnalyticSPO>(lattice,"known",1,0,-1,DensityAnalyticSPO::Kind::constant),true,count);
   auto info = std::make_shared<OrbitalProvenance>();
   orbital_provenance::Function function;
   function.sposet="known"; function.local_index=0;
@@ -1932,3 +1970,81 @@ TEST_CASE("1RDM source metric covers all MPI shared spline blocks", "[estimators
 }
 }
 #endif
+
+namespace qmcplusplus
+{
+TEST_CASE("1RDM applies automatic source norms and explicit numerical checks", "[estimators][obdm_normalization_integration]")
+{
+  auto lattice=densityCell(2.); lattice.explicitly_defined=true;
+  SimulationCell cell(lattice); ParticleSet particles(cell);
+  densityParticles(particles,{1},{"u"});
+  const auto count=std::make_shared<size_t>(0);
+  SPOSet::SPOMap spos;
+  auto counted=std::make_unique<CountedLocalizedSPO>(
+      std::make_unique<DensityAnalyticSPO>(lattice,"constant",1,0,-1,DensityAnalyticSPO::Kind::constant),true,count);
+  OrbitalProvenance info; orbital_provenance::Function function;
+  orbital_provenance::Cell frame;
+  for (int i=0;i<3;++i) for (int j=0;j<3;++j) frame[3*i+j]=lattice.R(i,j);
+  function.normalization={8.,orbital_provenance::NormDomain::simulation_cell,frame,"analytic fixture integral"};
+  info.functions.push_back(function); counted->setOrbitalProvenance(info);
+  spos.emplace("constant",std::move(counted));
+  for (const std::string mode : {"", "source", "numerical"})
+    for (bool check : {false,true})
+    {
+      *count=0;
+      const auto selected=mode.empty() ? "" : "<parameter name='normalization'>"+mode+"</parameter>";
+      const auto checking=std::string("<parameter name='check_normalization'>")+(check ? "yes" : "no")+"</parameter>";
+      Libxml2Document doc;
+      REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>constant</parameter>"
+        "<parameter name='volume_normed'>no</parameter><parameter name='normalization_points'>4</parameter>"+selected+checking+"</estimator>"));
+      OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),spos,particles,OHMMS::Controller.get());
+      const auto factors=testing::OneBodyDensityMatricesAnalyticAccess::norms(estimator);
+      REQUIRE(factors.size()==1); CHECK(factors[0]==Approx(1/std::sqrt(8.)));
+      CHECK((*count==0)==(mode!="numerical" && !check));
+      hdf_archive file;
+      const auto filename="normalization_mode_rank"+std::to_string(OHMMS::Controller->rank())+".h5";
+      REQUIRE(file.create(filename)); estimator.registerOperatorEstimator(file); file.close();
+      REQUIRE(file.open(filename));
+      std::string recorded;
+      REQUIRE_NOTHROW(file.read(recorded,"OneBodyDensityMatrices/input/normalization"));
+      CHECK(recorded==(mode=="numerical" ? "numerical" : "source"));
+
+      auto absent=lattice; absent.explicitly_defined=false;
+      if (check || mode=="numerical")
+        CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(doc.getRoot()),absent,particles.getSpeciesSet(),spos,particles,OHMMS::Controller.get()),UniformCommunicateError);
+    }
+}
+}
+
+namespace qmcplusplus
+{
+TEST_CASE("1RDM requested check rejects a wrong source factor", "[estimators][obdm_normalization_integration]")
+{
+  auto lattice=densityCell(1.); lattice.explicitly_defined=true;
+  SimulationCell cell(lattice); ParticleSet particles(cell); densityParticles(particles,{1},{"u"});
+  SPOSet::SPOMap spos;
+  auto spo=std::make_unique<DensityAnalyticSPO>(lattice,"bad_record",1,0,-1,DensityAnalyticSPO::Kind::constant);
+  OrbitalProvenance info; orbital_provenance::Function f;
+  orbital_provenance::Cell frame{}; frame[0]=frame[4]=frame[8]=1.;
+  f.normalization={2.,orbital_provenance::NormDomain::simulation_cell,frame,"deliberately incorrect test record"};
+  info.functions.push_back(f); spo->setOrbitalProvenance(info); spos.emplace("bad_record",std::move(spo));
+  for (bool numerical : {false,true})
+  {
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString(std::string("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>bad_record</parameter>")+
+      "<parameter name='check_normalization'>yes</parameter><parameter name='normalization_points'>4</parameter>"
+      "<parameter name='normalization'>"+(numerical ? "numerical" : "source")+"</parameter></estimator>"));
+    if (!numerical)
+      CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),spos,particles,OHMMS::Controller.get()),UniformCommunicateError);
+    else
+      CHECK_NOTHROW(OneBodyDensityMatrices(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),spos,particles,OHMMS::Controller.get()));
+  }
+  if (OHMMS::Controller->size()>1)
+  {
+    auto inconsistent=lattice; inconsistent.explicitly_defined=OHMMS::Controller->rank()==0;
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>bad_record</parameter></estimator>"));
+    CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(doc.getRoot()),inconsistent,particles.getSpeciesSet(),spos,particles,OHMMS::Controller.get()),UniformCommunicateError);
+  }
+}
+}

@@ -24,7 +24,16 @@ namespace
 class WeightConstantSPO : public SPOSet
 {
 public:
-  WeightConstantSPO() : SPOSet("constant", 1) {}
+  WeightConstantSPO(const Lattice& lattice) : SPOSet("constant", 1)
+  {
+    OrbitalProvenance info;
+    orbital_provenance::Function f;
+    orbital_provenance::Cell frame;
+    for(int i=0;i<3;++i) for(int j=0;j<3;++j) frame[3*i+j]=lattice.R(i,j);
+    f.normalization={lattice.Volume,orbital_provenance::NormDomain::simulation_cell,frame,
+                     "analytic constant fixture integral"};
+    info.functions.push_back(f); setOrbitalProvenance(std::move(info));
+  }
   std::string getClassName() const override { return "WeightConstantSPO"; }
   bool isParticleContextIndependent() const override { return true; }
   std::unique_ptr<SPOSet> makeClone() const override { return std::make_unique<WeightConstantSPO>(*this); }
@@ -88,7 +97,7 @@ TEST_CASE("Batched estimators preflight weights and ignore zero-weight wavefunct
   auto pool = weightPool();
   auto& particles = *pool.getParticleSet("e");
   SPOSet::SPOMap bases;
-  bases.emplace("constant", std::make_unique<WeightConstantSPO>());
+  bases.emplace("constant", std::make_unique<WeightConstantSPO>(particles.getLattice()));
   RuntimeOptions options;
   TrialWaveFunction unit(options), undefined(options);
   undefined.addComponent(std::make_unique<UndefinedRatio>());

@@ -48,6 +48,8 @@ public:
     DENSITY
   };
 
+  enum class Normalization { SOURCE, NUMERICAL };
+
   enum class Evaluator
   {
     LOOP,
@@ -69,6 +71,8 @@ public:
       lookup_input_enum_value{{"integrator-uniform_grid", Integrator::UNIFORM_GRID},
                               {"integrator-uniform", Integrator::UNIFORM},
                               {"integrator-density", Integrator::DENSITY},
+                              {"normalization-source", Normalization::SOURCE},
+                              {"normalization-numerical", Normalization::NUMERICAL},
                               {"evaluator-loop", Evaluator::LOOP},
                               {"evaluator-matrix", Evaluator::MATRIX}};
 
@@ -83,13 +87,13 @@ public:
       attributes    = {"spin_summed", "name"};
       parameters    = {"spin_summed", "basis", "integrator", "evaluator", "scale",
                        "corner", "center", "points", "samples", "warmup", "timestep",
-                       "use_drift", "acceptance_ratio", "rstats", "normalized", "volume_normed", "normalization_points", "density_fraction"};
-      bools         = {"spin_summed", "use_drift", "normalized", "volume_normed", "rstats", "acceptance_ratio"};
-      enums         = {"integrator", "evaluator"};
+                       "use_drift", "acceptance_ratio", "rstats", "normalized", "volume_normed", "normalization_points", "density_fraction", "normalization", "check_normalization", "normalization_tolerance"};
+      bools         = {"check_normalization", "spin_summed", "use_drift", "normalized", "volume_normed", "rstats", "acceptance_ratio"};
+      enums         = {"integrator", "evaluator", "normalization"};
       strings       = {"name"};
       multi_strings = {"basis"};
       integers      = {"points", "samples", "warmup", "normalization_points"};
-      reals         = {"scale", "timestep", "density_fraction"};
+      reals         = {"scale", "timestep", "density_fraction", "normalization_tolerance"};
       positions     = {"center", "corner"};
       delegates     = {"basis"};
       multiple      = {"species_basis"};
@@ -119,6 +123,9 @@ private:
   bool spin_summed_ = false;
   bool explicit_spin_summed_ = false;
   bool automatic_spinor_ = false;
+  Normalization normalization_ = Normalization::SOURCE;
+  bool check_normalization_ = false;
+  Real normalization_tolerance_ = 1e-4;
   bool use_drift_              = false;
   bool normalized_             = true;
   bool volume_normalized_      = true;
@@ -138,7 +145,7 @@ private:
   int points_         = 10;
   int samples_        = 10;
   int warmup_samples_ = 30;
-  int normalization_points_ = 200;
+  int normalization_points_ = 16;
   std::vector<std::string> basis_sets_;
   std::map<std::string, std::vector<std::string>> species_basis_sets_;
   std::string name_{type_tag};
@@ -159,8 +166,12 @@ public:
       throw UniformCommunicateError(type + ": spinor wavefunctions require omission of spin_summed (both yes and no are invalid)");
     automatic_spinor_ = spinor;
   }
+  void useFullPeriodicRegion();
   bool get_use_drift() const { return use_drift_; }
   bool get_normalized() const { return normalized_; }
+  Normalization get_normalization() const { return normalization_; }
+  bool get_check_normalization() const { return check_normalization_; }
+  Real get_normalization_tolerance() const { return normalization_tolerance_; }
   bool get_volume_normalized() const { return volume_normalized_; }
   bool get_rstats() const { return rstats_; }
   bool get_write_acceptance_ratio() const { return write_acceptance_ratio_; }
@@ -182,6 +193,9 @@ public:
   template<typename T>
   friend class testing::OneBodyDensityMatricesTests;
 };
+
+extern template bool InputSection::setIfInInput<qmcplusplus::OneBodyDensityMatricesInput::Normalization>(
+    qmcplusplus::OneBodyDensityMatricesInput::Normalization& var, const std::string& tag);
 
 extern template bool InputSection::setIfInInput<qmcplusplus::OneBodyDensityMatricesInput::Integrator>(
     qmcplusplus::OneBodyDensityMatricesInput::Integrator& var,

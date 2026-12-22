@@ -53,6 +53,10 @@ private:
     std::vector<std::string> names;
     int representative;
     Vector<Real> norms;
+    std::vector<orbital_provenance::Normalization> source_normalizations;
+    std::vector<Real> numerical_squared_norms;
+    int normalization_grid = 0;
+    Real normalization_error = 0;
     SPOSet::ValueVector values, laplacians, spin_gradients;
     SPOSet::GradVector gradients;
     Matrix<FullPrecValue> samples;
@@ -68,6 +72,7 @@ private:
   void validateParticles(const ParticleSet& particles) const;
   void allocate();
   bool preferBasisFirst(int particles) const;
+  void applySourceNormalization(Communicate* comm);
   void normalizeBasis(ParticleSet& particles, Communicate* comm = nullptr);
   void normalizeBasisImpl(ParticleSet& particles);
   void initializeProposalContext(const ParticleSet& particles, Communicate* comm = nullptr);

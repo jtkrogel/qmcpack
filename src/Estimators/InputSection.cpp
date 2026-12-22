@@ -466,6 +466,13 @@ void writeInputValue(hdf_archive& file, const std::string& key, const std::any& 
     file.write(text, key);
     return;
   }
+  if (const auto* p = std::any_cast<OneBodyDensityMatricesInput::Normalization>(&value))
+  {
+    auto text = InputSection::reverseLookupInputEnumMap(*p, OneBodyDensityMatricesInput::lookup_input_enum_value);
+    text = text.substr(text.find('-') + 1);
+    file.write(text, key);
+    return;
+  }
   if (const auto* p = std::any_cast<OneBodyDensityMatricesInput::Evaluator>(&value))
   {
     auto text = InputSection::reverseLookupInputEnumMap(*p, OneBodyDensityMatricesInput::lookup_input_enum_value);

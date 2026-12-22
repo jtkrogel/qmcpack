@@ -194,3 +194,32 @@ TEST_CASE("1RDM spin sum input preserves absence and blocks explicit spinor sele
     }
 }
 }
+
+namespace qmcplusplus
+{
+TEST_CASE("1RDM normalization controls default and legacy precedence", "[estimators][obdm_normalization_input]")
+{
+  using Mode=OneBodyDensityMatricesInput::Normalization;
+  for (const std::string old : {"", "yes", "no"})
+    for (const std::string mode : {"", "source", "numerical"})
+    {
+      Libxml2Document doc;
+      const auto legacy=old.empty() ? "" : "<parameter name='normalized'>"+old+"</parameter>";
+      const auto selected=mode.empty() ? "" : "<parameter name='normalization'>"+mode+"</parameter>";
+      REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>spo</parameter>"+legacy+selected+"</estimator>"));
+      OneBodyDensityMatricesInput input(doc.getRoot());
+      const bool numerical=mode=="numerical" || (mode.empty() && old=="no");
+      CHECK(input.get_normalization()==(numerical ? Mode::NUMERICAL : Mode::SOURCE));
+      CHECK_FALSE(input.get_check_normalization());
+      OneBodyDensityMatricesInput copy(input);
+      CHECK(copy.get_normalization()==input.get_normalization());
+    }
+  for (const std::string tolerance : {"0", "-1", "nan", "inf", "1"})
+  {
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>spo</parameter>"
+      "<parameter name='normalization_tolerance'>"+tolerance+"</parameter></estimator>"));
+    CHECK_THROWS_AS(OneBodyDensityMatricesInput(doc.getRoot()),UniformCommunicateError);
+  }
+}
+}

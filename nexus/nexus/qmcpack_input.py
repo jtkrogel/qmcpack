@@ -2863,9 +2863,9 @@ class onebodydensitymatrices(QIxml): # batched
     identifier = 'name'
     attributes = ('spin_summed','type','name','reuse') # reuse is consumed during SPO-object generation
     parameters = ('integrator','points','scale','basis','evaluator','center','corner','warmup','timestep',
-                  'use_drift','acceptance_ratio','rstats','normalized','volume_normed','samples','normalization_points','density_fraction')
+                  'use_drift','acceptance_ratio','rstats','normalized','volume_normed','samples','normalization_points','density_fraction','normalization','check_normalization','normalization_tolerance')
     elements = ('density_matrix_basis',)
-    write_types = obj(spin_summed=yesno,use_drift=yesno,acceptance_ratio=yesno,rstats=yesno,normalized=yesno,volume_normed=yesno)
+    write_types = obj(check_normalization=yesno,spin_summed=yesno,use_drift=yesno,acceptance_ratio=yesno,rstats=yesno,normalized=yesno,volume_normed=yesno)
 
     def init_from_xml(self,xml):
         xml = deepcopy(_canonical_attribute_parameters(xml,{'spin_summed'}))
