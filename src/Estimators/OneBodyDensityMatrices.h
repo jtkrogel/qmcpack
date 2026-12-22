@@ -45,7 +45,6 @@ public:
                   RandomBase<FullPrecReal>& rng) override;
   void startBlock(int) override {}
   void registerOperatorEstimator(hdf_archive& file) override;
-  void write(hdf_archive& file) override;
 
 private:
   struct Basis
@@ -91,7 +90,6 @@ private:
   Real diffuseSpin(Real sqrt_timestep, RandomBase<FullPrecReal>& rng);
   static Real logProposalRatio(Real noise_dot_drift_sum, Real drift_sum_squared, Real inverse_timestep);
 
-  std::vector<ObservableHelper> total_descriptors_;
   OneBodyDensityMatricesInput input_;
   Lattice lattice_;
   SpeciesSet species_;

@@ -35,13 +35,12 @@ template<class Input> void checkSpinSelection(const std::string& geometry = "")
         CHECK_THROWS_AS(input.resolveSpin(true, "test"), UniformCommunicateError);
     }
 }
-TEST_CASE("Six estimator spin defaults and explicit provenance", "[estimators][spin_contract]")
+TEST_CASE("Five estimator spin defaults and explicit provenance", "[estimators][spin_contract]")
 {
   checkSpinSelection<SpinDensityInput>("<parameter name='grid'>2 2 2</parameter>");
   checkSpinSelection<PairCorrelationInput>();
   checkSpinSelection<MomentumDistributionInput>();
   checkSpinSelection<StructureFactorInput>();
-  checkSpinSelection<OneBodyDensityMatricesInput>("<parameter name='basis'>spo</parameter>");
   checkSpinSelection<EnergyDensityInput>("<parameter name='grid'>2 2 2</parameter>");
 }
 }
@@ -75,7 +74,6 @@ TEST_CASE("Effective spin metadata follows automatic spinor resolution", "[estim
   checkEffectiveSpinMetadata<PairCorrelationInput>();
   checkEffectiveSpinMetadata<MomentumDistributionInput>();
   checkEffectiveSpinMetadata<StructureFactorInput>();
-  checkEffectiveSpinMetadata<OneBodyDensityMatricesInput>("<parameter name='basis'>spo</parameter>");
   checkEffectiveSpinMetadata<EnergyDensityInput>("<parameter name='grid'>2 2 2</parameter>");
 }
 }

@@ -2739,8 +2739,8 @@ Batched estimator spin selection
 
 For collinear wavefunctions, ``spin_resolved`` defaults to ``yes`` for
 StructureFactor, MomentumDistribution, SpinDensity, PairCorrelation,
-OneBodyDensityMatrices and EnergyDensity. The boolean may be an attribute or a
-parameter. Explicit ``no`` selects the unresolved observable.
+and EnergyDensity. The boolean may be an attribute or a parameter. Explicit
+``no`` selects the unresolved observable.
 
 For spinor wavefunctions omit ``spin_resolved`` entirely: either explicit value
 is rejected. StructureFactor selects total number-density correlations,
@@ -2753,10 +2753,16 @@ MagnetizationDensity and SelfHealingOverlap do not accept this option.
 SpinDensity always writes ``total/value``; resolved mode additionally writes
 species occupancy. Unresolved PairCorrelation normalizes distinct electron
 pairs by ``N*(N-1)/2``. Source particle sets and their chemical species retain
-separate channels. Unresolved OneBodyDensityMatrices writes
-``number_matrix/total`` in the common basis. All species must use identical
-ordered SPO lists (shared input or identical species-basis entries); differing
-lists require resolved mode because unrelated matrix entries cannot be summed.
+separate channels.
+
+OneBodyDensityMatrices uses ``spin_summed=yes/no`` instead of
+``spin_resolved``. The default is ``no``: write separate species matrices and
+no additional total. Explicit ``yes`` writes only ``number_matrix/total`` and
+requires an explicitly shared ``basis`` parameter. That parameter may contain
+several SPO names in the requested order. Species-specific basis children,
+even identical lists, cannot be used with ``spin_summed=yes``. For spinor
+wavefunctions omit ``spin_summed`` entirely; either explicit value is rejected,
+and the estimator measures the whole spinor without spin projection.
 
 EnergyDensity writes total W/T/V in the first three field columns, followed
 by electron species triples in resolved mode. The ``fields`` dataset labels
@@ -2768,9 +2774,8 @@ excluded from electron species fields. Spin-orbit listener contributions
 remain part of the total spinor potential energy.
 
 Resolved PairCorrelation also writes the total AA distribution using pair-population
-weights. Resolved 1RDM writes an additional total matrix when all species use
-the same basis; unequal species bases retain their independent matrices. The
-name ``total`` is reserved for aggregate density and shared-basis matrix output.
+weights. The name ``total`` identifies aggregate density and explicitly
+requested spin-summed matrix output.
 
 Electron-ion Coulomb and ECP contributions, including spin-orbit terms, use
 equal electron/ion listener shares. Purely electronic one-body terms stay on

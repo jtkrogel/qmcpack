@@ -1,4 +1,4 @@
-// Collinear selection and explicit-input provenance shared by six estimators.
+// Collinear selection and explicit-input provenance shared by five estimators.
 #ifndef QMCPLUSPLUS_SPINRESOLVEDINPUT_H
 #define QMCPLUSPLUS_SPINRESOLVEDINPUT_H
 #include "InputSection.h"

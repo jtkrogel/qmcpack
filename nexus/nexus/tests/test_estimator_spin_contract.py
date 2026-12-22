@@ -6,7 +6,7 @@ from ..qmcpack_input import (
 )
 
 @pytest.mark.parametrize('estimator', [spindensity, gofr, paircorrelation, energydensity,
-                                      onebodydensitymatrices, momentumdistribution,
+                                      momentumdistribution,
                                       structurefactor])
 @pytest.mark.parametrize('selection', [None, True, False])
 def test_spin_selection_provenance(estimator, selection):
@@ -19,7 +19,7 @@ def test_spin_selection_provenance(estimator, selection):
         assert 'spin_resolved="{}"'.format('yes' if selection else 'no') in xml
 
 @pytest.mark.parametrize('estimator', [spindensity, gofr, paircorrelation, energydensity,
-                                      onebodydensitymatrices, momentumdistribution,
+                                      momentumdistribution,
                                       structurefactor])
 @pytest.mark.parametrize('selection', ['yes', 'no'])
 def test_spin_parameter_canonicalization(estimator, selection):
@@ -30,3 +30,35 @@ def test_spin_parameter_canonicalization(estimator, selection):
     output = estimator(tree.estimator).write()
     assert 'spin_resolved="'+selection+'"' in output
     assert 'name="spin_resolved"' not in output
+
+@pytest.mark.parametrize('selection', [None, True, False])
+def test_rdm_spin_summed_round_trip(selection):
+    from ..xmlreader import XMLreader
+    options = dict(name='rdm', basis=['up', 'down'])
+    if selection is not None:
+        options['spin_summed'] = selection
+    output = onebodydensitymatrices(**options).write()
+    assert ('spin_summed=' in output) == (selection is not None)
+    assert 'spin_resolved' not in output
+    tree = XMLreader('', xml=output).obj
+    tree.condense()
+    assert onebodydensitymatrices(tree.estimator).write() == output
+
+@pytest.mark.parametrize('selection', ['yes', 'no'])
+def test_rdm_spin_summed_parameter_form(selection):
+    from ..xmlreader import XMLreader
+    text = "<estimator name='rdm'><parameter name='basis'>a b</parameter><parameter name='spin_summed'>"+selection+"</parameter></estimator>"
+    tree = XMLreader('', xml=text).obj
+    tree.condense()
+    output = onebodydensitymatrices(tree.estimator).write()
+    assert 'spin_summed="'+selection+'"' in output
+    assert 'name="spin_summed"' not in output
+
+@pytest.mark.parametrize('selection', [True, 'yes'])
+def test_rdm_spin_sum_requires_shared_basis(selection):
+    from ..qmcpack_input import density_matrix_basis
+    estimator = onebodydensitymatrices(name='rdm', spin_summed=selection,
+        species_bases=[density_matrix_basis(species='u', sposets='a'),
+                       density_matrix_basis(species='d', sposets='a')])
+    with pytest.raises(ValueError, match='explicitly shared'):
+        estimator.write()

@@ -167,3 +167,30 @@ TEST_CASE("1RDM density fraction metadata retains effective value and supplied s
 }
 
 } // namespace qmcplusplus
+
+namespace qmcplusplus
+{
+TEST_CASE("1RDM spin sum input preserves absence and blocks explicit spinor selections", "[estimators][spin_contract]")
+{
+  for (const std::string option : {"", "yes", "no"})
+    for (bool parameter : {false, true})
+    {
+      Libxml2Document doc;
+      const auto attribute = option.empty() || parameter ? "" : " spin_summed='"+option+"'";
+      const auto child = option.empty() || !parameter ? "" : "<parameter name='spin_summed'>"+option+"</parameter>";
+      REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'"+attribute+"><parameter name='basis'>a b</parameter>"+child+"</estimator>"));
+      OneBodyDensityMatricesInput input(doc.getRoot());
+      CHECK(input.get_spin_summed()==(option=="yes"));
+      CHECK(input.has_spin_summed()==!option.empty());
+      input.resolveSpin(false,"rdm");
+      CHECK(input.separateSpinChannels()==(option!="yes"));
+      if (option.empty())
+      {
+        input.resolveSpin(true,"rdm");
+        CHECK_FALSE(input.separateSpinChannels());
+        CHECK(input.is_automatic_spinor());
+      }
+      else CHECK_THROWS_AS(input.resolveSpin(true,"rdm"),UniformCommunicateError);
+    }
+}
+}

@@ -14,7 +14,6 @@
 
 #include "Configuration.h"
 #include "InputSection.h"
-#include "SpinResolvedInput.h"
 #include <map>
 
 namespace qmcplusplus
@@ -30,12 +29,12 @@ std::any makeDensityMatrixBasisInput(xmlNodePtr node, std::string& value_label);
 
 /** Native representation for DensityMatrices1B Estimator's inputs
  */
-class OneBodyDensityMatricesInput : public SpinResolvedInput
+class OneBodyDensityMatricesInput
 {
 public:
   void writeHDF(hdf_archive& file) const
   {
-    input_section_.recordEffective("spin_resolved", get_spin_resolved());
+    input_section_.recordEffective("spin_summed", spin_summed_);
     input_section_.writeHDF(file);
   }
 
@@ -81,11 +80,11 @@ public:
     {
       // clang-format off
       section_name  = "OneBodyDensityMatrices";
-      attributes    = {"spin_resolved", "name"};
-      parameters    = {"spin_resolved", "basis", "integrator", "evaluator", "scale",
+      attributes    = {"spin_summed", "name"};
+      parameters    = {"spin_summed", "basis", "integrator", "evaluator", "scale",
                        "corner", "center", "points", "samples", "warmup", "timestep",
                        "use_drift", "acceptance_ratio", "rstats", "normalized", "volume_normed", "normalization_points", "density_fraction"};
-      bools         = {"spin_resolved", "use_drift", "normalized", "volume_normed", "rstats", "acceptance_ratio"};
+      bools         = {"spin_summed", "use_drift", "normalized", "volume_normed", "rstats", "acceptance_ratio"};
       enums         = {"integrator", "evaluator"};
       strings       = {"name"};
       multi_strings = {"basis"};
@@ -117,6 +116,9 @@ private:
   OneBodyDensityMatricesInputSection input_section_;
 
   // Default parameters for OneBodyDensityMatrices
+  bool spin_summed_ = false;
+  bool explicit_spin_summed_ = false;
+  bool automatic_spinor_ = false;
   bool use_drift_              = false;
   bool normalized_             = true;
   bool volume_normalized_      = true;
@@ -143,6 +145,20 @@ private:
 
 public:
   const std::string& get_name() const { return name_; }
+  bool get_spin_summed() const { return spin_summed_; }
+  bool has_spin_summed() const { return explicit_spin_summed_; }
+  bool is_automatic_spinor() const { return automatic_spinor_; }
+  bool separateSpinChannels() const { return !automatic_spinor_ && !spin_summed_; }
+  std::string get_spin_treatment() const
+  {
+    return automatic_spinor_ ? "automatic_spinor" : (spin_summed_ ? "collinear_summed" : "collinear_resolved");
+  }
+  void resolveSpin(bool spinor, const std::string& type)
+  {
+    if (spinor && explicit_spin_summed_)
+      throw UniformCommunicateError(type + ": spinor wavefunctions require omission of spin_summed (both yes and no are invalid)");
+    automatic_spinor_ = spinor;
+  }
   bool get_use_drift() const { return use_drift_; }
   bool get_normalized() const { return normalized_; }
   bool get_volume_normalized() const { return volume_normalized_; }

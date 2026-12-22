@@ -58,9 +58,9 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
 {
   // This results in checkParticularValidity being called on OneBodyDensityMatrixInputSection
   input_section_.readXML(cur);
-  readSpinResolved(input_section_);
   auto setIfInInput = LAMBDA_setIfInInput;
   setIfInInput(name_, "name");
+  explicit_spin_summed_ = setIfInInput(spin_summed_, "spin_summed");
   setIfInInput(use_drift_, "use_drift");
   setIfInInput(normalized_, "normalized");
   setIfInInput(volume_normalized_, "volume_normed");
@@ -123,6 +123,8 @@ void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::checkParti
   const Integrator integrator = has("integrator") ? get<Integrator>("integrator") : Integrator::UNIFORM_GRID;
   if (has("basis") == has("species_basis"))
     throw UniformCommunicateError(error_tag + "supply a shared basis or species basis children");
+  if (has("spin_summed") && get<bool>("spin_summed") && !has("basis"))
+    throw UniformCommunicateError(error_tag + "spin_summed=yes requires an explicitly shared basis parameter");
   if (has("basis") && get<std::vector<std::string>>("basis").empty())
     throw UniformCommunicateError(error_tag + "basis must have at least one sposet");
   // An example of how to do specific validation of input.
