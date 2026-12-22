@@ -6,7 +6,7 @@
 #include "OneBodyDensityMatrices.h"
 #include "OneBodyDensityMatrixSourceNormalization.h"
 #include "QMCWaveFunctions/TrialWaveFunction.h"
-#include "Numerics/MatrixOperators.h"
+#include "OneBodyDensityMatrixContraction.h"
 #include "Concurrency/OpenMP.h"
 #include "CPU/math.hpp"
 #include "Particle/DistanceTable.h"
@@ -919,7 +919,6 @@ void OneBodyDensityMatrices::evaluateMatrix(ParticleSet& particles, TrialWaveFun
     ScopedTimer timer(timers_.particle_basis);
     for (size_t s = 0; s < species_sizes_.size(); ++s)
     {
-      if (!basis_first_[s]) integrated_basis_[s] = FullPrecValue(0);
       if (species_sizes_[s] == 0 || species_basis_[s] < 0)
         continue;
       auto& basis = bases_[species_basis_[s]];
@@ -999,22 +998,9 @@ void OneBodyDensityMatrices::evaluateMatrix(ParticleSet& particles, TrialWaveFun
         if (species_sizes_[s] == 0 || species_basis_[s] < 0)
           continue;
         const auto& b = bases_[species_basis_[s]];
-        const int size = b.size();
-        if (basis_first_[s])
-        {
-          // Row-major projected=F^T R, then number+=projected D. F and R
-          // already contain their required conjugations; use plain transpose.
-          BLAS::gemm('N', 'T', static_cast<int>(count), size, species_sizes_[s], FullPrecValue(1),
-                     ratios_[s].data(), static_cast<int>(tile_), particle_basis_[s].data(), size,
-                     FullPrecValue(0), projected_ratios_[s].data(), static_cast<int>(tile_));
-          BLAS::gemm('N', 'N', size, size, static_cast<int>(count), FullPrecValue(1),
-                     b.samples.data(), size, projected_ratios_[s].data(), static_cast<int>(tile_),
-                     FullPrecValue(begin == 0 ? 0 : 1), number_matrix_[s].data(), size);
-        }
-        else
-          BLAS::gemm('N', 'N', size, species_sizes_[s], static_cast<int>(count), FullPrecValue(1),
-                     b.samples.data(), size, ratios_[s].data(), static_cast<int>(tile_), FullPrecValue(1),
-                     integrated_basis_[s].data(), size);
+        obdm::accumulateTile(basis_first_[s], begin == 0, count,
+                             particle_basis_[s], ratios_[s], b.samples,
+                             integrated_basis_[s], projected_ratios_[s], number_matrix_[s]);
       }
     }
   }
@@ -1024,8 +1010,7 @@ void OneBodyDensityMatrices::evaluateMatrix(ParticleSet& particles, TrialWaveFun
     {
       if (species_sizes_[s] > 0 && species_basis_[s] >= 0)
       {
-        if (!basis_first_[s])
-          MatrixOperators::product_AtB(particle_basis_[s], integrated_basis_[s], number_matrix_[s]);
+        obdm::finishMatrix(basis_first_[s], particle_basis_[s], integrated_basis_[s], number_matrix_[s]);
       }
       else
         number_matrix_[s] = FullPrecValue(0);

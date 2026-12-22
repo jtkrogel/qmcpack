@@ -44,6 +44,8 @@ set(UTEST_INPUT_FILES ${ALIASED_FILES}
 
 set(SRCS
     test_PeriodicGaussianMetric.cpp
+    test_OneBodyDensityMatrixBlocks.cpp
+    test_OneBodyDensityMatrixContraction.cpp
     test_OneBodyDensityMatrixSourceNorms.cpp
     test_SpinResolvedInput.cpp
     test_accumulator.cpp
