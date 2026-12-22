@@ -72,11 +72,16 @@ inline OrbitalProvenance makeSplineOrbitalProvenance(const std::string& name,
       throw std::invalid_argument("Spline construction: two-copy bands must precede single bands");
     if (!band.two_copies) seen_single=true;
     const auto source=result.sources.size();
-    result.sources.push_back(band.source);
+    auto source_record = band.source;
+    source_record.norm_per_volume = band.moments.norm_per_volume;
+    source_record.square_per_volume = band.moments.square_per_volume;
+    result.sources.push_back(source_record);
     if (!complex_build)
     {
-      auto conjugate=band.source;
-      conjugate.conjugated=!conjugate.conjugated;
+      auto conjugate = std::move(source_record);
+      conjugate.conjugated = !conjugate.conjugated;
+      if (conjugate.square_per_volume)
+        conjugate.square_per_volume = std::conj(*conjugate.square_per_volume);
       result.sources.push_back(std::move(conjugate));
     }
     bool definite_sector=complex_build;

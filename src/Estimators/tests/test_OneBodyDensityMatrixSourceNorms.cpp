@@ -179,4 +179,95 @@ TEST_CASE("1RDM real spline pair reconstructs the file orbital and derived conju
   zero_norm[1].squared_norm = 0;
   CHECK_THROWS_AS(obdm::BasisConstruction(native, zero_norm), std::runtime_error);
 }
+
+TEST_CASE("1RDM self-conjugate real splines retain the input complex phase",
+          "[estimators][obdm_basis]")
+{
+  using namespace orbital_provenance;
+  const Cell cell{{4, 0, 0, 0, 3, 0, 0, 0, 2}};
+  for (double k : {0., .5})
+    for (double source_phase : {0., .41, -1.2, 1.5707963267948966})
+      for (double construction_phase : {.37, -.29})
+      {
+        SplineBandConstruction band;
+        band.source.format = "eshdf_plane_wave";
+        band.source.file = "selected_gamma.h5";
+        band.source.dataset = "/electrons/kpoint_0/spin_0/state_2/psi_g";
+        band.source.reduced_k = Position{{k, 0, 0}};
+        band.source.defining_cell = cell;
+        band.phase = std::polar(1., construction_phase);
+        band.moments = {4., std::polar(4., 2 * source_phase)};
+        const auto native = makeSplineOrbitalProvenance("input_phase", {band}, cell, true, false, 1);
+        const obdm::BasisConstruction construction(native, {native.functions.front().normalization});
+        REQUIRE(construction.logical().functions.size() == 1);
+        REQUIRE(construction.row(0).size() == 1);
+        CHECK(construction.roles()[0] == "source_orbital");
+        CHECK(*construction.logical().functions[0].normalization.squared_norm == Catch::Approx(96));
+        CHECK(construction.requiresComplex() == (std::abs(std::sin(source_phase)) > 1e-10));
+        const auto& expansion = construction.logical().functions[0].expansion;
+        REQUIRE(expansion.size() == 1);
+        CHECK_FALSE(construction.logical().sources[expansion[0].source].conjugated);
+        for (double real_value : {-1.7, .2, 2.1})
+        {
+          const auto input_value = std::polar(1., source_phase) * real_value;
+          const auto contributor = (band.phase * input_value).real();
+          CHECK(std::abs(construction.evaluate(0, std::vector<double>{contributor}) - input_value) < 1e-12);
+        }
+        const auto conjugate_moment = native.sources[1].square_per_volume;
+        REQUIRE(conjugate_moment);
+        CHECK(std::abs(*conjugate_moment - std::conj(*band.moments.square_per_volume)) < 1e-12);
+      }
+  SplineBandConstruction band;
+  band.source.format = "eshdf_plane_wave";
+  band.source.reduced_k = Position{{0, 0, 0}};
+  band.source.defining_cell = cell;
+  band.phase = {1, 0};
+  band.moments = {4., std::complex<double>{1., 0}};
+  const auto independent = makeSplineOrbitalProvenance("independent", {band}, cell, true, false, 1);
+  CHECK_THROWS_AS(obdm::BasisConstruction(independent, {independent.functions[0].normalization}), std::runtime_error);
+  auto recovered = independent;
+  auto imaginary = obdm::BasisConstruction::independentImaginaryPartner(
+      independent, independent.functions.front());
+  REQUIRE(imaginary);
+  CHECK(imaginary->measurement_auxiliary);
+  CHECK(imaginary->local_index == -1);
+  auto imaginary_norm = independent.functions[0].normalization;
+  imaginary_norm.squared_norm = 96 - *imaginary_norm.squared_norm;
+  imaginary->normalization = imaginary_norm;
+  recovered.functions.push_back(*imaginary);
+  const obdm::BasisConstruction complete(recovered,
+      {independent.functions[0].normalization, imaginary_norm}, {0});
+  CHECK(complete.logical().functions.size() == 1);
+  CHECK(*complete.logical().functions[0].normalization.squared_norm == Catch::Approx(96));
+  CHECK(std::abs(complete.evaluate(0, std::vector<double>{1.2, -.7}) -
+                 std::complex<double>(1.2, -.7)) < 1e-12);
+  auto missing = independent;
+  for (auto& source : missing.sources)
+    source.square_per_volume.reset();
+  CHECK_THROWS_AS(obdm::BasisConstruction(missing, {missing.functions[0].normalization}), std::runtime_error);
+}
+
+TEST_CASE("1RDM direct complex splines undo only their internal construction phase",
+          "[estimators][obdm_basis]")
+{
+  using namespace orbital_provenance;
+  const Cell cell{{4, 0, 0, 0, 3, 0, 0, 0, 2}};
+  SplineBandConstruction band;
+  band.source.format = "eshdf_plane_wave";
+  band.source.reduced_k = Position{{.25, 0, 0}};
+  band.source.defining_cell = cell;
+  band.phase = std::polar(.7, .37);
+  band.moments = {4., std::nullopt};
+  const auto native = makeSplineOrbitalProvenance("selected", {band}, cell, true, true, 1);
+  const obdm::BasisConstruction construction(native, {native.functions[0].normalization});
+  REQUIRE(construction.logical().functions.size() == 1);
+  CHECK(*construction.logical().functions[0].normalization.squared_norm == Catch::Approx(96));
+  CHECK(construction.logical().functions[0].expansion[0].coefficient == std::complex<double>(1, 0));
+  for (double phase : {-.61, 0., 1.2})
+  {
+    const auto input = std::polar(1.7, phase);
+    CHECK(std::abs(construction.evaluate(0, std::vector<std::complex<double>>{band.phase * input}) - input) < 1e-12);
+  }
+}
+
 } // namespace qmcplusplus

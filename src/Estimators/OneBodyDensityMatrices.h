@@ -74,6 +74,18 @@ private:
     { return kpoint_layout ? kpoint_layout->blocks()[block].orbital_indices.size() : size(); }
     std::size_t orbitalIndex(std::size_t block, std::size_t index) const
     { return kpoint_layout ? kpoint_layout->blocks()[block].orbital_indices[index] : index; }
+    struct AuxiliaryComponent
+    {
+      std::unique_ptr<SPOSet> functions;
+      AuxiliaryComponent() = default;
+      AuxiliaryComponent(const AuxiliaryComponent& other)
+          : functions(other.functions ? other.functions->makeClone() : nullptr) {}
+      AuxiliaryComponent& operator=(const AuxiliaryComponent& other)
+      { functions = other.functions ? other.functions->makeClone() : nullptr; return *this; }
+      AuxiliaryComponent(AuxiliaryComponent&&) = default;
+      AuxiliaryComponent& operator=(AuxiliaryComponent&&) = default;
+    };
+    std::vector<AuxiliaryComponent> imaginary_components;
     std::vector<std::size_t> component_evaluation_sizes, selected_native_axes;
     std::vector<MeasurementComplex> transformed_values, transformed_spin_gradients;
     std::vector<std::array<MeasurementComplex, OHMMS_DIM>> transformed_gradients;
@@ -82,21 +94,21 @@ private:
       if constexpr (IsComplex_t<T>::value)
         return construction && construction->reconstructed() ? T(transformed_values[b]) : T(values[b]);
       else
-        return T(values[b]);
+        return construction && construction->reconstructed() ? T(transformed_values[b].real()) : T(values[b]);
     }
     template<class T> T gradient(std::size_t b, int d) const
     {
       if constexpr (IsComplex_t<T>::value)
         return construction && construction->reconstructed() ? T(transformed_gradients[b][d]) : T(gradients[b][d]);
       else
-        return T(gradients[b][d]);
+        return construction && construction->reconstructed() ? T(transformed_gradients[b][d].real()) : T(gradients[b][d]);
     }
     template<class T> T spinGradient(std::size_t b) const
     {
       if constexpr (IsComplex_t<T>::value)
         return construction && construction->reconstructed() ? T(transformed_spin_gradients[b]) : T(spin_gradients[b]);
       else
-        return T(spin_gradients[b]);
+        return construction && construction->reconstructed() ? T(transformed_spin_gradients[b].real()) : T(spin_gradients[b]);
     }
     Basis(const SPOMap& spomap, const std::vector<std::string>& names, int representative, size_t tile);
     void evaluate(ParticleSet& particles, const Position& r, Real spin, bool spinor, bool derivatives, int particle = -1);

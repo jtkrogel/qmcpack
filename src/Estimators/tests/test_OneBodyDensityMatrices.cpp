@@ -197,8 +197,11 @@ public:
     // The fixture contains two four-orbital Slater determinants and no Jastrow.
     // Evaluate ratios by explicit determinant permutations, independently of the
     // production inverse/cache/ratio code, and form the defining scalar product.
-    // Samples are shared deliberately; proposal correctness has separate oracles.
+    // Samples and the selected basis evaluator are shared deliberately. Source
+    // construction has independent source-file/analytic physical oracles; this
+    // scalar determinant/permutation oracle checks ratios and contractions.
     using Value = OneBodyDensityMatrices::FullPrecValue;
+    using Measurement = OneBodyDensityMatrices::MeasurementComplex;
     Data result(obdm.data_.size(), 0);
     auto bases = obdm.bases_;
     auto& trial=const_cast<SPOSet&>(psi.getSPOSet("spo_for_dets"));
@@ -239,18 +242,21 @@ public:
       REQUIRE(std::abs(original)>0);
 
       const auto size = basis.size();
-      SPOSet::ValueVector at_particle(size), at_sample(size);
+      std::vector<Measurement> at_particle(size), at_sample(size);
       for (int n = 0; n < obdm.species_sizes_[s]; ++n)
       {
         const int p = obdm.species_firsts_[s] + n;
-        particles.makeMove(p, QMCTraits::PosType(0));
-        basis.functions.evaluateValue(particles, p, at_particle);
-        particles.rejectMove(p);
+        basis.evaluate(particles, OneBodyDensityMatrices::Position(particles.R[p]),
+                       particles.spins[p], obdm.is_spinor_, false, p);
+        for (std::size_t orbital = 0; orbital < size; ++orbital)
+          at_particle[orbital] = basis.template value<Measurement>(orbital);
         for (size_t m = 0; m < obdm.samples_; ++m)
         {
           const double spin = obdm.is_spinor_ ? obdm.ssamples_[m] : particles.spins[p];
+          basis.evaluate(particles, obdm.rsamples_[m], spin, obdm.is_spinor_, false, p);
+          for (std::size_t orbital = 0; orbital < size; ++orbital)
+            at_sample[orbital] = basis.template value<Measurement>(orbital);
           particles.makeMoveWithSpin(p, QMCTraits::PosType(obdm.rsamples_[m]) - particles.R[p], spin - particles.spins[p]);
-          basis.functions.evaluateValue(particles, p, at_sample);
           trial.evaluateValue(particles,p,trial_values);
           auto replaced=slater;
           for(int column=0;column<4;++column) replaced(n,column)=trial_values[column];
@@ -259,13 +265,13 @@ public:
           for (size_t b = 0; b < size; ++b)
             for (size_t c = 0; c < size; ++c)
             {
-              const auto value = qmcplusplus::conj(Value(at_particle[b])) * qmcplusplus::conj(ratio) *
-                  Value(at_sample[c]) * basis.norms[b] * basis.norms[c] * weight * obdm.samples_weights_[m];
-              const size_t offset = (obdm.input_.separateSpinChannels() ? obdm.data_offsets_[s] : 0) + (b * size + c) * (IsComplex_t<Value>::value ? 2 : 1);
+              const auto value = std::conj(at_particle[b]) * std::conj(Measurement(ratio)) *
+                  at_sample[c] * basis.norms[b] * basis.norms[c] * weight * obdm.samples_weights_[m];
+              const size_t offset = (obdm.input_.separateSpinChannels() ? obdm.data_offsets_[s] : 0) +
+                  (b * size + c) * (obdm.complex_output_ ? 2 : 1);
               result[offset] += std::real(value);
-#ifdef QMC_COMPLEX
-              result[offset + 1] += std::imag(value);
-#endif
+              if (obdm.complex_output_)
+                result[offset + 1] += std::imag(value);
             }
         }
       }
@@ -279,7 +285,8 @@ public:
     //then we will write this data to the hdf5
     //then we will open and read the hdf5 and make sure the up and down data are properly written
 
-    obdm.data_ = getUniqueSpinData();
+    for (std::size_t i = 0; i < obdm.data_.size(); ++i)
+      obdm.data_[i] = .01 * (i + 1);
     hdf_archive hd;
     std::string test_file{"1rdm_test.hdf"};
     bool okay = hd.create(test_file);
@@ -300,14 +307,14 @@ public:
 
     size_t nb          = obdm.basis_size_;
     size_t down_offset = 0;
-    if constexpr (IsComplex_t<OneBodyDensityMatrices::Value>::value)
+    if (obdm.complex_output_)
     {
       std::array<size_t, 4> shape = {1, nb, nb, 2};
       hd_read.readSlabReshaped(up_data, shape, up_path.string());
       hd_read.readSlabReshaped(dn_data, shape, dn_path.string());
       down_offset = nb * nb * 2; //for real and imag
     }
-    else if constexpr (std::is_floating_point<OneBodyDensityMatrices::Value>::value)
+    else
     {
       std::array<size_t, 3> shape = {1, nb, nb};
       hd_read.readSlabReshaped(up_data, shape, up_path.string());
@@ -822,6 +829,12 @@ TEST_CASE("Native diamond source norm records match stored spline mass", "[estim
 #endif
     REQUIRE(spline);
     const auto recorded=obdm_source::deriveNativeNormalization(*spline,lattice);
+    if (const auto info = spline->getOrbitalProvenance())
+      for (const auto& source : info->sources)
+        if (!source.conjugated && source.norm_per_volume)
+          std::cout << "NATIVE_SOURCE_MOMENT," << entry.first << ",band," << source.band
+                    << ",A," << *source.norm_per_volume << ",B,"
+                    << source.square_per_volume.value_or(std::complex<double>{}) << std::endl;
     const auto& tables=spline->getCoefficientTable();
     REQUIRE(tables.getNumBlocks()==1);
     const auto& table=tables.getBlock(0);

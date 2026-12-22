@@ -92,15 +92,62 @@ public:
     {
       if (used[i])
         continue;
-      const auto source = realSource(native_, native_.functions[i]);
+      const auto& function = native_.functions[i];
+      // A direct complex spline can also contain a reader construction phase.
+      // Remove that implementation phase, retaining the referenced file band.
+      if (function.complex_valued && !function.spinor && function.storage_index >= 0 &&
+          function.expansion.size() == 1 &&
+          native_.sources[function.expansion.front().source].format == "eshdf_plane_wave")
+      {
+        const auto& term = function.expansion.front();
+        if (std::abs(term.coefficient) == 0)
+          throw std::runtime_error("1RDM basis: zero complex spline construction coefficient");
+        const Complex inverse = 1.0 / term.coefficient;
+        rows_[i] = {{i, inverse}};
+        auto norm = norms[i];
+        if (norm.squared_norm)
+          *norm.squared_norm *= std::norm(inverse);
+        setLogical(i, term.source, norm, false);
+        roles_[i] = "source_orbital";
+        reconstructed_ = reconstructed_ || !close(inverse, {1, 0});
+        continue;
+      }
+      const auto source = realSource(native_, function);
       if (!source)
         continue;
-      const auto& k = native_.sources[source->source].reduced_k;
+      const auto& record = native_.sources[source->source];
+      const auto& k = record.reduced_k;
       if (k && std::any_of(k->begin(), k->end(), [](double value) {
             return std::abs(2 * value - std::round(2 * value)) > 1e-8;
           }))
         throw std::runtime_error("1RDM basis: selected complex ES-HDF band is missing its real/imaginary partner; "
                                  "additional measurement-component support is required");
+      // For a self-conjugate sector a single real component is sufficient only
+      // if the source is real up to a global phase. Cauchy-Schwarz equality,
+      // |integral(phi^2)|=integral(|phi|^2), determines that phase analytically.
+      if (!record.norm_per_volume || !record.square_per_volume ||
+          *record.norm_per_volume <= 0)
+        throw std::runtime_error("1RDM basis: self-conjugate source phase requires analytic norm and square moments");
+      const double magnitude = *record.norm_per_volume;
+      if (std::abs(std::abs(*record.square_per_volume) - magnitude) > 1e-10 * magnitude)
+        throw std::runtime_error("1RDM basis: the selected self-conjugate complex band has independent real/imaginary "
+                                 "components but only one native contributor is available");
+      const Complex conjugation = std::conj(*record.square_per_volume) / magnitude;
+      const Complex denominator = source->coefficient + std::conj(source->coefficient) * conjugation;
+      if (std::abs(denominator) < 1e-10)
+        throw std::runtime_error("1RDM basis: the stored real contributor vanishes for the requested source orbital");
+      const Complex inverse = 1.0 / denominator;
+      rows_[i] = {{i, inverse}};
+      auto norm = norms[i];
+      if (norm.squared_norm)
+      {
+        *norm.squared_norm *= std::norm(inverse);
+        norm.derivation = "source complex function reconstructed from analytic norm/square moments and one real contributor";
+      }
+      setLogical(i, source->source, norm, false);
+      logical_.functions[i].complex_valued = std::abs(inverse.imag()) > 1e-10;
+      roles_[i] = "source_orbital";
+      reconstructed_ = reconstructed_ || !close(inverse, {1, 0});
     }
     if (!selected_axes.empty())
     {
@@ -123,6 +170,31 @@ public:
     logical_.validate(selected_axes.empty() ? norms.size() : selected_axes.size());
   }
 
+  // A genuinely complex source in a self-conjugate sector needs its discarded
+  // imaginary component. This does not add a second reported source axis.
+  static std::optional<orbital_provenance::Function> independentImaginaryPartner(
+      const OrbitalProvenance& native, const orbital_provenance::Function& function)
+  {
+    const auto source = realSource(native, function);
+    if (!source)
+      return {};
+    const auto& record = native.sources[source->source];
+    if (!record.reduced_k || !record.norm_per_volume || !record.square_per_volume ||
+        *record.norm_per_volume <= 0 ||
+        std::any_of(record.reduced_k->begin(), record.reduced_k->end(), [](double value) {
+          return std::abs(2 * value - std::round(2 * value)) > 1e-8;
+        }) ||
+        std::abs(std::abs(*record.square_per_volume) - *record.norm_per_volume) <=
+            1e-10 * *record.norm_per_volume)
+      return {};
+    auto imaginary = function;
+    imaginary.local_index = -1; // a recovered channel, not another selected SPO
+    imaginary.measurement_auxiliary = true;
+    for (auto& term : imaginary.expansion)
+      term.coefficient *= Complex(0, term.source == source->source ? -1 : 1);
+    return imaginary;
+  }
+
   // For a truncated native C2R pair, identify the already-stored imaginary
   // component. The caller verifies exact CPU C2R support and translation-sector
   // commensurability before using the copied squared norm.
@@ -139,6 +211,7 @@ public:
       return {};
     auto imaginary = last;
     ++imaginary.local_index;
+    imaginary.measurement_auxiliary = true;
     for (auto& term : imaginary.expansion)
       term.coefficient *= std::complex<double>(0, term.source == source->source ? -1 : 1);
     imaginary.normalization.derivation =

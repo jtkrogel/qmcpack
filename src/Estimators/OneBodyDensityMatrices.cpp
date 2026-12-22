@@ -134,12 +134,7 @@ void OneBodyDensityMatrices::Basis::evaluate(ParticleSet& particles, const Posit
     particles.makeMove(p, displacement);
   if (!component_evaluation_sizes.empty())
   {
-    std::size_t offset = 0;
-    for (std::size_t c = 0; c < functions.components.size(); ++c)
-    {
-      const auto count = component_evaluation_sizes[c];
-      // Exact native scalar C2R routines use the requested vector length.
-      // Their coefficient table already contains the omitted imaginary channel.
+    const auto evaluate_component = [&](SPOSet& component, std::size_t offset, std::size_t count) {
       SPOSet::ValueVector v(values.data() + offset, count);
       if (derivatives)
       {
@@ -148,13 +143,23 @@ void OneBodyDensityMatrices::Basis::evaluate(ParticleSet& particles, const Posit
         if (spinor)
         {
           SPOSet::ValueVector ds(spin_gradients.data() + offset, count);
-          functions.components[c]->evaluateVGL_spin(particles, p, v, g, l, ds);
+          component.evaluateVGL_spin(particles, p, v, g, l, ds);
         }
         else
-          functions.components[c]->evaluateVGL(particles, p, v, g, l);
+          component.evaluateVGL(particles, p, v, g, l);
       }
       else
-        functions.components[c]->evaluateValue(particles, p, v);
+        component.evaluateValue(particles, p, v);
+    };
+    std::size_t offset = 0;
+    for (std::size_t c = 0; c < functions.components.size(); ++c)
+    {
+      const auto count = component_evaluation_sizes[c];
+      SPOSet* auxiliary = imaginary_components.empty() ? nullptr : imaginary_components[c].functions.get();
+      const std::size_t extra = auxiliary ? auxiliary->getOrbitalSetSize() : 0;
+      evaluate_component(*functions.components[c], offset, count - extra);
+      if (auxiliary)
+        evaluate_component(*auxiliary, offset + count - extra, extra);
       offset += count;
     }
   }
@@ -759,7 +764,9 @@ void OneBodyDensityMatrices::applySourceNormalization(Communicate* comm)
       std::vector<orbital_provenance::Normalization> complete_norms;
       basis.component_evaluation_sizes.clear();
       basis.selected_native_axes.clear();
-      std::size_t original_offset = 0;
+      basis.imaginary_components.clear();
+      basis.imaginary_components.resize(basis.functions.components.size());
+      std::size_t original_offset = 0, component_index = 0;
       bool completed = false;
       for (const auto& component : basis.functions.components)
       {
@@ -791,8 +798,37 @@ void OneBodyDensityMatrices::applySourceNormalization(Communicate* comm)
           complete.functions.push_back(std::move(*partner));
           completed = true;
         }
-        basis.component_evaluation_sizes.push_back(count + bool(partner));
+        std::vector<std::size_t> missing;
+        for (std::size_t i = 0; i < count; ++i)
+          if (auto imaginary = obdm::BasisConstruction::independentImaginaryPartner(
+                  native, native.functions[original_offset + i]))
+          {
+            const auto& function = native.functions[original_offset + i];
+            const auto term = std::find_if(function.expansion.begin(), function.expansion.end(),
+                [&](const auto& entry) { return !native.sources[entry.source].conjugated; });
+            const auto& source = native.sources[term->source];
+            auto norm = native_norms[original_offset + i];
+            if (!norm.squared_norm ||
+                norm.domain != orbital_provenance::NormDomain::simulation_cell)
+              throw std::runtime_error("imaginary recovery requires an established cell-domain source norm");
+            norm.squared_norm = *source.norm_per_volume * orbital_provenance::volume(norm.cell) -
+                *norm.squared_norm;
+            norm.derivation = "analytic complex source norm minus its stored real-contributor norm";
+            norm.validate();
+            imaginary->normalization = norm;
+            complete.functions.push_back(std::move(*imaginary));
+            complete_norms.push_back(norm);
+            missing.push_back(original_offset + i);
+          }
+        if (!missing.empty())
+        {
+          basis.imaginary_components[component_index].functions =
+              obdm_source::recoverImaginaryMeasurementComponents(*component, native, missing);
+          completed = true;
+        }
+        basis.component_evaluation_sizes.push_back(count + bool(partner) + missing.size());
         original_offset += count;
+        ++component_index;
       }
       if (!completed)
         basis.component_evaluation_sizes.clear();

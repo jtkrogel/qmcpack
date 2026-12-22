@@ -12,6 +12,11 @@ namespace qmcplusplus::obdm_source
 // mode. Numerical norm replacement cannot repair the selected orbital identity.
 void validateNativeConstruction(const SPOSet& functions, const Lattice& lattice);
 
+// Rebuild only missing imaginary measurement channels from accessible source
+// coefficients at the original mesh/phase. Trial evaluation is unchanged.
+std::unique_ptr<SPOSet> recoverImaginaryMeasurementComponents(const SPOSet& original,
+    const OrbitalProvenance& info, const std::vector<std::size_t>& indices);
+
 // Construction-derived norms associated with the supplied computational functions.
 // Gaussian records describe the analytic source before image truncation/radial interpolation/cutoff.
 // A logical source-basis adapter must request norms after its reconstruction;

@@ -18,6 +18,7 @@ inline void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& i
   std::vector<std::string> sposets, domains, derivations;
   std::vector<int> local_indices, storage_indices, complex_values, spinors, norm_known, harmonics;
   std::vector<int> sector_known;
+  std::vector<int> auxiliaries;
   Matrix<double> sectors(info.functions.size(), 3), sector_cells(info.functions.size(), 9);
   sectors = 0;
   sector_cells = 0;
@@ -34,6 +35,7 @@ inline void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& i
     storage_indices.push_back(function.storage_index);
     complex_values.push_back(function.complex_valued);
     spinors.push_back(function.spinor);
+    auxiliaries.push_back(function.measurement_auxiliary);
     sector_known.push_back(bool(function.sector.reduced_k));
     if (function.sector.reduced_k)
     {
@@ -61,6 +63,7 @@ inline void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& i
   file.write(storage_indices, "storage_indices");
   file.write(complex_values, "complex_valued");
   file.write(spinors, "spinor");
+  file.write(auxiliaries, "measurement_auxiliary");
   file.write(sector_known, "translation_sector_known");
   file.write(sectors, "translation_sectors");
   file.write(sector_cells, "translation_cells");
@@ -121,6 +124,11 @@ inline void writeManifestSources(hdf_archive& file, const OrbitalProvenance& inf
       file.write(std::vector<double>(source.cartesian_k->begin(), source.cartesian_k->end()), "cartesian_k");
     if (source.fourier_mesh)
       file.write(std::vector<int>(source.fourier_mesh->begin(), source.fourier_mesh->end()), "fourier_mesh");
+    if (source.norm_per_volume)
+      file.write(*source.norm_per_volume, "norm_per_volume");
+    if (source.square_per_volume)
+      file.write(std::vector<double>{source.square_per_volume->real(), source.square_per_volume->imag()},
+                 "square_per_volume");
     file.pop();
   }
   file.pop();

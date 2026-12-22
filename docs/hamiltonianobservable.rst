@@ -2946,6 +2946,21 @@ exported minus-k band. The construction phase and normalization are included
 before matrix contraction. Real trial builds write complex matrix histories
 when these measurement functions require them.
 
+At Gamma and other self-conjugate sectors, analytic source norm and square
+moments distinguish a real orbital with a global complex phase from two
+independent real components. A single sufficient contributor reconstructs the
+input phase and remains one matrix axis; no duplicate conjugate is introduced.
+When a native CPU R2R set requires an independent imaginary component,
+the estimator reopens the accessible source coefficients and constructs only
+that missing channel at the original FFT mesh and phase. Its private spline
+coefficients are shared across crowd clones; evaluation scratch is private.
+Recovered contributors have ``measurement_auxiliary=true`` and local index
+``-1`` in the manifest, rather than a fictitious input SPO index. They do not
+add reported matrix axes. Other unavailable independent constructions receive
+an explicit diagnostic. Direct complex splines also retain the input phase by
+removing only the reader's construction phase. The source moments are recorded
+in the manifest.
+
 If a selected native CPU C2R SPO subset omits the imaginary partner of its final
 complex band, the estimator evaluates the already-stored partner in private
 scratch. A single requested source orbital still has a 1-by-1 matrix. No extra

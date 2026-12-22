@@ -101,6 +101,11 @@ struct SourceOrbital
   std::optional<Position> reduced_k;
   // The source spectrum is restricted by this native FFT mesh, when present.
   std::optional<std::array<int, 3>> fourier_mesh;
+  // Analytic moments of the referenced complex spline interpolant, before the
+  // reader's phase/real-component construction. They distinguish a real
+  // function with a global phase from genuinely independent Re/Im functions.
+  std::optional<double> norm_per_volume;
+  std::optional<std::complex<double>> square_per_volume;
 };
 struct SourceTerm
 {
@@ -116,6 +121,7 @@ struct Function
   TranslationSector sector;
   bool complex_valued = false;
   bool spinor = false; // inner product includes ds/(2*pi)
+  bool measurement_auxiliary = false; // recovered evaluation channel; never an extra selected axis
   int storage_index = -1; // optional computational band index, not a source-file row
   // phi_selected(r,s) = sum_t coefficient_t * exp(i*h_t*s) * phi_source_t(r).
   // These are function-construction records, not a second rotation of matrix data.
@@ -142,6 +148,15 @@ struct OrbitalProvenance
       if (source.reduced_k && !finite(*source.reduced_k))
         throw std::invalid_argument("Orbital provenance: nonfinite source reduced wave vector");
       if (source.defining_cell) orbital_provenance::volume(*source.defining_cell);
+      if (source.norm_per_volume &&
+          (!finite(*source.norm_per_volume) || *source.norm_per_volume < 0))
+        throw std::invalid_argument("Orbital provenance: invalid source norm moment");
+      if (source.square_per_volume &&
+          (!source.norm_per_volume || !finite(source.square_per_volume->real()) ||
+           !finite(source.square_per_volume->imag()) ||
+           std::abs(*source.square_per_volume) >
+               *source.norm_per_volume * (1 + 128 * std::numeric_limits<double>::epsilon())))
+        throw std::invalid_argument("Orbital provenance: invalid source square moment");
       if (source.fourier_mesh)
         for (int n : *source.fourier_mesh)
           if (n <= 0) throw std::invalid_argument("Orbital provenance: invalid Fourier mesh");

@@ -17,6 +17,12 @@
 #include "QMCWaveFunctions/BsplineFactory/SplineC2C.h"
 #else
 #include "QMCWaveFunctions/BsplineFactory/SplineR2R.h"
+#include "QMCWaveFunctions/BsplineFactory/einspline_helper.hpp"
+#include "spline2/MultiBspline.hpp"
+#include "spline2/MultiBsplineSetter.hpp"
+#include "spline2/MultiBsplineOffloadMapperBase.hpp"
+#include "einspline/bspline_create.h"
+#include <fftw3.h>
 #endif
 
 namespace qmcplusplus::obdm_source
@@ -159,7 +165,134 @@ std::vector<Norm> splineNorms(const Spline& spline, const Lattice& lattice, int 
   }
   return result;
 }
+
+#ifndef QMC_COMPLEX
+template<class ST> class ImaginaryMeasurementSpline final : public SplineR2R<ST>
+{
+public:
+  ImaginaryMeasurementSpline(const SplineR2R<ST>& original, std::size_t count,
+                             std::unique_ptr<MultiBsplineBase<ST>> table)
+      : SplineR2R<ST>(original.getName() + "::measurement_imaginary", count,
+                      original.getPrimitiveLattice(), std::move(table))
+  {
+    this->HalfG = original.getHalfG();
+    this->resizeStorage(count);
+  }
+  std::unique_ptr<SPOSet> makeClone() const override
+  { return std::make_unique<ImaginaryMeasurementSpline>(*this); }
+};
+
+template<class ST>
+std::unique_ptr<SPOSet> recoverImaginaryComponents(const SplineR2R<ST>& original,
+    const OrbitalProvenance& info, const std::vector<std::size_t>& indices)
+{
+  if (original.isOMPoffload() || indices.empty())
+    throw std::runtime_error("1RDM basis: imaginary-component recovery requires a native CPU R2R set");
+  const auto& first = info.functions.at(indices.front());
+  const auto first_term = std::find_if(first.expansion.begin(), first.expansion.end(),
+      [&](const auto& term) { return !info.sources[term.source].conjugated; });
+  if (first_term == first.expansion.end())
+    throw std::runtime_error("1RDM basis: missing complex source for imaginary recovery");
+  const auto& source = info.sources[first_term->source];
+  if (!source.fourier_mesh)
+    throw std::runtime_error("1RDM basis: source FFT mesh is missing");
+  TinyVector<int, 3> mesh;
+  std::size_t points = 1;
+  for (int d = 0; d < 3; ++d)
+  {
+    mesh[d] = source.fourier_mesh->at(d);
+    if (std::size_t(mesh[d]) > std::numeric_limits<int>::max() / points)
+      throw std::runtime_error("1RDM basis: source FFT extent exceeds the supported range");
+    points *= mesh[d];
+  }
+  Array<std::complex<double>, 3> spectrum(mesh[0], mesh[1], mesh[2]);
+  auto plan = std::unique_ptr<std::remove_pointer_t<fftw_plan>, decltype(&fftw_destroy_plan)>(
+      fftw_plan_dft_3d(mesh[0], mesh[1], mesh[2],
+                      reinterpret_cast<fftw_complex*>(spectrum.data()),
+                      reinterpret_cast<fftw_complex*>(spectrum.data()), +1, FFTW_ESTIMATE),
+      &fftw_destroy_plan);
+  if (!plan)
+    throw std::runtime_error("1RDM basis: cannot create the source FFT plan");
+  Ugrid grids[3]{};
+  BCtype_d boundaries[3]{};
+  for (int d = 0; d < 3; ++d)
+  {
+    grids[d].start = 0;
+    grids[d].end = 1;
+    grids[d].num = mesh[d];
+    boundaries[d].lCode = boundaries[d].rCode =
+        original.getHalfG()[d] ? ANTIPERIODIC : PERIODIC;
+  }
+  auto table = std::make_unique<MultiBspline<ST>>(grids, boundaries, indices.size());
+  std::vector<double> imaginary(points);
+  hdf_archive input;
+  std::string opened;
+  const double two_pi = 2 * std::acos(-1.);
+  for (std::size_t slot = 0; slot < indices.size(); ++slot)
+  {
+    const auto& function = info.functions.at(indices[slot]);
+    auto term = std::find_if(function.expansion.begin(), function.expansion.end(),
+        [&](const auto& entry) { return !info.sources[entry.source].conjugated; });
+    if (term == function.expansion.end())
+      throw std::runtime_error("1RDM basis: missing complex source for imaginary recovery");
+    const auto& band = info.sources[term->source];
+    if (band.fourier_mesh != source.fourier_mesh || !band.reduced_k || band.file.empty())
+      throw std::runtime_error("1RDM basis: incompatible or unavailable imaginary-component source");
+    if (opened != band.file)
+    {
+      input.close();
+      if (!input.open(band.file, H5F_ACC_RDONLY))
+        throw std::runtime_error("1RDM basis: cannot reopen source orbital file " + band.file);
+      opened = band.file;
+    }
+    const auto source_root = band.dataset.substr(0, band.dataset.find("/spin_"));
+    std::vector<TinyVector<int, 3>> vectors;
+    if (!input.readEntry(vectors, source_root + "/gvectors") &&
+        !input.readEntry(vectors, "/electrons/kpoint_0/gvectors"))
+      throw std::runtime_error("1RDM basis: cannot read source reciprocal vectors");
+    Vector<std::complex<double>> coefficients(vectors.size());
+    if (!input.readEntry(coefficients, band.dataset) || coefficients.size() != vectors.size())
+      throw std::runtime_error("1RDM basis: cannot read the selected source Fourier coefficients");
+    unpack4fftw(coefficients, vectors, mesh, spectrum);
+    fftw_execute(plan.get());
+    const auto phase = 2.0 * term->coefficient;
+    for (int ix = 0; ix < mesh[0]; ++ix)
+      for (int iy = 0; iy < mesh[1]; ++iy)
+        for (int iz = 0; iz < mesh[2]; ++iz)
+        {
+          const double angle = two_pi * (band.reduced_k->at(0) * ix / mesh[0] +
+              band.reduced_k->at(1) * iy / mesh[1] + band.reduced_k->at(2) * iz / mesh[2]);
+          const std::size_t point = (std::size_t(ix) * mesh[1] + iy) * mesh[2] + iz;
+          imaginary[point] = std::imag(phase * std::polar(1., angle) * spectrum(ix, iy, iz));
+        }
+    auto single = std::unique_ptr<UBspline_3d_d, decltype(&destroy_Bspline)>(
+        create_UBspline_3d_d(grids[0], grids[1], grids[2],
+                            boundaries[0], boundaries[1], boundaries[2], imaginary.data()), &destroy_Bspline);
+    if (!single)
+      throw std::runtime_error("1RDM basis: cannot construct the private imaginary spline");
+    MultiBsplineSetter<ST> setter(*table, indices.size());
+    setter.setOneSpline(*single, slot);
+  }
+  return std::make_unique<ImaginaryMeasurementSpline<ST>>(original, indices.size(), std::move(table));
+}
+#endif
+
 } // namespace
+
+
+std::unique_ptr<SPOSet> recoverImaginaryMeasurementComponents(const SPOSet& original,
+    const OrbitalProvenance& info, const std::vector<std::size_t>& indices)
+{
+#ifndef QMC_COMPLEX
+  if (const auto* spline = dynamic_cast<const SplineR2R<float>*>(&original);
+      spline && typeid(original) == typeid(SplineR2R<float>))
+    return recoverImaginaryComponents(*spline, info, indices);
+  if (const auto* spline = dynamic_cast<const SplineR2R<double>*>(&original);
+      spline && typeid(original) == typeid(SplineR2R<double>))
+    return recoverImaginaryComponents(*spline, info, indices);
+#endif
+  throw std::runtime_error("1RDM basis: unavailable independent component requires native CPU R2R source recovery");
+}
 
 void validateNativeConstruction(const SPOSet& functions, const Lattice& lattice)
 {
