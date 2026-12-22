@@ -136,6 +136,19 @@ public:
 
   std::unique_ptr<SPOSet> makeClone() const override { return std::make_unique<SplineC2R>(*this); }
 
+  /** Enable the stored imaginary contributor of a truncated final pair.
+   * Call only on a private CPU measurement clone. The nominal selected SPO
+   * count, coefficient table and ordinary wavefunction objects are unchanged.
+   * The caller supplies value/gradient vectors with one additional entry.
+   */
+  void enableLastPairForMeasurement()
+  {
+    if (offload_mapper_ || OrbitalSetSize != 2 * nComplexBands + 1 ||
+        kPoints.size() != static_cast<std::size_t>(nComplexBands + 1))
+      throw std::runtime_error("C2R measurement completion requires one truncated final pair on CPU");
+    ++nComplexBands;
+  }
+
   void resizeStorage(size_t n) override;
 
   /// this routine can not be called from threaded region

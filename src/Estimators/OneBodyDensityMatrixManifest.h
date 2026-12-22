@@ -1,0 +1,170 @@
+//////////////////////////////////////////////////////////////////////////////////////
+// This file is distributed under the University of Illinois/NCSA Open Source License.
+// See LICENSE file in top directory for details.
+// Copyright (c) 2026 QMCPACK developers.
+//////////////////////////////////////////////////////////////////////////////////////
+#ifndef QMCPLUSPLUS_ONE_BODY_DENSITY_MATRIX_MANIFEST_H
+#define QMCPLUSPLUS_ONE_BODY_DENSITY_MATRIX_MANIFEST_H
+
+#include "OneBodyDensityMatrixBasis.h"
+#include "OhmmsPETE/OhmmsMatrix.h"
+#include "hdf/hdf_archive.h"
+#include <filesystem>
+
+namespace qmcplusplus::obdm
+{
+inline void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& info)
+{
+  std::vector<std::string> sposets, domains, derivations;
+  std::vector<int> local_indices, storage_indices, complex_values, spinors, norm_known, harmonics;
+  std::vector<std::uint64_t> offsets{0}, source_indices;
+  std::vector<double> squared_norms;
+  std::vector<std::complex<double>> coefficients;
+  Matrix<double> cells(info.functions.size(), 9);
+  cells = 0;
+  for (std::size_t i = 0; i < info.functions.size(); ++i)
+  {
+    const auto& function = info.functions[i];
+    sposets.push_back(function.sposet);
+    local_indices.push_back(function.local_index);
+    storage_indices.push_back(function.storage_index);
+    complex_values.push_back(function.complex_valued);
+    spinors.push_back(function.spinor);
+    const auto& norm = function.normalization;
+    norm_known.push_back(bool(norm.squared_norm));
+    squared_norms.push_back(norm.squared_norm.value_or(0));
+    domains.push_back(norm.domain == orbital_provenance::NormDomain::simulation_cell ? "simulation_cell" :
+        norm.domain == orbital_provenance::NormDomain::all_space ? "all_space" : "unknown");
+    derivations.push_back(norm.derivation.empty() ? "unavailable" : norm.derivation);
+    if (norm.domain == orbital_provenance::NormDomain::simulation_cell)
+      std::copy(norm.cell.begin(), norm.cell.end(), cells[i]);
+    for (const auto& term : function.expansion)
+    {
+      source_indices.push_back(term.source);
+      coefficients.push_back(term.coefficient);
+      harmonics.push_back(term.spin_harmonic);
+    }
+    offsets.push_back(source_indices.size());
+  }
+  file.write(sposets, "sposets");
+  file.write(local_indices, "local_indices");
+  file.write(storage_indices, "storage_indices");
+  file.write(complex_values, "complex_valued");
+  file.write(spinors, "spinor");
+  file.write(norm_known, "source_norm_known");
+  file.write(squared_norms, "source_squared_norms");
+  file.write(domains, "normalization_domains");
+  file.write(derivations, "normalization_derivations");
+  file.write(cells, "normalization_cells");
+  file.push("source_expansion", true);
+  file.write(offsets, "row_offsets");
+  if (!source_indices.empty())
+  {
+    Matrix<double> packed(coefficients.size(), 2);
+    for (std::size_t i = 0; i < coefficients.size(); ++i)
+    {
+      packed(i, 0) = coefficients[i].real();
+      packed(i, 1) = coefficients[i].imag();
+    }
+    file.write(source_indices, "source_indices");
+    file.write(packed, "coefficients");
+    file.write(harmonics, "spin_harmonics");
+  }
+  file.pop();
+}
+
+inline void writeManifestSources(hdf_archive& file, const OrbitalProvenance& info)
+{
+  const std::uint64_t count = info.sources.size();
+  file.write(count, "source_count");
+  file.push("sources", true);
+  for (std::size_t i = 0; i < info.sources.size(); ++i)
+  {
+    const auto& source = info.sources[i];
+    file.push("source_" + std::to_string(i), true);
+    file.write(source.format, "format");
+    file.write(source.file, "file");
+    const auto resolved = source.file.empty() ? std::string{} :
+        std::filesystem::absolute(source.file).lexically_normal().string();
+    file.write(resolved, "resolved_file");
+    file.write(source.dataset, "dataset");
+    file.write(source.row, "row");
+    file.write(source.spin, "spin");
+    file.write(source.kpoint, "kpoint_index");
+    file.write(source.band, "band_index");
+    file.write(source.conjugated, "conjugated");
+    file.write(source.phase_convention, "phase_convention");
+    file.write(source.representation, "representation");
+    file.write(source.storage_type, "storage_type");
+    if (source.defining_cell)
+    {
+      Matrix<double> cell(3, 3);
+      std::copy(source.defining_cell->begin(), source.defining_cell->end(), cell.data());
+      file.write(cell, "defining_cell");
+    }
+    if (source.reduced_k)
+      file.write(std::vector<double>(source.reduced_k->begin(), source.reduced_k->end()), "reduced_k");
+    if (source.cartesian_k)
+      file.write(std::vector<double>(source.cartesian_k->begin(), source.cartesian_k->end()), "cartesian_k");
+    if (source.fourier_mesh)
+      file.write(std::vector<int>(source.fourier_mesh->begin(), source.fourier_mesh->end()), "fourier_mesh");
+    file.pop();
+  }
+  file.pop();
+}
+
+template<class Factors>
+void writeBasisManifest(hdf_archive& file, const BasisConstruction& construction, const Factors& factors)
+{
+  writeManifestSources(file, construction.contributors());
+  file.push("contributors", true);
+  writeManifestFunctions(file, construction.contributors());
+  file.pop();
+  file.push("matrix_axes", true);
+  writeManifestFunctions(file, construction.logical());
+  file.write(construction.roles(), "roles");
+  file.write(factors, "effective_factors");
+  file.pop();
+  std::vector<std::uint64_t> offsets{0}, indices;
+  std::vector<std::complex<double>> raw, normalized;
+  bool normalization_known = true;
+  for (const auto& function : construction.contributors().functions)
+    normalization_known = normalization_known && function.normalization.squared_norm &&
+        *function.normalization.squared_norm > 0;
+  for (std::size_t i = 0; i < construction.logical().functions.size(); ++i)
+  {
+    for (const auto& term : construction.row(i))
+    {
+      indices.push_back(term.contributor);
+      raw.push_back(term.coefficient);
+    }
+    if (normalization_known)
+      for (const auto& term : construction.normalizedRow(i, factors[i]))
+        normalized.push_back(term.coefficient);
+    offsets.push_back(indices.size());
+  }
+  file.push("transformation", true);
+  file.write(offsets, "row_offsets");
+  file.write(indices, "contributor_indices");
+  file.write(normalization_known, "normalized_contributors_available");
+  const auto write_coefficients = [&](const auto& coefficients, const std::string& name) {
+    Matrix<double> packed(coefficients.size(), 2);
+    for (std::size_t i = 0; i < coefficients.size(); ++i)
+    {
+      packed(i, 0) = coefficients[i].real();
+      packed(i, 1) = coefficients[i].imag();
+    }
+    file.write(packed, name);
+  };
+  write_coefficients(raw, "raw_coefficients");
+  if (normalization_known)
+    write_coefficients(normalized, "normalized_coefficients");
+  const std::string convention =
+      "row i constructs measured axis i from listed contributors; coefficients store real,imag; "
+      "raw_coefficients act on native values before effective_factors; normalized_coefficients "
+      "act on individually source-normalized contributors and include effective_factors";
+  file.write(convention, "convention");
+  file.pop();
+}
+} // namespace qmcplusplus::obdm
+#endif

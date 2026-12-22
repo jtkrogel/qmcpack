@@ -9,8 +9,10 @@
 #include "Estimators/OperatorEstBase.h"
 #include "QMCWaveFunctions/CompositeSPOSet.h"
 #include "OneBodyDensityMatricesInput.h"
+#include "OneBodyDensityMatrixBasis.h"
 #include "ParticleBase/RandomSeqGenerator.h"
 #include <array>
+#include "type_traits/complex_help.hpp"
 
 class Communicate;
 
@@ -27,6 +29,7 @@ class OneBodyDensityMatrices : public OperatorEstBase
 public:
   using Value = QMCTraits::ValueType;
   using FullPrecValue = QMCTraits::FullPrecValueType;
+  using MeasurementComplex = std::complex<QMCTraits::FullPrecRealType>;
   using Real = QMCTraits::FullPrecRealType;
   using FullPrecReal = Real;
   using Position = TinyVector<Real, OHMMS_DIM>;
@@ -62,7 +65,31 @@ private:
     Real normalization_error = 0;
     SPOSet::ValueVector values, laplacians, spin_gradients;
     SPOSet::GradVector gradients;
-    Matrix<FullPrecValue> samples;
+    std::shared_ptr<const obdm::BasisConstruction> construction;
+    std::vector<std::size_t> component_evaluation_sizes, selected_native_axes;
+    std::vector<MeasurementComplex> transformed_values, transformed_spin_gradients;
+    std::vector<std::array<MeasurementComplex, OHMMS_DIM>> transformed_gradients;
+    template<class T> T value(std::size_t b) const
+    {
+      if constexpr (IsComplex_t<T>::value)
+        return construction && construction->reconstructed() ? T(transformed_values[b]) : T(values[b]);
+      else
+        return T(values[b]);
+    }
+    template<class T> T gradient(std::size_t b, int d) const
+    {
+      if constexpr (IsComplex_t<T>::value)
+        return construction && construction->reconstructed() ? T(transformed_gradients[b][d]) : T(gradients[b][d]);
+      else
+        return T(gradients[b][d]);
+    }
+    template<class T> T spinGradient(std::size_t b) const
+    {
+      if constexpr (IsComplex_t<T>::value)
+        return construction && construction->reconstructed() ? T(transformed_spin_gradients[b]) : T(spin_gradients[b]);
+      else
+        return T(spin_gradients[b]);
+    }
     Basis(const SPOMap& spomap, const std::vector<std::string>& names, int representative, size_t tile);
     void evaluate(ParticleSet& particles, const Position& r, Real spin, bool spinor, bool derivatives, int particle = -1);
     size_t size() const { return functions.size(); }
@@ -73,7 +100,14 @@ private:
   void evaluateMatrix(ParticleSet& particles, TrialWaveFunction& psi, const MCPWalker& walker,
                       RandomBase<FullPrecReal>& rng);
   void validateParticles(const ParticleSet& particles) const;
+  template<class T> struct MeasurementBuffers
+  {
+    std::vector<Matrix<T>> samples, particle_basis, ratios, integrated_basis, projected_ratios, number_matrix;
+  };
   void allocate();
+  template<class T> void allocateBuffers(MeasurementBuffers<T>& buffers);
+  template<class T> void evaluateMatrixImpl(ParticleSet& particles, TrialWaveFunction& psi, const MCPWalker& walker,
+                                            RandomBase<FullPrecReal>& rng, MeasurementBuffers<T>& buffers);
   bool preferBasisFirst(int particles) const;
   void applySourceNormalization(Communicate* comm);
   void normalizeBasis(ParticleSet& particles, Communicate* comm = nullptr);
@@ -102,6 +136,7 @@ private:
   Lattice lattice_;
   SpeciesSet species_;
   const bool is_spinor_;
+  bool complex_output_ = IsComplex_t<Value>::value;
   size_t samples_ = 0;
   size_t tile_ = 0;
   Sampling sampling_ = Sampling::NO_SAMPLING;
@@ -139,7 +174,10 @@ private:
   // Favor the smaller quadratic-basis product with a conservative tiled-call
   // crossover. Each crowd owns its bounded intermediate arrays.
   std::vector<bool> basis_first_;
-  std::vector<Matrix<FullPrecValue>> particle_basis_, ratios_, integrated_basis_, projected_ratios_, number_matrix_;
+  MeasurementBuffers<FullPrecValue> matrices_;
+  // Empty for the native arithmetic path; real trial builds allocate this only
+  // when their selected measurement functions require complex arithmetic.
+  MeasurementBuffers<MeasurementComplex> complex_matrices_;
   std::vector<Value> psi_ratios_;
   std::vector<Position> rsamples_;
   std::vector<Real> ssamples_, samples_weights_;

@@ -86,13 +86,6 @@ public:
   static void tile(OneBodyDensityMatrices& estimator, size_t length)
   {
     estimator.tile_ = std::min(length, estimator.samples_);
-    for (auto& basis : estimator.bases_)
-      basis.samples.resize(estimator.tile_, basis.size());
-    estimator.particle_basis_.clear();
-    estimator.ratios_.clear();
-    estimator.integrated_basis_.clear();
-    estimator.projected_ratios_.clear();
-    estimator.number_matrix_.clear();
     estimator.allocate();
   }
   // mode -1 selects automatic dimensions; 0 retains corrected original
@@ -111,14 +104,15 @@ public:
   { estimator.timers_.products.set_active_by_timer_threshold(enabled ? timer_level_fine : timer_level_none); }
   static size_t matrixAndSampleBytes(const OneBodyDensityMatrices& estimator)
   {
-    size_t elements = 0;
-    for (const auto& basis : estimator.bases_)
-      elements += basis.samples.size();
-    for (const auto* matrices : {&estimator.particle_basis_, &estimator.ratios_,
-                                 &estimator.integrated_basis_, &estimator.projected_ratios_, &estimator.number_matrix_})
-      for (const auto& matrix : *matrices)
-        elements += matrix.size();
-    return elements * sizeof(OneBodyDensityMatrices::FullPrecValue) +
+    const auto matrix_bytes = [](const auto& buffers) {
+      std::size_t bytes = 0;
+      for (const auto* matrices : {&buffers.samples, &buffers.particle_basis, &buffers.ratios,
+                                   &buffers.integrated_basis, &buffers.projected_ratios, &buffers.number_matrix})
+        for (const auto& matrix : *matrices)
+          bytes += matrix.size() * sizeof(*matrix.data());
+      return bytes;
+    };
+    return matrix_bytes(estimator.matrices_) + matrix_bytes(estimator.complex_matrices_) +
         estimator.rsamples_.size() * sizeof(OneBodyDensityMatrices::Position) +
         (estimator.ssamples_.size() + estimator.samples_weights_.size()) * sizeof(double) +
         estimator.psi_ratios_.size() * sizeof(OneBodyDensityMatrices::Value);

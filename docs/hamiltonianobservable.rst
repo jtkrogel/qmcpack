@@ -1682,9 +1682,13 @@ across collinear species at each sample. Spinor states retain the shared spinor
 basis and density integrator; no separate noncollinear up/down basis mode is
 implied by the collinear input.
 
-All three integrators measure the finite cell defined by ``scale`` and
-``center``/``corner``. Uniform/grid weights are ``V/M``. The corrected density
-integrator uses ``q=(1-a)/V+a*average_species(average_basis(abs(phi)^2))``,
+For PBC, all three integrators cover the full simulation cell. For OBC,
+density sampling covers all space, while uniform/grid integration requires
+an explicitly defined finite window. ``scale`` and ``center``/``corner`` define
+that finite OBC window. Deprecated PBC cropping requests emit a warning and use
+the full cell. Uniform/grid weights are
+``V/M``. The PBC density integrator uses
+``q=(1-a)/V+a*average_species(average_basis(abs(phi)^2))``,
 where ``a`` is ``density_fraction`` (default ``0.95``). Every nonempty species
 has equal positive weight. The fraction must be finite and in ``[0,1]``;
 ``0`` selects a uniform target and ``1`` selects pure orbital density. For example::
@@ -1695,7 +1699,9 @@ has equal positive weight. The fraction must be finite and in ``[0,1]``;
 Its drift is ``timestep*grad(log(q))/2`` and its integration weight is
 ``1/(M*q)``. Proposals outside the finite cell are rejected; value,
 spatial/spin drift, forward/reverse Gaussian acceptance, and weights use this
-same proposal. A nonzero uniform component supplies density at orbital nodes.
+same proposal. For all-space OBC, ``a=1`` and the uniform component is absent;
+the inner sampler's support is independent of the main driver's move bounds.
+For PBC, a nonzero uniform component supplies density at orbital nodes.
 For pure orbital density, zero-density proposals are rejected and initialization
 must find positive support within 128 attempts. No alternate orbital weighting
 or envelope proposal is selected by this parameter.
@@ -2872,6 +2878,34 @@ remain part of the total spinor potential energy.
 Resolved PairCorrelation also writes the total AA distribution using pair-population
 weights. The name ``total`` identifies aggregate density and explicitly
 requested spin-summed matrix output.
+
+Selected real spline pairs and orbital identification
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A complete independent real/imaginary pair constructed from one complex ES-HDF
+band is measured as the source orbital and its derived conjugate. The conjugate
+references that same exported band and is not identified with an independently
+exported minus-k band. The construction phase and normalization are included
+before matrix contraction. Real trial builds write complex matrix histories
+when these measurement functions require them.
+
+If a selected native CPU C2R SPO subset omits the imaginary partner of its final
+complex band, the estimator evaluates the already-stored partner in private
+scratch. A single requested source orbital still has a 1-by-1 matrix. No extra
+trial orbital is added. Equality of the two contributor norms is derived from
+their non-self-conjugate translation sector in a checked commensurate cell.
+Unsupported or incomplete constructions are diagnosed.
+
+``<instance>/orbital_manifest`` has a versioned schema. Each ``basis_i`` records
+source file/dataset/band references, both real contributors, normalization
+domains and derivations, selected native indices, measured-axis roles, and a
+sparse contributor-to-axis transformation. Coefficients have real/imaginary
+columns; row offsets and contributor indices are zero-based. Raw coefficients
+act on native values before the effective output factors; normalized
+coefficients act on individually normalized contributors and already include
+those output factors. Each matrix channel stores its absolute ``basis_manifest``
+path. This metadata identifies the calculation basis; it does not export an
+orbital grid or compare basis contents across restarts.
 
 Electron-ion Coulomb and ECP contributions, including spin-orbit terms, use
 equal electron/ion listener shares. Purely electronic one-body terms stay on

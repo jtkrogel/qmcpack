@@ -7,6 +7,8 @@
 #include <catch2/catch_approx.hpp>
 #include "Configuration.h"
 #include "OneBodyDensityMatrixSourceNorms.h"
+#include "OneBodyDensityMatrixBasis.h"
+#include "QMCWaveFunctions/BsplineFactory/SplineOrbitalProvenance.h"
 #include "einspline/bspline_create.h"
 #include "spline2/MultiBspline.hpp"
 #include "spline2/MultiBsplineSetter.hpp"
@@ -79,3 +81,102 @@ TEST_CASE("1RDM coefficient mass weights preserve a constant and reject invalid 
   CHECK_THROWS_AS(obdm_source::cubicSplineSquaredNorms(coefficients.data(),mesh,strides,1,1,{false,false,false},8),std::invalid_argument);
 }
 }
+
+namespace qmcplusplus
+{
+TEST_CASE("1RDM real spline pair reconstructs the file orbital and derived conjugate",
+          "[estimators][obdm_basis]")
+{
+  const orbital_provenance::Cell cell{{4, 0, 0, 0, 3, 0, 0, 0, 2}};
+  SplineBandConstruction band;
+  band.source.format = "eshdf_plane_wave";
+  band.source.file = "explicit_source.h5";
+  band.source.dataset = "/electrons/kpoint_3/spin_0/state_7/psi_g";
+  band.source.band = 7;
+  band.source.kpoint = 3;
+  band.source.spin = 0;
+  band.source.reduced_k = orbital_provenance::Position{{.25, 0, 0}};
+  band.source.defining_cell = cell;
+  band.moments = {4, std::complex<double>{0, 0}};
+  band.phase = std::polar(1., .37);
+  band.two_copies = true;
+  const auto native = makeSplineOrbitalProvenance("chosen", {band}, cell, true, false, 2);
+  std::vector<orbital_provenance::Normalization> norms;
+  for (const auto& function : native.functions)
+    norms.push_back(function.normalization);
+  const obdm::BasisConstruction construction(native, norms);
+  REQUIRE(construction.reconstructed());
+  CHECK(construction.requiresComplex());
+  REQUIRE(construction.logical().functions.size() == 2);
+  CHECK(construction.roles()[1] == "derived_conjugate");
+  CHECK(*construction.logical().functions[0].normalization.squared_norm == Catch::Approx(96));
+  CHECK((*construction.logical().functions[1].sector.reduced_k ==
+         orbital_provenance::Position{{-.25, 0, 0}}));
+  // The partner refers to conjugation of the SAME exported band, not an
+  // independently exported band at minus k.
+  const auto source = construction.logical().functions[1].expansion.front().source;
+  CHECK(construction.logical().sources[source].dataset == band.source.dataset);
+  CHECK(construction.logical().sources[source].conjugated);
+  for (double angle : {-.91, .13, 1.6, 3.72})
+  {
+    const auto file_value = std::polar(2., angle);
+    const auto evaluated = band.phase * file_value;
+    const std::vector<double> real_contributors{evaluated.real(), evaluated.imag()};
+    CHECK(std::abs(construction.evaluate(0, real_contributors) - file_value) < 1e-12);
+    CHECK(std::abs(construction.evaluate(1, real_contributors) - std::conj(file_value)) < 1e-12);
+  }
+  const auto row = construction.normalizedRow(0, 1 / std::sqrt(96.));
+  REQUIRE(row.size() == 2);
+  CHECK(std::abs(row[0].coefficient - std::conj(band.phase) / std::sqrt(2.)) < 1e-12);
+  CHECK(std::abs(row[1].coefficient - std::complex<double>(0, 1) *
+                 std::conj(band.phase) / std::sqrt(2.)) < 1e-12);
+
+  auto permuted = native;
+  std::swap(permuted.functions[0], permuted.functions[1]);
+  const obdm::BasisConstruction reversed(permuted, norms);
+  const auto value = std::polar(2., -.51);
+  const auto evaluated = band.phase * value;
+  const std::vector<double> reversed_values{evaluated.imag(), evaluated.real()};
+  CHECK(std::abs(reversed.evaluate(0, reversed_values) - value) < 1e-12);
+  CHECK(std::abs(reversed.evaluate(1, reversed_values) - std::conj(value)) < 1e-12);
+
+  auto single = native;
+  single.functions.resize(1);
+  CHECK_THROWS_AS(obdm::BasisConstruction(single, {norms.front()}), std::runtime_error);
+  // An explicitly real, single-function basis still has one untransformed axis.
+  single = OrbitalProvenance{};
+  orbital_provenance::Function real_function;
+  real_function.sposet = "explicit_real";
+  real_function.local_index = 0;
+  single.functions.push_back(real_function);
+  const obdm::BasisConstruction selected_single(single, {norms.front()});
+  CHECK_FALSE(selected_single.reconstructed());
+  CHECK_FALSE(selected_single.requiresComplex());
+  CHECK(selected_single.logical().functions.size() == 1);
+  CHECK(selected_single.evaluate(0, std::vector<double>{.61}) == std::complex<double>(.61, 0));
+
+  const obdm::BasisConstruction source_only(native, norms, {0});
+  CHECK(source_only.requiresComplex());
+  CHECK(source_only.contributors().functions.size() == 2);
+  REQUIRE(source_only.logical().functions.size() == 1);
+  CHECK(source_only.roles().front() == "source_orbital");
+  const std::complex<double> source_value = std::polar(2., .29);
+  const auto native_value = band.phase * source_value;
+  CHECK(std::abs(source_only.evaluate(0, std::vector<double>{native_value.real(), native_value.imag()}) -
+                 source_value) < 1e-12);
+  auto truncated = native;
+  truncated.functions.resize(1);
+  auto partner = obdm::BasisConstruction::omittedImaginaryPartner(truncated, truncated.functions.front());
+  REQUIRE(partner);
+  truncated.functions.push_back(*partner);
+  const obdm::BasisConstruction completed(truncated, norms, {0});
+  REQUIRE(completed.logical().functions.size() == 1);
+  CHECK(std::abs(completed.evaluate(0, std::vector<double>{native_value.real(), native_value.imag()}) -
+                 source_value) < 1e-12);
+  CHECK_THROWS_AS(obdm::BasisConstruction(native, norms, {0, 0}), std::invalid_argument);
+
+  auto zero_norm = norms;
+  zero_norm[1].squared_norm = 0;
+  CHECK_THROWS_AS(obdm::BasisConstruction(native, zero_norm), std::runtime_error);
+}
+} // namespace qmcplusplus
