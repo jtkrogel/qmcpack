@@ -427,7 +427,13 @@ class ProjectManager(NexusCore):
                 if not cascade.bundled or cascade.bundler.finished:
                     cascade.progress()
 
-                cascade.check_subcascade()
+        #end for
+        # Check quiescence after all roots have progressed: a failure seen
+        # through one root can make a shared join unreachable through another.
+        inactive_simids = self.failed_dependency_closure()
+        for cid,cascade in progressing_cascades.items():
+            with sim_err_handler(sim=cascade), sim_log_handler(sim=cascade):
+                cascade.check_subcascade(inactive_simids)
                 if cascade.subcascade_finished:
                     finished.append(cid)
         #end for
@@ -435,6 +441,32 @@ class ProjectManager(NexusCore):
             del progressing_cascades[cid]
         #end for
     #end def progress_cascades
+
+
+    def failed_dependency_closure(self):
+        """Return failed nodes and their descendants without changing controls."""
+        pending = list(self.simulations.values()) + list(self.cascades.values())
+        visited = set()
+        failed = []
+        while pending:
+            sim = pending.pop()
+            if sim.simid in visited:
+                continue
+            visited.add(sim.simid)
+            if sim.failed:
+                failed.append(sim)
+            pending.extend(sim.dependents.values())
+            if sim.is_bundle:
+                pending.extend(sim.sims)
+        inactive = set()
+        while failed:
+            sim = failed.pop()
+            if sim.simid in inactive:
+                continue
+            inactive.add(sim.simid)
+            failed.extend(sim.dependents.values())
+        return inactive
+    #end def failed_dependency_closure
 
 
     def update_process_ids(self):

@@ -1357,11 +1357,15 @@ class Simulation(NexusCore):
     #end def reset_wait_ids
 
 
-    def check_subcascade(self):
+    def check_subcascade(self,inactive_simids=None):
+        if inactive_simids is not None and self.simid in inactive_simids:
+            self.subcascade_finished = True
+            return True
+        #end if
         finished = self.finished or self.block
         if not self.block and not self.block_subcascade and not self.failed:
             for sim in self.dependents.values():
-                finished &= sim.check_subcascade()
+                finished &= sim.check_subcascade(inactive_simids)
             #end for
         #end if
         self.subcascade_finished = finished
