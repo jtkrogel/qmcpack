@@ -1013,6 +1013,11 @@ class Simulation(NexusCore):
 
         sim_img = vars(sim_img) if not isinstance(sim_img, dict) else sim_img
         for key in Simulation.save_fields:
+            # Current script controls override old images, including blocks
+            # propagated from current ancestors. Restore them only when loading
+            # into an object that does not already define these controls.
+            if key in ('block','block_subcascade') and key in self:
+                continue
             if key == "timestamps":
                 if key in sim_img:
                     self[key] = obj(sim_img[key])

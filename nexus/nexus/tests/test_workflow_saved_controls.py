@@ -5,10 +5,9 @@ import json
 import pytest
 
 from .test_workflow_recovery import require_precondition, start_driver, starts, stop_owned_processes
+from .test_workflow_dags import workflow_context
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason='WF-BUG-026: saved block=False overwrites the current script block request')
 def test_blocking_prepared_simulation_prevents_submission(tmp_path):
     manifest = tmp_path/'manifest.json'
     node = {'label': 'A', 'seed': 5}
@@ -35,3 +34,28 @@ def test_blocking_prepared_simulation_prevents_submission(tmp_path):
         assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1)
     finally:
         stop_owned_processes(tmp_path, drivers)
+
+
+@pytest.mark.parametrize('field', ['block', 'block_subcascade'])
+@pytest.mark.parametrize('saved,current', [(False, True), (True, False)])
+@pytest.mark.parametrize('image_format', ['dictionary', 'legacy_object'])
+def test_current_controls_override_saved_controls(workflow_context, field, saved, current, image_format):
+    import pickle
+    from pathlib import Path
+    from types import SimpleNamespace
+    from .test_workflow_dags import make_sim
+    simulation = make_sim(workflow_context, 'A', 5)
+    simulation.create_directories()
+    simulation[field] = saved
+    simulation.save_image()
+    image = Path(simulation.imlocdir) / simulation.sim_image
+    if image_format == 'legacy_object':
+        with image.open('rb') as stream:
+            fields = pickle.load(stream)
+        with image.open('wb') as stream:
+            pickle.dump(SimpleNamespace(**fields), stream)
+    simulation[field] = current
+    simulation.finished = True
+    simulation.load_image()
+    assert simulation[field] is current
+    assert simulation.finished is False, 'Execution state must still load normally'
