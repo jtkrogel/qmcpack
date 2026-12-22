@@ -14,9 +14,17 @@ from .test_workflow_recovery import (require_precondition, start_driver, starts,
 from .test_workflow_slurm import emulated_queue
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='WF-BUG-027: current upstream requeues unfinished bundled members as independent jobs')
 @pytest.mark.parametrize('boundary', ['pending', 'running', 'partial_member'])
 def test_bundle_resume_reuses_scheduler_identity(tmp_path, emulated_queue, boundary):
+    _exercise_bundle_recovery(tmp_path, emulated_queue, boundary, serial=False)
+
+
+@pytest.mark.parametrize('boundary', ['pending', 'running', 'partial_member'])
+def test_serial_bundle_resume_reuses_scheduler_identity(tmp_path, emulated_queue, boundary):
+    _exercise_bundle_recovery(tmp_path, emulated_queue, boundary, serial=True)
+
+
+def _exercise_bundle_recovery(tmp_path, emulated_queue, boundary, serial):
     nodes = [
         {'label': 'A', 'seed': 5},
         {'label': 'B', 'seed': 7, 'gate': str(tmp_path/'release')},
@@ -28,7 +36,7 @@ def test_bundle_resume_reuses_scheduler_identity(tmp_path, emulated_queue, bound
         nodes[0]['gate'] = str(tmp_path/'release')
     manifest = tmp_path/'manifest.json'
     specification = {'backend': 'generic_slurm', 'nodes': nodes,
-                     'bundles': [{'label': 'group', 'members': ['A', 'B']}]}
+                     'bundles': [{'label': 'group', 'members': ['A', 'B'], 'serial': serial}]}
     manifest.write_text(json.dumps(specification))
     if boundary == 'pending':
         emulated_queue('configure', {'hold': True})
@@ -47,7 +55,8 @@ def test_bundle_resume_reuses_scheduler_identity(tmp_path, emulated_queue, bound
             return state.process_id if state.submitted else None
         identity = wait_for(saved_identity, timeout=30)
         if boundary != 'pending':
-            wait_for(lambda: Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1, B=1),
+            expected = Counter(A=1) if serial and boundary == 'running' else Counter(A=1, B=1)
+            wait_for(lambda: Counter(e['label'] for e in starts(tmp_path)) == expected,
                      timeout=30)
         if boundary == 'partial_member':
             wait_for(lambda: Path(layout['A']['result']).is_file(), timeout=30)

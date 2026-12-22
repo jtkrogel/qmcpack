@@ -72,6 +72,7 @@ find_nexus_modules()
 from nexus import nexus_version
 from nexus.developer import load, save
 from nexus.simulation import SimulationImage
+from nexus.submission_recovery import archive_receipts, clear_execution_times
 
 
 class SimTool:
@@ -197,6 +198,10 @@ class SimTool:
             self.vprint(f"./{path.relative_to(Path.cwd(), walk_up=True)}")
             sim = self.sims[i]
             spacing = max(map(len, inds)) + 1
+            if not val and 'submitted' in inds:
+                for directory in {str(path.parent), sim.get('imremdir',str(path.parent))}:
+                    archive_receipts(directory)
+                clear_execution_times(sim.get('timestamps',{}))
             for ind in inds:
                 if ind == "submitted" and val is False:
                     self.vprint(

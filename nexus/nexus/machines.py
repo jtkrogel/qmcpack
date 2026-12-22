@@ -59,6 +59,12 @@ from typing import ClassVar
 
 import numpy as np
 
+from .submission_recovery import (
+    lookup_submissions as lookup_submission_identities,
+    recording_command,
+    scalar_job_id,
+)
+
 from .developer import DevBase, NexusError, obj, warn
 from .execute import execute
 from .nexus_base import NexusCore, nexus_config
@@ -1947,7 +1953,7 @@ class Supercomputer(Machine):
                     continue
                 spid = tokens[0]
                 if '.' in spid:
-                    spid = spid.split('.')[1 if self.queue_querier=='llq' else 0]
+                    spid = str(scalar_job_id('llq',spid)) if self.queue_querier=='llq' else spid.split('.')[0]
                 # Recognize array/heterogeneous identifiers belonging to other
                 # queue users without changing existing scalar-ID ownership.
                 scalar_id = spid.split('_')[0].split('+')[0].split('[')[0]
@@ -2093,7 +2099,7 @@ class Supercomputer(Machine):
                 tokens=line.split()
                 if len(tokens)>0:
                     if '.' in tokens[0]:
-                        spid = tokens[0].split('.')[1]
+                        spid = str(scalar_job_id('llq',tokens[0]))
                     else:
                         spid = tokens[0]
                     #endif
@@ -2268,6 +2274,11 @@ class Supercomputer(Machine):
     #end def setup_environment
 
 
+    def lookup_submissions(self):
+        """Optional complete identity observations for restoring batch owners."""
+        return lookup_submission_identities(self,execute)
+
+
     def submission_file(self,job):
         return job.name+'.'+self.sub_launcher+'.in'
     #end def submission_file
@@ -2280,6 +2291,7 @@ class Supercomputer(Machine):
             command = job.run_command(self.app_launcher,serial=job.serial)
 
             c = self.write_job_header(job)+'\n'
+            c += recording_command(job)
             if len(job.presub)>0:
                 c+=job.presub+'\n'
             #end if
@@ -2289,7 +2301,7 @@ class Supercomputer(Machine):
                 c+=job.postsub+'\n'
             #end if
         else:
-            c = job.template
+            c = job.template.replace('@NEXUS_RECORD_JOB@',recording_command(job).rstrip())
         #end if
         if file:
             filepath = os.path.join(job.directory,job.subfile)
@@ -2492,7 +2504,7 @@ class Supercomputer(Machine):
         if self.sub_launcher=='llsubmit': # specialization for load leveler (SuperMUC)
             for line in lines:
                 if 'llsubmit: The job' in line and '"' in line:
-                    spid = line.split('"')[1].split('.')[1].strip()
+                    spid = str(scalar_job_id('llq',line.split('"')[1].strip()))
                     if spid.isdigit():
                         pid = int(spid)
                         break

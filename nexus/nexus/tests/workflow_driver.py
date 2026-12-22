@@ -25,7 +25,8 @@ def main():
     parser.add_argument('--kill-during-image-save', action='store_true')
     parser.add_argument('--kill-at-boundary', choices=['input_write', 'copy', 'before_submit',
                         'after_submit', 'analysis', 'analysis_committed', 'incorporation',
-                        'sim_image_write', 'input_image_write', 'analyzer_image_write'])
+                        'sim_image_write', 'input_image_write', 'analyzer_image_write',
+                        'adoption_member'])
     arguments = parser.parse_args()
     root = arguments.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -49,6 +50,7 @@ def main():
     nexus_config.quiet = True
     nexus_config.monitor = manifest.get('monitor', True)
     nexus_config.generate_only = manifest.get('generate_only', False)
+    nexus_config.timeout = manifest.get('application_timeout', nexus_config.timeout)
     if 'stages' in manifest:
         nexus_config.stages = SimStage.from_list(manifest['stages'])
     simulations = {}
@@ -113,7 +115,15 @@ def main():
             evidence.update(boundary=arguments.kill_at_boundary, controller_pid=os.getpid())
             (root/'kill_boundary.json').write_text(json.dumps(evidence))
             os.kill(os.getpid(), signal.SIGKILL)
-        if arguments.kill_at_boundary == 'input_write':
+        if arguments.kill_at_boundary == 'adoption_member':
+            from nexus import submission_recovery
+            original_publish = submission_recovery._publish_image
+            def barrier_member_publish(sim):
+                original_publish(sim)
+                if sim is selected and sim.bundled:
+                    kill_at_boundary(system_id=sim.bundler.process_id)
+            submission_recovery._publish_image = barrier_member_publish
+        elif arguments.kill_at_boundary == 'input_write':
             original_open = builtins.open
             expected_input = (Path(selected.locdir)/selected.infile).resolve()
             class PartialInputWriter:

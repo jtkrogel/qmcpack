@@ -95,8 +95,7 @@ def test_repeated_kills_across_static_workflow_boundaries(tmp_path):
 
 @pytest.mark.parametrize('boundary',[
     'before_submit',
-    pytest.param('after_submit', marks=pytest.mark.xfail(strict=True, raises=AssertionError,
-        reason='WF-BUG-011: accepted job identity is lost and current upstream resubmits it')),
+    'after_submit',
 ])
 def test_generic_slurm_submission_window_resumes(tmp_path,emulated_queue,boundary):
     manifest,spec=manifest_for(tmp_path,backend='generic_slurm')

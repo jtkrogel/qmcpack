@@ -27,6 +27,7 @@
 
 
 from .machines import Job, Workstation
+from . import submission_recovery
 from .simulation import NullSimulationAnalyzer, NullSimulationInput, Simulation
 
 
@@ -272,6 +273,8 @@ class SimulationBundle(Simulation):
 
 
     def progress(self,dependency_id=None):
+        if submission_recovery.submission_blocked(self):
+            return
         if dependency_id is not None and dependency_id in self.wait_ids:
             self.wait_ids.remove(dependency_id)
         #end if

@@ -25,7 +25,8 @@ class GenericSlurm(Supercomputer):
     redirect_output = True
 
     def write_job_header(self, request):
-        return ('#!/bin/bash\n#SBATCH --output=' + shlex.quote(request.outfile) +
+        return ('#!/bin/bash\n#SBATCH --job-name=' + shlex.quote(request.name) +
+                '\n#SBATCH --output=' + shlex.quote(request.outfile) +
                 '\n#SBATCH --error=' + shlex.quote(request.errfile) + '\nset -e\n')
 
 

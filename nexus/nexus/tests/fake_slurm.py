@@ -6,6 +6,7 @@ not model Riker or substitute for scientific/live-scheduler evidence.
 
 from contextlib import contextmanager
 import fcntl
+import getpass
 import json
 import os
 from pathlib import Path
@@ -33,6 +34,20 @@ def registry():
 
 def submit(arguments):
     script = Path(arguments[-1]).resolve(strict=True)
+    acceptance_gate = os.environ.get('NEXUS_TEST_ACCEPT_GATE')
+    if acceptance_gate:
+        Path(acceptance_gate + '.entered').touch()
+        deadline = time.monotonic() + 120
+        while not Path(acceptance_gate).exists():
+            if time.monotonic() > deadline:
+                raise TimeoutError('Test scheduler acceptance gate timed out')
+            time.sleep(0.01)
+    name = script.name
+    for line in script.read_text().splitlines():
+        if line.startswith('#SBATCH '):
+            for token in shlex.split(line)[1:]:
+                if token.startswith('--job-name='):
+                    name = token.split('=', 1)[1]
     with registry() as (root, state):
         if state['config'].get('reject_submit'):
             print('sbatch: error: test-requested rejection', file=sys.stderr)
@@ -41,6 +56,7 @@ def submit(arguments):
         state['next_id'] += 1
         state['jobs'][str(identifier)] = {
             'id': identifier, 'script': str(script), 'cwd': os.getcwd(),
+            'name': name, 'user': getpass.getuser(),
             'state': 'PD', 'submitted_at': time.time(), 'starts': 0,
         }
     # This independent supervisor survives abrupt death of the Nexus process.
@@ -112,15 +128,19 @@ def run_job(identifier):
     return 0
 
 
-def query():
+def query(arguments):
+    identities = any(argument.startswith('--format=') for argument in arguments)
     with registry() as (_, state):
-        code = state['config'].get('query_error', 0)
+        code = state['config'].get('identity_query_error' if identities else 'query_error', 0)
         if code:
             print('squeue: test-requested temporary failure', file=sys.stderr)
             return code
         for record in state['jobs'].values():
             if record['state'] in ('PD', 'R'):
-                print(f"{record['id']} generic testjob testuser {record['state']} 0:01 1 generic001")
+                if identities:
+                    print(f"{record['id']}|{record.get('name', 'testjob')}|{record['cwd']}|{record.get('user', getpass.getuser())}")
+                else:
+                    print(f"{record['id']} generic testjob testuser {record['state']} 0:01 1 generic001")
     return 0
 
 
@@ -131,7 +151,7 @@ def main():
     if command == 'run-job':
         return run_job(arguments[0])
     if command == 'squeue':
-        return query()
+        return query(arguments)
     if command == 'scancel':
         with registry() as (_, state):
             state['jobs'][arguments[0]]['state'] = 'CA'

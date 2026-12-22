@@ -24,7 +24,7 @@ import sys
 import time
 from typing import ClassVar, Literal, TextIO
 
-from . import memory
+from . import memory, submission_recovery
 from .developer import NexusError, obj
 from .machines import Job, Machine
 from .nexus_base import NexusCore, ShowStatusMode, dynamic_storage, nexus_config
@@ -124,6 +124,7 @@ class ProjectManager(NexusCore):
                     NexusCore.wrote_something = False
                     ipoll+=1
                     self.machine.query_queue()
+                    self.reconcile_submissions()
                     self.progress_cascades()
                     self.machine.submit_jobs()
                     self.update_process_ids()
@@ -137,6 +138,7 @@ class ProjectManager(NexusCore):
                 #end while
             elif len(self.progressing_cascades)>0:
                 self.machine.query_queue()
+                self.reconcile_submissions()
                 self.progress_cascades()
                 self.machine.submit_jobs()
                 self.update_process_ids()
@@ -412,6 +414,23 @@ class ProjectManager(NexusCore):
     #end def progress_line
 
 
+    def reconcile_submissions(self):
+        submission_recovery.reconcile_submissions(self)
+        if not nexus_config.monitor:
+            pending = [sim for sim in submission_recovery.submission_owners(self)
+                       if submission_recovery.recovery_pending(sim)]
+            if pending:
+                # One-poll execution also gets one bounded confirmation, not
+                # an immediate blind resubmission or an indefinite monitor.
+                now = time.monotonic()
+                delay = max(max(0.0,getattr(sim,'_submission_retry_at',now)-now)
+                            for sim in pending)
+                time.sleep(delay)
+                self.machine.query_queue()
+                submission_recovery.reconcile_submissions(self)
+    #end def reconcile_submissions
+
+
     def progress_cascades(self):
         gc.collect()
         finished = []
@@ -424,7 +443,8 @@ class ProjectManager(NexusCore):
         for cid,cascade in progressing_cascades.items():
             # Use error and log handlers to redirect output and prevent total crashes
             with sim_err_handler(sim=cascade), sim_log_handler(sim=cascade):
-                if not cascade.bundled or cascade.bundler.finished:
+                if (not submission_recovery.submission_blocked(cascade)
+                        and (not cascade.bundled or cascade.bundler.finished)):
                     cascade.progress()
 
         #end for
@@ -453,7 +473,8 @@ class ProjectManager(NexusCore):
             if sim.simid in visited:
                 continue
             visited.add(sim.simid)
-            if sim.failed:
+            if ((sim.failed and not submission_recovery.recovery_pending(sim))
+                    or submission_recovery.recovery_unresolved(sim)):
                 failed.append(sim)
             pending.extend(sim.dependents.values())
             if sim.is_bundle:

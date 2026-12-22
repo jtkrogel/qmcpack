@@ -82,6 +82,7 @@ from subprocess import Popen
 from typing import TYPE_CHECKING, ClassVar
 
 from .developer import DevBase, FileFormatError, NexusError, obj, save
+from . import submission_recovery
 from .machines import Job, Workstation, get_machine
 from .nexus_base import NexusCore, NexusUnpickler, SimStage, dynamic_storage, nexus_config
 from .physical_system import PhysicalSystem
@@ -604,6 +605,12 @@ class Simulation(NexusCore):
 
 
     def reset_indicators(self):
+        # Explicit reset starts a new execution; old receipts are history.
+        if getattr(self,'job',None) is not None and self.job.batch_mode:
+            for directory in {self.imlocdir,self.imremdir}:
+                submission_recovery.archive_receipts(directory)
+        if hasattr(self,'timestamps'):
+            submission_recovery.clear_execution_times(self.timestamps)
         #this is needed to support restarts
         self.got_dependencies = False
         self.setup          = False
@@ -1096,6 +1103,8 @@ class Simulation(NexusCore):
             infile = os.path.join(self.locdir,self.infile)
             self.input.write(infile)
         #end if
+        if not nexus_config.dynamic:
+            submission_recovery.prepare_recorder(self)
         self.job.write(file=True)
         self.setup = True
         self.record_timestamp('setup')
@@ -1358,6 +1367,12 @@ class Simulation(NexusCore):
 
 
     def check_subcascade(self,inactive_simids=None):
+        if submission_recovery.recovery_pending(self):
+            self.subcascade_finished = False
+            return False
+        if submission_recovery.recovery_unresolved(self):
+            self.subcascade_finished = True
+            return True
         if inactive_simids is not None and self.simid in inactive_simids:
             self.subcascade_finished = True
             return True
@@ -1385,6 +1400,8 @@ class Simulation(NexusCore):
 
 
     def progress(self,dependency_id=None):
+        if submission_recovery.submission_blocked(self):
+            return
         if dependency_id is not None:
             self.wait_ids.remove(dependency_id)
 
@@ -1460,18 +1477,28 @@ class Simulation(NexusCore):
         imagefile = os.path.join(self.imlocdir,self.sim_image)
         if os.path.exists(imagefile) and not self.loaded:
             self.load_image()
-            # continue from interruption
-            if self.submitted and not self.finished:
-                if nexus_config.dynamic:
-                    machine = get_machine(Job.machine)
-                    if isinstance(machine,Workstation):
-                        # fully rerun following interrupt
-                        self.save_attempt()
-                        self.reset_indicators()
+            batch_recovery = (self.job.batch_mode and not self.job.local
+                              and not nexus_config.dynamic and not nexus_config.generate_only
+                              and SimStage.submit in nexus_config.stages)
+            if batch_recovery:
+                # A member's external execution is owned by its bundle. Only
+                # actual submission owners can be reconciled or reentered.
+                if not self.bundled and not self.completed():
+                    self._submission_recovery_pending = True
+                    self.job.system_id = self.process_id
+            else:
+                # continue from interruption
+                if self.submitted and not self.finished:
+                    if nexus_config.dynamic:
+                        machine = get_machine(Job.machine)
+                        if isinstance(machine,Workstation):
+                            # fully rerun following interrupt
+                            self.save_attempt()
+                            self.reset_indicators()
 
-                self.job.system_id = self.process_id # load process id of job
-                self.job.reenter_queue()
-            #end if
+                    self.job.system_id = self.process_id # load process id of job
+                    self.job.reenter_queue()
+                #end if
             self.loaded = True
         #end if
         for sim in self.dependents.values():
