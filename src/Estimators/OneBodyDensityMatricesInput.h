@@ -167,6 +167,9 @@ public:
     automatic_spinor_ = spinor;
   }
   void useFullPeriodicRegion();
+  void resolveBoundary(bool periodic);
+  bool has_integrator() const { return input_section_.wasSupplied("integrator"); }
+  bool has_density_fraction() const { return input_section_.wasSupplied("density_fraction"); }
   bool get_use_drift() const { return use_drift_; }
   bool get_normalized() const { return normalized_; }
   Normalization get_normalization() const { return normalization_; }

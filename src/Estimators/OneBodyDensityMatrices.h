@@ -53,6 +53,9 @@ private:
     std::vector<std::string> names;
     int representative;
     Vector<Real> norms;
+    Vector<Real> proposal_norms;
+    Vector<Real> effective_all_space_squared_norms;
+    Real full_space_normalization_error = 0;
     std::vector<orbital_provenance::Normalization> source_normalizations;
     std::vector<Real> numerical_squared_norms;
     int normalization_grid = 0;
@@ -106,6 +109,7 @@ private:
   Real volume_ = 0;
   Real metric_ = 0;
   Real density_fraction_ = 0.95;
+  bool all_space_density_ = false;
   int basis_size_ = 0; // Historical shared-basis shape, retained for testing clients.
   // The importance proposal has a fixed target throughout a crowd chain.
   // Measured orbitals/ratios still use the actual physical walker.

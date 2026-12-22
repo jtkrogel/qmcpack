@@ -2766,6 +2766,37 @@ Without a new mode, ``normalized=no`` selects numerical replacement;
 imposes an independent scale. Periodic measurements use the full cell;
 deprecated scale cropping emits a warning and resolves to ``scale=1``.
 
+Batched 1RDM open boundaries
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For fully open boundaries the default integrator is ``density``. It samples
+all of R^3 using the equal-orbital, equal-nonempty-species density proposal.
+The default ``density_fraction`` resolves to one; explicitly supplied values
+below one are rejected because an all-space uniform component is unavailable.
+Envelopes and independent global proposal moves are deferred. Local moves and
+optional drift are retained. Initialization uses the configured reference
+electron positions and bounded local perturbations, rejecting zero-density
+proposals. A bookkeeping cell does not restrict these samples. Measurement
+orbitals must have an established finite all-space norm; changing boundary
+flags does not make periodic Bloch functions square-integrable.
+
+Explicit OBC ``uniform``/``uniform_grid`` integration requires a defined cell.
+``scale``, ``center`` and ``corner`` then define a finite measurement window.
+With OBC density sampling those parameters only affect an explicitly requested
+finite-cell numerical normalization/check, not the sampling domain. Numerical
+measurement factors remain separate from the all-space source factors used to
+normalize the proposal. When established source norms show omitted weight,
+the output records the effective all-space norms; a requested check fails,
+and unchecked finite-cell replacement emits an inconsistency warning.
+
+HDF output records ``integration_domain`` and ``proposal_basis_factors``.
+All-space measurements do not label the bookkeeping cell as a measurement
+window; ``normalization_cell``/``normalization_corner`` are stored when used.
+``effective_all_space_squared_norms`` and ``full_space_normalization_error``
+describe the effective measurement basis. Unsupported mixed periodic/open
+boundaries are rejected. PBC retains the full-cell proposal with configurable
+``density_fraction`` (default 0.95).
+
 Batched estimator spin selection
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

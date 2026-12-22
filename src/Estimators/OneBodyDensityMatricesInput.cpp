@@ -106,6 +106,27 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
     }
 }
 
+void OneBodyDensityMatricesInput::resolveBoundary(bool periodic)
+{
+  if (periodic) useFullPeriodicRegion();
+  else if (!has_integrator())
+  {
+    integrator_ = Integrator::DENSITY;
+    input_section_.recordEffective("integrator",integrator_);
+  }
+  if (!periodic && integrator_ == Integrator::DENSITY)
+  {
+    if (has_density_fraction() && density_fraction_ != 1)
+      throw UniformCommunicateError("OneBodyDensityMatrices: all-space OBC density sampling requires density_fraction=1; uniform/envelope components are unavailable");
+    density_fraction_ = 1;
+    input_section_.recordEffective("density_fraction",density_fraction_);
+  }
+  if (integrator_ == Integrator::UNIFORM_GRID && input_section_.wasSupplied("samples"))
+    throw UniformCommunicateError("OneBodyDensityMatrices: uniform_grid sample count is defined by points");
+  if (write_acceptance_ratio_ && integrator_ != Integrator::DENSITY)
+    throw UniformCommunicateError("OneBodyDensityMatrices: acceptance_ratio requires density integration");
+}
+
 void OneBodyDensityMatricesInput::useFullPeriodicRegion()
 {
   input_section_.recordEffective("requested_scale", scale_);
@@ -161,12 +182,12 @@ void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::checkParti
   if (has("basis") && get<std::vector<std::string>>("basis").empty())
     throw UniformCommunicateError(error_tag + "basis must have at least one sposet");
   // An example of how to do specific validation of input.
-  if (integrator != Integrator::DENSITY)
+  if (has("integrator") && integrator != Integrator::DENSITY)
   {
     if (has("acceptance_ratio") && get<bool>("acceptance_ratio") == true)
       throw UniformCommunicateError(error_tag + "acceptance_ratio can only be true for density integrator");
   }
-  if (integrator == Integrator::UNIFORM_GRID)
+  if (has("integrator") && integrator == Integrator::UNIFORM_GRID)
   {
     if (has("samples"))
       throw UniformCommunicateError(error_tag +

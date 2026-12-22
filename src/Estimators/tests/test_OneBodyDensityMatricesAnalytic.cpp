@@ -67,6 +67,10 @@ public:
   static size_t basisCount(const OneBodyDensityMatrices& estimator) { return estimator.bases_.size(); }
   static const auto& positions(const OneBodyDensityMatrices& estimator) { return estimator.rsamples_; }
   static const auto& weights(const OneBodyDensityMatrices& estimator) { return estimator.samples_weights_; }
+  static void sample(OneBodyDensityMatrices& estimator,ParticleSet& particles,RandomBase<double>& rng)
+  { estimator.generateSamples(estimator.metric_,particles,rng); }
+  static auto proposalNorms(const OneBodyDensityMatrices& estimator,size_t basis=0)
+  { return estimator.bases_[basis].proposal_norms; }
   static auto moves(const OneBodyDensityMatrices& estimator) { return estimator.nmoves_; }
   static auto accepted(const OneBodyDensityMatrices& estimator) { return estimator.naccepted_; }
   static auto chainDensity(const OneBodyDensityMatrices& estimator) { return estimator.rhocur_; }
@@ -145,7 +149,7 @@ namespace
 class DensityAnalyticSPO : public SPOSet
 {
 public:
-  enum class Kind { fourier, constant, polynomial, spinor, compact, environment };
+  enum class Kind { fourier, constant, polynomial, spinor, compact, environment, gaussian, gaussian_spinor };
   DensityAnalyticSPO(const Lattice& lattice, std::string name, int size, int axis, int group, Kind kind)
       : SPOSet(name, size), axis_(axis), group_(group), kind_(kind)
   {
@@ -158,7 +162,9 @@ public:
     for(int b=0;b<size;++b)
     {
       double norm=lattice.Volume;
-      if(kind==Kind::spinor) norm*=1.16;
+      const bool all_space=kind==Kind::gaussian || kind==Kind::gaussian_spinor;
+      if(all_space) norm=std::pow(M_PI/1.4,1.5);
+      if(kind==Kind::spinor || kind==Kind::gaussian_spinor) norm*=1.16;
 #ifndef QMC_COMPLEX
       if(kind==Kind::fourier && b>0)
       {
@@ -167,8 +173,8 @@ public:
       }
 #endif
       orbital_provenance::Function f;
-      f.sposet=name; f.local_index=b; f.spinor=kind==Kind::spinor;
-      f.normalization={norm,orbital_provenance::NormDomain::simulation_cell,frame,
+      f.sposet=name; f.local_index=b; f.spinor=kind==Kind::spinor || kind==Kind::gaussian_spinor;
+      f.normalization={norm,all_space ? orbital_provenance::NormDomain::all_space : orbital_provenance::NormDomain::simulation_cell,frame,
                        "closed-form synthetic orbital integral over the fixture cell"};
       info.functions.push_back(f);
     }
@@ -205,7 +211,24 @@ private:
       gradients[b] = 0;
       laplacians[b] = 0;
       spin[b] = 0;
-      if (kind_ == Kind::constant)
+      if(kind_==Kind::gaussian || kind_==Kind::gaussian_spinor)
+      {
+        const auto r=p.activeR(iat);
+        const double r2=dot(r,r), spatial=std::exp(-.7*r2);
+        values[b]=spatial;
+#ifdef QMC_COMPLEX
+        if(kind_==Kind::gaussian_spinor)
+        {
+          const auto up=std::polar(1.,double(p.activeSpin(iat)));
+          const auto down=.4*std::polar(1.,-double(p.activeSpin(iat)));
+          values[b]*=up+down;
+          spin[b]=std::complex<double>(0,1)*(up-down)*spatial;
+        }
+#endif
+        for(int d=0;d<3;++d) gradients[b][d]=-1.4*r[d]*values[b];
+        laplacians[b]=(1.96*r2-4.2)*values[b];
+      }
+      else if (kind_ == Kind::constant)
         values[b] = 1;
       else if (kind_ == Kind::environment)
       {
@@ -2046,5 +2069,231 @@ TEST_CASE("1RDM requested check rejects a wrong source factor", "[estimators][ob
     REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>bad_record</parameter></estimator>"));
     CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(doc.getRoot()),inconsistent,particles.getSpeciesSet(),spos,particles,OHMMS::Controller.get()),UniformCommunicateError);
   }
+}
+}
+
+namespace qmcplusplus
+{
+namespace
+{
+class GaussianDensityProduct : public WaveFunctionComponent
+{
+  bool spinor_;
+  static ValueType spinValue(double s)
+  {
+#ifdef QMC_COMPLEX
+    return std::polar(1.,s)+.4*std::polar(1.,-s);
+#else
+    return 1;
+#endif
+  }
+public:
+  explicit GaussianDensityProduct(bool spinor=false):spinor_(spinor){}
+  std::string getClassName() const override { return "GaussianDensityProduct"; }
+  PsiValue ratio(ParticleSet& p,int i) override
+  {
+    const auto r=p.activeR(i);
+    PsiValue result=std::exp(-.7*(dot(r,r)-dot(p.R[i],p.R[i])));
+    if(spinor_) result*=spinValue(p.activeSpin(i))/spinValue(p.spins[i]);
+    return result;
+  }
+  void evaluateRatiosAlltoOne(ParticleSet& p,std::vector<ValueType>& ratios) override
+  {
+    const auto r=p.getActivePos();
+    for(std::size_t i=0;i<ratios.size();++i)
+      ratios[i]=std::exp(-.7*(dot(r,r)-dot(p.R[i],p.R[i])));
+  }
+  LogValue evaluateLog(const ParticleSet& p,ParticleSet::ParticleGradient&,ParticleSet::ParticleLaplacian&) override
+  {
+    LogValue result=0;
+    for(int i=0;i<p.getTotalNum();++i)
+    {
+      result-=.7*dot(p.R[i],p.R[i]);
+#ifdef QMC_COMPLEX
+      if(spinor_) result+=std::log(spinValue(p.spins[i]));
+#endif
+    }
+    return result;
+  }
+  void acceptMove(ParticleSet&,int,bool) override {}
+  void restore(int) override {}
+  void registerData(ParticleSet&,WFBufferType&) override {}
+  LogValue updateBuffer(ParticleSet&,WFBufferType&,bool) override { return 0; }
+  void copyFromBuffer(ParticleSet&,WFBufferType&) override {}
+  void evaluateDerivatives(ParticleSet&,const OptVariables&,Vector<ValueType>&,Vector<ValueType>&) override {}
+  std::unique_ptr<WaveFunctionComponent> makeClone(ParticleSet&) const override
+  { return std::make_unique<GaussianDensityProduct>(spinor_); }
+};
+}
+TEST_CASE("OBC 1RDM samples all space independently of bookkeeping cell", "[estimators][obdm_obc]")
+{
+  using A=testing::OneBodyDensityMatricesAnalyticAccess;
+  std::vector<OneBodyDensityMatrices::Position> first_path;
+  for (double length : {.25,20.})
+  {
+    auto lattice=densityCell(length); lattice.BoxBConds=0; lattice.explicitly_defined=false; lattice.reset();
+    SimulationCell cell(lattice); ParticleSet particles(cell); densityParticles(particles,{1},{"u"});
+    SPOSet::SPOMap bases;
+    bases.emplace("g",std::make_unique<DensityAnalyticSPO>(lattice,"g",1,0,-1,DensityAnalyticSPO::Kind::gaussian));
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='obc'><parameter name='basis'>g</parameter>"
+      "<parameter name='samples'>4096</parameter><parameter name='warmup'>128</parameter>"
+      "<parameter name='timestep'>.08</parameter><parameter name='use_drift'>yes</parameter></estimator>"));
+    OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get());
+    const double tolerance=std::is_same_v<QMCTraits::RealType,float> ? 5e-5 : 2e-11;
+    const OneBodyDensityMatrices::Position outside{-1.2,.3,1.1};
+    const auto [q,drift,spin_drift]=A::proposal(estimator,particles,outside);
+    CHECK(q==Approx(std::pow(1.4/M_PI,1.5)*std::exp(-1.4*dot(outside,outside))).epsilon(tolerance));
+    for(int d=0;d<3;++d) CHECK(drift[d]==Approx(-1.4*.08*outside[d]).epsilon(tolerance));
+    StdRandom<double> rng; rng.init(7719);
+    A::sample(estimator,particles,rng);
+    const auto& points=A::positions(estimator);
+    if(first_path.empty()) first_path.assign(points.begin(),points.end());
+    else for(std::size_t i=0;i<points.size();++i) for(int d=0;d<3;++d)
+      CHECK(points[i][d]==Approx(first_path[i][d]).margin(tolerance));
+    std::array<double,16> batches{};
+    int outside_count=0;
+    for(std::size_t i=0;i<points.size();++i)
+    {
+      batches[i/256]+=dot(points[i],points[i])/256.;
+      outside_count+=points[i][0]<0 || points[i][0]>.25;
+    }
+    double mean=0,variance=0;
+    for(double value:batches) mean+=value/batches.size();
+    for(double value:batches) variance+=(value-mean)*(value-mean)/(batches.size()*(batches.size()-1));
+    CHECK(std::abs(mean-3/2.8)<=6*std::sqrt(variance)+.02);
+    CHECK(outside_count>100);
+    auto clone=estimator.spawnCrowdClone(); auto& copied=dynamic_cast<OneBodyDensityMatrices&>(*clone);
+    CHECK(std::get<0>(A::proposal(copied,particles,outside))==Approx(q).epsilon(tolerance));
+    RuntimeOptions options; TrialWaveFunction psi(options); psi.addComponent(std::make_unique<GaussianDensityProduct>());
+    OperatorEstBase::MCPWalker walker(1); walker.Weight=1.3;
+    estimator.zero(); estimator.accumulate({walker},{particles},{psi},{},rng);
+    CHECK(estimator.get_data()[0]==Approx(1.3).epsilon(tolerance));
+    hdf_archive file;
+    const auto filename="obc_domain_rank"+std::to_string(OHMMS::Controller->rank())+".h5";
+    REQUIRE(file.create(filename)); estimator.registerOperatorEstimator(file); file.close(); REQUIRE(file.open(filename));
+    std::string domain,integrator; double fraction=0; bool supplied=true;
+    file.read(domain,"obc/integration_domain"); file.read(integrator,"obc/input/integrator");
+    file.read(fraction,"obc/input/density_fraction"); file.read(supplied,"obc/input/_provenance/density_fraction");
+    CHECK(domain=="all_space"); CHECK(integrator=="density"); CHECK(fraction==1); CHECK_FALSE(supplied);
+    file.read(supplied,"obc/input/_provenance/integrator"); CHECK_FALSE(supplied);
+    CHECK_FALSE(file.is_dataset("obc/measurement_cell"));
+  }
+}
+#ifdef QMC_COMPLEX
+TEST_CASE("OBC whole-spinor Gaussian occupation is exact", "[estimators][obdm_obc]")
+{
+  using A=testing::OneBodyDensityMatricesAnalyticAccess;
+  auto lattice=densityCell(.25); lattice.BoxBConds=0; lattice.explicitly_defined=false; lattice.reset();
+  SimulationCell cell(lattice); ParticleSet particles(cell); densityParticles(particles,{1},{"spinor"});
+  particles.setSpinor(true); particles.spins[0]=.3;
+  SPOSet::SPOMap bases;
+  bases.emplace("g",std::make_unique<DensityAnalyticSPO>(lattice,"g",1,0,-1,DensityAnalyticSPO::Kind::gaussian_spinor));
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>g</parameter>"
+    "<parameter name='samples'>1024</parameter><parameter name='timestep'>.08</parameter>"
+    "<parameter name='use_drift'>yes</parameter></estimator>"));
+  OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get());
+  const double tolerance=std::is_same_v<QMCTraits::RealType,float> ? 5e-5 : 2e-11;
+  const OneBodyDensityMatrices::Position outside{-1.2,.3,1.1};
+  const double spin=.7,factor=1.16+.8*std::cos(2*spin);
+  const auto [q,drift,spin_drift]=A::proposal(estimator,particles,outside,spin);
+  CHECK(q==Approx(std::pow(1.4/M_PI,1.5)*std::exp(-1.4*dot(outside,outside))*factor/1.16).epsilon(tolerance));
+  CHECK(spin_drift==Approx(-.8*.08*std::sin(2*spin)/factor).epsilon(tolerance));
+  RuntimeOptions options; TrialWaveFunction psi(options); psi.addComponent(std::make_unique<GaussianDensityProduct>(true));
+  OperatorEstBase::MCPWalker walker(1); walker.Weight=1.7;
+  StdRandom<double> rng; rng.init(9127); estimator.accumulate({walker},{particles},{psi},{},rng);
+  CHECK(estimator.get_data()[0]==Approx(1.7).epsilon(tolerance));
+  CHECK(estimator.get_data()[1]==Approx(0).margin(tolerance));
+}
+#endif
+}
+
+namespace qmcplusplus
+{
+TEST_CASE("OBC domain guards and bounded unsupported initialization", "[estimators][obdm_obc]")
+{
+  auto lattice=densityCell(1.); lattice.BoxBConds=0; lattice.explicitly_defined=false; lattice.reset();
+  SimulationCell cell(lattice); ParticleSet particles(cell); densityParticles(particles,{1},{"u"});
+  const auto calls=std::make_shared<size_t>(0);
+  SPOSet::SPOMap bases;
+  bases.emplace("g",std::make_unique<CountedLocalizedSPO>(
+      std::make_unique<DensityAnalyticSPO>(lattice,"g",1,0,-1,DensityAnalyticSPO::Kind::gaussian),true,calls));
+  for(const std::string options : {
+      "<parameter name='density_fraction'>.95</parameter>",
+      "<parameter name='density_fraction'>0</parameter>",
+      "<parameter name='integrator'>uniform</parameter>",
+      "<parameter name='integrator'>uniform_grid</parameter>",
+      "<parameter name='normalization'>numerical</parameter>",
+      "<parameter name='check_normalization'>yes</parameter>"})
+  {
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>g</parameter>"+options+"</estimator>"));
+    CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get()),UniformCommunicateError);
+  }
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>g</parameter></estimator>"));
+  auto mixed=lattice; mixed.BoxBConds[0]=1; mixed.reset();
+  CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(doc.getRoot()),mixed,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get()),UniformCommunicateError);
+  bases.emplace("plane",std::make_unique<DensityAnalyticSPO>(lattice,"plane",1,0,-1,DensityAnalyticSPO::Kind::fourier));
+  REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>plane</parameter></estimator>"));
+  CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get()),UniformCommunicateError);
+  particles.R[0]={1000,0,0}; particles.update();
+  REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>g</parameter>"
+    "<parameter name='warmup'>0</parameter></estimator>"));
+  OneBodyDensityMatrices empty(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get());
+  *calls=0;
+  FakeRandom<double> rng; rng.set_value(.7);
+  CHECK_THROWS_AS(testing::OneBodyDensityMatricesAnalyticAccess::warmup(empty,particles,rng),std::runtime_error);
+  CHECK(*calls==128);
+}
+TEST_CASE("OBC numerical factors preserve the normalized all-space proposal", "[estimators][obdm_obc]")
+{
+  using A=testing::OneBodyDensityMatricesAnalyticAccess;
+  auto lattice=densityCell(2.); lattice.BoxBConds=0; lattice.reset();
+  SimulationCell cell(lattice); ParticleSet particles(cell); densityParticles(particles,{1},{"u"});
+  SPOSet::SPOMap bases;
+  bases.emplace("g",std::make_unique<DensityAnalyticSPO>(lattice,"g",1,0,-1,DensityAnalyticSPO::Kind::gaussian));
+  Libxml2Document doc;
+  REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>g</parameter>"
+    "<parameter name='normalization'>numerical</parameter><parameter name='center'>0 0 0</parameter>"
+    "<parameter name='samples'>1024</parameter></estimator>"));
+  OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get());
+  const double mass=std::pow(std::erf(std::sqrt(1.4)),3);
+  const double source_norm=std::pow(M_PI/1.4,1.5);
+  const double tolerance=std::is_same_v<QMCTraits::RealType,float> ? 5e-5 : 2e-11;
+  CHECK(A::proposalNorms(estimator)[0]==Approx(1/std::sqrt(source_norm)).epsilon(tolerance));
+  CHECK(A::norms(estimator)[0]==Approx(1/std::sqrt(source_norm*mass)).epsilon(1e-4));
+  const OneBodyDensityMatrices::Position outside{2.,0,0};
+  CHECK(std::get<0>(A::proposal(estimator,particles,outside))==Approx(std::exp(-1.4*4)/source_norm).epsilon(tolerance));
+  RuntimeOptions options; TrialWaveFunction psi(options); psi.addComponent(std::make_unique<GaussianDensityProduct>());
+  OperatorEstBase::MCPWalker walker(1); walker.Weight=1;
+  StdRandom<double> rng; rng.init(8271); estimator.accumulate({walker},{particles},{psi},{},rng);
+  // Explicit finite-cell replacement estimates a different factor; all-space
+  // inverse-q weighting must still be correct for that effective basis.
+  CHECK(estimator.get_data()[0]==Approx(1/mass).epsilon(1e-4));
+  {
+    hdf_archive file;
+    const auto filename="obc_numerical_rank"+std::to_string(OHMMS::Controller->rank())+".h5";
+    REQUIRE(file.create(filename)); estimator.registerOperatorEstimator(file); file.close(); REQUIRE(file.open(filename));
+    Vector<double> full_norms;
+    file.read(full_norms,"OneBodyDensityMatrices/number_matrix/u/effective_all_space_squared_norms");
+    REQUIRE(full_norms.size()==1); CHECK(full_norms[0]==Approx(1/mass).epsilon(1e-4));
+    CHECK(file.is_dataset("OneBodyDensityMatrices/normalization_cell"));
+    CHECK_FALSE(file.is_dataset("OneBodyDensityMatrices/measurement_cell"));
+  }
+
+  Libxml2Document checked;
+  REQUIRE(checked.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>g</parameter>"
+    "<parameter name='normalization'>numerical</parameter><parameter name='check_normalization'>yes</parameter>"
+    "<parameter name='center'>0 0 0</parameter></estimator>"));
+  CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(checked.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get()),UniformCommunicateError);
+
+  REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>g</parameter>"
+    "<parameter name='integrator'>uniform_grid</parameter><parameter name='points'>48</parameter>"
+    "<parameter name='center'>0 0 0</parameter></estimator>"));
+  OneBodyDensityMatrices window(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get());
+  window.accumulate({walker},{particles},{psi},{},rng);
+  CHECK(window.get_data()[0]==Approx(mass).epsilon(3e-4));
 }
 }
