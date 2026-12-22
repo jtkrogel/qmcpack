@@ -715,6 +715,14 @@ class collection(hidden):
         #if key in public:
         #    self.error('attempted to add duplicate key to collection: {0}\n keys present: {1}'.format(key,sorted(public.keys())))
         ##end if
+        if keyin is None and element.tag == 'sposet_builder' and key in public:
+            # Keep the first builder accessible by type for existing callers.
+            # Repeated builders of that type still have distinct XML entries.
+            builder_type = key
+            index = 2
+            while f'{builder_type}:{index}' in public:
+                index += 1
+            key = f'{builder_type}:{index}'
         public[key] = element
         self.hidden().order.append(key)
         return True
@@ -2279,7 +2287,7 @@ class rotated_sposet(QIxml):
 class bspline_builder(QIxml):
     tag         = 'sposet_builder'
     identifier  = 'type'
-    attributes  = ('type','href','sort','tilematrix','twistnum','twist','source',
+    attributes  = ('name','type','href','sort','tilematrix','twistnum','twist','source',
                    'version','meshfactor','gpu','transform','precision','truncate',
                    'lr_dim_cutoff','shell','randomize','key','buffer','rmax_core','dilation','tag','hybridrep','gpusharing')
     elements    = ('sposet','rotated_sposet')

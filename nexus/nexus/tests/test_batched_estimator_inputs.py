@@ -163,3 +163,27 @@ def test_rotated_gaussian_1rdm_basis_round_trip():
                       "<parameter name='basis'>selected</parameter></estimator>")
     output = ET.fromstring(estimator.write())
     assert output.find("parameter[@name='basis']").text.split() == ['selected']
+
+
+def test_named_bspline_builders_preserve_1rdm_trial_and_measurement_bases():
+    xml = """
+    <wavefunction name="psi0" target="e">
+      <sposet_builder type="bspline" name="trial_builder" href="trial.h5">
+        <sposet name="trial" size="1"/>
+      </sposet_builder>
+      <sposet_builder type="bspline" name="measurement_builder" href="measurement.h5">
+        <sposet name="measurement" size="7"/>
+        <sposet name="measurement_down" size="3"/>
+      </sposet_builder>
+    </wavefunction>
+    """
+    tree = XMLreader('', xml=xml).obj
+    tree.condense()
+    wf = wavefunction(tree.wavefunction)
+    builders = ET.fromstring(wf.write()).findall('sposet_builder')
+    assert [b.get('name') for b in builders] == ['trial_builder', 'measurement_builder']
+    assert [b.get('href') for b in builders] == ['trial.h5', 'measurement.h5']
+    assert [[s.get('name') for s in b.findall('sposet')] for b in builders] == [
+        ['trial'], ['measurement', 'measurement_down'],
+    ]
+    assert wf.sposet_builders.bspline.href == 'trial.h5'
