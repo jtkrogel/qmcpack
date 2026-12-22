@@ -2861,14 +2861,14 @@ class density_matrix_basis(QIxml):
 class onebodydensitymatrices(QIxml): # batched
     tag = 'estimator'
     identifier = 'name'
-    attributes = ('spin_summed','type','name','reuse') # reuse is consumed during SPO-object generation
+    attributes = ('spin_summed','kpoint_resolved','type','name','reuse') # reuse is consumed during SPO-object generation
     parameters = ('integrator','points','scale','basis','evaluator','center','corner','warmup','timestep',
                   'use_drift','acceptance_ratio','rstats','normalized','volume_normed','samples','normalization_points','density_fraction','normalization','check_normalization','normalization_tolerance')
     elements = ('density_matrix_basis',)
-    write_types = obj(check_normalization=yesno,spin_summed=yesno,use_drift=yesno,acceptance_ratio=yesno,rstats=yesno,normalized=yesno,volume_normed=yesno)
+    write_types = obj(kpoint_resolved=yesno,check_normalization=yesno,spin_summed=yesno,use_drift=yesno,acceptance_ratio=yesno,rstats=yesno,normalized=yesno,volume_normed=yesno)
 
     def init_from_xml(self,xml):
-        xml = deepcopy(_canonical_attribute_parameters(xml,{'spin_summed'}))
+        xml = deepcopy(_canonical_attribute_parameters(xml,{'spin_summed','kpoint_resolved'}))
         shared = None
         for key in list(xml._elements.keys()):
             if self.condense_name(key)=='basis':

@@ -17,6 +17,10 @@ inline void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& i
 {
   std::vector<std::string> sposets, domains, derivations;
   std::vector<int> local_indices, storage_indices, complex_values, spinors, norm_known, harmonics;
+  std::vector<int> sector_known;
+  Matrix<double> sectors(info.functions.size(), 3), sector_cells(info.functions.size(), 9);
+  sectors = 0;
+  sector_cells = 0;
   std::vector<std::uint64_t> offsets{0}, source_indices;
   std::vector<double> squared_norms;
   std::vector<std::complex<double>> coefficients;
@@ -30,6 +34,12 @@ inline void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& i
     storage_indices.push_back(function.storage_index);
     complex_values.push_back(function.complex_valued);
     spinors.push_back(function.spinor);
+    sector_known.push_back(bool(function.sector.reduced_k));
+    if (function.sector.reduced_k)
+    {
+      std::copy(function.sector.reduced_k->begin(), function.sector.reduced_k->end(), sectors[i]);
+      std::copy(function.sector.cell.begin(), function.sector.cell.end(), sector_cells[i]);
+    }
     const auto& norm = function.normalization;
     norm_known.push_back(bool(norm.squared_norm));
     squared_norms.push_back(norm.squared_norm.value_or(0));
@@ -51,6 +61,9 @@ inline void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& i
   file.write(storage_indices, "storage_indices");
   file.write(complex_values, "complex_valued");
   file.write(spinors, "spinor");
+  file.write(sector_known, "translation_sector_known");
+  file.write(sectors, "translation_sectors");
+  file.write(sector_cells, "translation_cells");
   file.write(norm_known, "source_norm_known");
   file.write(squared_norms, "source_squared_norms");
   file.write(domains, "normalization_domains");

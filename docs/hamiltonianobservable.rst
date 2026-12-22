@@ -1716,20 +1716,22 @@ estimator after changing them. Changes to known source geometry, spins, species
 attributes, twist or boundary axes are diagnosed. Arbitrary SPO implementations
 must obey the same fixed-parameter contract.
 
-``normalized=yes`` asserts that the supplied orbitals, after the requested
-``volume_normed`` factor (``1/sqrt(V)`` when true), have unit norm under this
-measurement domain. ``normalized=no`` computes individual finite-cell midpoint
-norms; ``normalization_points`` sets the grid points per axis (default 200).
-Spinors use the normalized spin measure ``ds/(2*pi)``. Numerical normalization
-integrates the spin circle by cancelling up/down interference, rather than using
-one fixed spin angle. A user-supplied normalization assertion must hold over the
-selected cell, including when ``scale<1``. Finite ``normalization_points``
-introduces quadrature error in both the basis factors and density-proposal
-normalization; increase it until those quantities and the observable converge.
+Source/construction information determines orbital normalization by default,
+without spatial norm integration or user assertions. Set
+``normalization=numerical`` to replace the source factors, or
+``check_normalization=yes`` to check them independently. Numerical operations
+require an explicitly defined cell; see "Batched 1RDM orbital normalization"
+below for convergence controls and finite-window limitations. The old
+``normalized`` and ``volume_normed`` controls are deprecated and soon to be
+removed; they do not impose an additional volume scale. Spinors use the
+normalized spin measure ``ds/(2*pi)``.
 
-Output remains ``name/number_matrix/species/value``, with shape
-``[blocks,B_species,B_species]`` and a final real/imaginary axis in complex
-builds. The recorded convention is the adjoint matrix
+Default dense output is ``name/number_matrix/species/value``, with shape
+``[Monte_Carlo_blocks,B_species,B_species]`` and a final axis of length two
+when the measured basis requires complex arithmetic. A real trial build can
+therefore write complex measurement data. Requested ``spin_summed=yes`` uses
+``total`` instead of species channels. Optional k-point blocking is described
+below. The recorded convention is the adjoint matrix
 ``conj(phi(r_i))^T * conj(Psi_i(x)/Psi) * weight(x) * phi(x)``.
 No Hermiticity is imposed on finite-sample mixed-estimator data. Each species
 records its SPO list and normalization factors; the root group records the
@@ -2878,6 +2880,61 @@ remain part of the total spinor potential energy.
 Resolved PairCorrelation also writes the total AA distribution using pair-population
 weights. The name ``total`` identifies aggregate density and explicitly
 requested spin-summed matrix output.
+
+Batched 1RDM k-point blocks and readers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``kpoint_resolved=yes/no`` defaults to ``no``. With ``no``, measure the full
+matrix of the selected basis. For example, request separate translation blocks
+with::
+
+  <estimator type="OneBodyDensityMatrices" name="rdm" kpoint_resolved="yes">
+    <parameter name="basis">measurement_spo</parameter>
+    <parameter name="integrator">density</parameter>
+  </estimator>
+
+The parameter form is accepted too. Blocking requires three periodic axes,
+reliable orbital translation sectors in a compatible defining cell, and at
+least one measured matrix containing distinct sectors. Different sectors only
+between separate spin channels do not qualify. The defining cell need not be
+the smallest crystallographic primitive cell. Setting ``yes`` asserts that the
+sampled state has the corresponding translation symmetry; do not use it to
+discard physical cross-sector coherence in a symmetry-broken state. Missing or
+incompatible sector information is an error. Blocking leaves the full spatial
+sampling domain unchanged.
+
+The estimator allocates and contracts the actual sector matrices with total
+extent ``sum_k B_k^2``, rather than computing a full matrix and masking it.
+Sampled basis vectors and wavefunction ratios are shared across sectors where
+possible; those costs need not shrink with matrix storage. Unequal block sizes
+are stored separately::
+
+  /rdm/number_matrix/u/kpoints                 [N_sectors,3]
+  /rdm/number_matrix/u/kpoint_cell             [3,3]
+  /rdm/number_matrix/u/block_0/orbital_indices  [B_0]
+  /rdm/number_matrix/u/block_0/value            [MC_blocks,B_0,B_0,(2)]
+  /rdm/number_matrix/u/block_1/orbital_indices  [B_1]
+  /rdm/number_matrix/u/block_1/value            [MC_blocks,B_1,B_1,(2)]
+
+Row ``i`` in ``kpoints`` identifies ``block_i``. Lattice vectors in
+``kpoint_cell`` are rows in Bohr; k-vectors are reciprocal coordinates including
+``2*pi`` with translation phase ``exp(+i*2*pi*k.n)``. Each channel has its own
+block list. ``orbital_indices`` maps each row and column to its basis manifest;
+dense output carries the same map. No block padding is applied. The final
+real/imaginary axis is present only when ``complex_output`` is true.
+
+Nexus ``estimator_hdf.read_density_matrices(path, name='rdm')`` returns an
+instance record with ``channels``. Each channel contains a ``blocks`` list;
+a dense channel has one entry. A block exposes actual-sized complex or real
+``values[MC_block,row,column]``, ``orbital_indices``, ``axes`` and, for resolved
+output, ``kpoint``. Axis records identify the selected SPO, local index,
+source expansion, construction role and normalization. The saved matrix already
+uses that basis: do not apply the manifest transformation again. Legacy files
+without a manifest expose ``axes=None``. The density-matrix analyzer keeps
+sector units separate (for example ``u/block_0``) and preserves the retained
+source-row mapping when applying its existing occupation filtering. Eigenvector
+rows refer to those retained basis axes; occupation ordering labels eigenvector
+columns rather than changing the source basis.
 
 Selected real spline pairs and orbital identification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

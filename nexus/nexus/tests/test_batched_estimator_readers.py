@@ -204,3 +204,52 @@ def test_legacy_energy_requires_matching_species_field_labels(monkeypatch):
     analyzer.load_data_local(obj(energy=payload))
     with pytest.raises(ValueError,match='field labels do not match'):
         analyzer.analyze_local()
+
+
+def test_ragged_density_analysis_retains_filtered_orbital_identity(tmp_path, monkeypatch):
+    import h5py
+    from .test_estimator_hdf import _density_manifest
+    path = tmp_path / 'ragged_analysis.h5'
+    with h5py.File(path, 'w') as hdf:
+        measured = hdf.create_group('rdm')
+        reference = _density_manifest(measured, 4)
+        channel = measured.create_group('number_matrix/u')
+        channel['basis_manifest'] = reference
+        channel['matrix_layout'] = 'kpoint_blocks'
+        channel['kpoints'] = [[0., 0., 0.], [.25, 0., 0.]]
+        channel['kpoint_cell'] = np.eye(3)
+        for index, (indices, diagonal) in enumerate([([0, 2, 3], [.2, 0., .8]), ([1], [.6])]):
+            channel[f'block_{index}/orbital_indices'] = indices
+            channel[f'block_{index}/value'] = np.repeat(np.diag(diagonal)[None, ...], 8, axis=0)
+
+    def convert(value):
+        if isinstance(value, h5py.Group):
+            return group(**{key: convert(child) for key, child in value.items()})
+        return value[()]
+
+    with h5py.File(path) as hdf:
+        payload = convert(hdf['rdm'])
+    analyzer = DensityMatricesAnalyzer('rdm')
+    monkeypatch.setattr(QAanalyzer, 'method_info', obj(nblocks_exclude=0))
+    monkeypatch.setattr(QAanalyzer, 'run_info',
+                        obj(request=obj(dm_settings=obj(jackknife=False, occ_tol=.05, coup_tol=0., stat_tol=0.))))
+    analyzer.load_data_local(obj(rdm=payload))
+    assert set(analyzer.data.number_matrix.keys()) == {'u/block_0', 'u/block_1'}
+    assert analyzer.data.number_matrix['u/block_0'].value.shape == (8, 3, 3)
+    assert analyzer.data.number_matrix['u/block_1'].value.shape == (8, 1, 1)
+    analyzer.analyze_local()
+    result = analyzer.number_matrix['u/block_0']
+    np.testing.assert_allclose(result.matrix_full, np.diag([.2, 0., .8]))
+    np.testing.assert_allclose(np.sort(result.eigval), [.2, .8])
+    np.testing.assert_array_equal(result.orbital_indices, [0, 2, 3])
+    np.testing.assert_array_equal(result.retained_orbital_indices, [0, 3])
+    np.testing.assert_array_equal(result.eigenvector_row_indices, [0, 3])
+    assert [axis['local_index'] for axis in result.orbital_axes] == [7, 11, 3]
+    assert [axis['local_index'] for axis in result.retained_orbital_axes] == [7, 3]
+    assert analyzer.number_matrix['u/block_1'].orbital_axes[0]['local_index'] == 2
+
+
+def test_missing_density_matrix_is_removed():
+    analyzer = DensityMatricesAnalyzer('absent')
+    analyzer.load_data_local(obj())
+    assert analyzer.info.should_remove

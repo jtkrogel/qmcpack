@@ -65,3 +65,101 @@ def test_input_round_trip_keeps_repeated_public_types(tmp_path):
     assert len(actual) == 16
     assert {(e.get('type'), e.get('name')) for e in actual} == {
         (kind, kind + suffix) for kind in kinds for suffix in ('first', 'second')}
+
+
+def _density_manifest(group, count):
+    manifest = group.create_group('orbital_manifest')
+    manifest['schema_version'] = 1
+    manifest['construction_already_applied'] = True
+    basis = manifest.create_group('basis_0')
+    table = basis.create_group('matrix_axes')
+    strings = h5py.string_dtype()
+    table['sposets'] = np.asarray(['selected'] * count, dtype=strings)
+    table['local_indices'] = [7, 2, 11, 3][:count]
+    table['roles'] = np.asarray(['source_orbital'] * count, dtype=strings)
+    table['source_norm_known'] = np.ones(count, dtype=int)
+    table['source_squared_norms'] = np.ones(count)
+    table['effective_factors'] = np.ones(count)
+    table['normalization_domains'] = np.asarray(['simulation_cell'] * count, dtype=strings)
+    table['normalization_derivations'] = np.asarray(['independent source metric'] * count, dtype=strings)
+    table['source_expansion/row_offsets'] = np.arange(count + 1)
+    table['source_expansion/source_indices'] = np.arange(count)
+    phases = np.exp(1j * np.arange(count) * .37)
+    table['source_expansion/coefficients'] = np.stack((phases.real, phases.imag), axis=-1)
+    table['source_expansion/spin_harmonics'] = np.zeros(count, dtype=int)
+    for index in range(count):
+        source = basis.create_group(f'sources/source_{index}')
+        source['file'] = 'accessible_orbitals.h5'
+        source['dataset'] = f'/electrons/kpoint_0/spin_0/state_{[7, 2, 11, 3][index]}/psi_g'
+        source['band_index'] = [7, 2, 11, 3][index]
+    return basis.name
+
+
+def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path):
+    from ..estimator_hdf import read_density_matrices
+    path = tmp_path / 'matrices.h5'
+    dense = np.arange(8).reshape(2, 2, 2) + 1j * np.arange(8, 16).reshape(2, 2, 2)
+    ragged = [np.arange(18).reshape(2, 3, 3), np.array([[[19.]], [[23.]]])]
+    with h5py.File(path, 'w') as hdf:
+        for name, blocked in [('dense', False), ('resolved', True)]:
+            group = hdf.create_group(name)
+            group['type'] = 'OneBodyDensityMatrices'
+            group['name'] = name
+            group['input/kpoint_resolved'] = blocked
+            reference = _density_manifest(group, 4)
+            channel = group.create_group('number_matrix/u')
+            channel['basis_manifest'] = reference
+            channel['matrix_layout'] = 'kpoint_blocks' if blocked else 'dense'
+            if blocked:
+                channel['kpoints'] = [[0., 0., 0.], [.25, 0., 0.]]
+                channel['kpoint_cell'] = np.diag([2., 3., 4.])
+                for index, selected in enumerate(([0, 2, 3], [1])):
+                    channel[f'block_{index}/orbital_indices'] = selected
+                    channel[f'block_{index}/value'] = ragged[index]
+            else:
+                channel['orbital_indices'] = [2, 0]
+                channel['value'] = np.stack((dense.real, dense.imag), axis=-1)
+    records = read_density_matrices(path)
+    assert set(records) == {'dense', 'resolved'}
+    block = records['dense']['channels']['u']['blocks'][0]
+    np.testing.assert_array_equal(block['values'], dense)  # No second basis transformation.
+    assert [axis['local_index'] for axis in block['axes']] == [11, 7]
+    assert block['axes'][0]['source_terms'][0]['source']['band_index'] == 11
+    assert block['axes'][0]['source_terms'][0]['coefficient'] == pytest.approx(np.exp(.74j))
+    channel = records['resolved']['channels']['u']
+    assert [b['values'].shape for b in channel['blocks']] == [(2, 3, 3), (2, 1, 1)]
+    assert [[a['local_index'] for a in b['axes']] for b in channel['blocks']] == [[7, 11, 3], [2]]
+    np.testing.assert_array_equal(channel['kpoint_cell'], np.diag([2., 3., 4.]))
+    for index, block in enumerate(channel['blocks']):
+        np.testing.assert_array_equal(block['values'], ragged[index])
+    assert list(read_density_matrices(path, name='resolved')) == ['resolved']
+    with h5py.File(path, 'a') as hdf:
+        hdf['resolved/number_matrix/u/basis_manifest'][...] = '/dense/orbital_manifest/basis_0'
+    with pytest.raises(ValueError, match='manifest reference'):
+        read_density_matrices(path)
+
+
+def test_density_legacy_has_no_fabricated_axis_identity(tmp_path):
+    from ..estimator_hdf import read_density_matrices
+    path = tmp_path / 'legacy_density.h5'
+    values = np.arange(8).reshape(2, 2, 2)
+    with h5py.File(path, 'w') as hdf:
+        hdf['legacy/number_matrix/u/value'] = values
+    record = read_density_matrices(path, name='legacy')['legacy']
+    assert record['legacy'] and record['type'] is None and record['orbital_manifest'] is None
+    block = record['channels']['u']['blocks'][0]
+    assert block['axes'] is None
+    np.testing.assert_array_equal(block['values'], values)
+
+
+def test_kpoint_resolved_xml_round_trip(tmp_path):
+    import xml.etree.ElementTree as ET
+    from ..qmcpack_input import QmcpackInput
+    path = tmp_path / 'kpoint.xml'
+    path.write_text("<simulation><qmcsystem><estimators>"
+                    "<estimator type='OneBodyDensityMatrices' name='rdm'>"
+                    "<parameter name='basis'>selected</parameter>"
+                    "<parameter name='kpoint_resolved'>yes</parameter>"
+                    "</estimator></estimators></qmcsystem></simulation>")
+    estimator = ET.fromstring(QmcpackInput(path).write()).find('qmcsystem/estimators/estimator')
+    assert estimator.get('kpoint_resolved') == 'yes'

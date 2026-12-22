@@ -113,7 +113,7 @@ OneBodyDensityMatrices::Basis::Basis(const SPOMap& spomap, const std::vector<std
 {
   if (size() == 0)
     throw UniformCommunicateError("OneBodyDensityMatrices: empty basis");
-  checkedProduct(size(), size());
+
   checkedProduct(size(), tile);
   values.resize(size());
   gradients.resize(size());
@@ -208,7 +208,7 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
     // Agree branch-controlling inputs before any rank enters source or numerical
     // normalization collectives. This concerns live setup, not restart basis identity.
     std::vector<Real> controls{Real(input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::NUMERICAL),
-      Real(input_.get_check_normalization()),Real(lattice_.getExplicitlyDefined()),
+      Real(input_.get_check_normalization()),Real(input_.get_kpoint_resolved()),Real(lattice_.getExplicitlyDefined()),
       Real(input_.get_normalization_points()),input_.get_normalization_tolerance(),input_.get_scale(),
       Real(input_.get_integrator()),Real(input_.has_integrator()),input_.get_density_fraction(),
       Real(input_.has_density_fraction()),Real(lattice_.BoxBConds[0]),Real(lattice_.BoxBConds[1]),Real(lattice_.BoxBConds[2])};
@@ -308,6 +308,7 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
        input_.get_check_normalization()) && !lattice_.getExplicitlyDefined())
     throw UniformCommunicateError("OneBodyDensityMatrices: numerical normalization/check requires an explicitly defined cell");
   applySourceNormalization(comm); // Known construction errors are invalid in numerical mode too.
+  setupKpointLayouts(comm);
   if (all_space_density_)
     for(auto& basis:bases_) basis.proposal_norms=basis.norms;
 
@@ -586,15 +587,20 @@ void OneBodyDensityMatrices::allocateBuffers(MeasurementBuffers<T>& buffers)
 {
   buffers = MeasurementBuffers<T>{};
   for (const auto& basis : bases_)
-    buffers.samples.emplace_back(tile_, basis.size());
-  for (std::size_t s = 0; s < species_sizes_.size(); ++s)
+    for (std::size_t block = 0; block < basis.blockCount(); ++block)
+      buffers.samples.emplace_back(tile_, basis.blockSize(block));
+  for (int particles : species_sizes_)
   {
-    const std::size_t size = species_basis_[s] < 0 ? 0 : bases_[species_basis_[s]].size();
-    checkedProduct(species_sizes_[s], size);
-    checkedProduct(species_sizes_[s], tile_);
-    buffers.particle_basis.emplace_back(species_sizes_[s], size);
-    buffers.ratios.emplace_back(species_sizes_[s], tile_);
-    if (basis_first_[s])
+    checkedProduct(particles, tile_);
+    buffers.ratios.emplace_back(particles, tile_);
+  }
+  for (const auto& block : matrix_blocks_)
+  {
+    const std::size_t size = bases_[block.basis].blockSize(block.block);
+    const int particles = species_sizes_[block.species];
+    checkedProduct(particles, size);
+    buffers.particle_basis.emplace_back(particles, size);
+    if (basis_first_[block.species])
     {
       checkedProduct(size, tile_);
       buffers.integrated_basis.emplace_back();
@@ -602,7 +608,7 @@ void OneBodyDensityMatrices::allocateBuffers(MeasurementBuffers<T>& buffers)
     }
     else
     {
-      buffers.integrated_basis.emplace_back(species_sizes_[s], size);
+      buffers.integrated_basis.emplace_back(particles, size);
       buffers.projected_ratios.emplace_back();
     }
     buffers.number_matrix.emplace_back(size, size);
@@ -611,7 +617,17 @@ void OneBodyDensityMatrices::allocateBuffers(MeasurementBuffers<T>& buffers)
 
 void OneBodyDensityMatrices::allocate()
 {
+  const std::size_t width = complex_output_ ? 2 : 1;
+  const std::size_t limit = std::numeric_limits<int>::max();
+  std::size_t sample_slot = 0;
+  for (auto& basis : bases_)
+  {
+    basis.sample_block_start = sample_slot;
+    sample_slot += basis.blockCount();
+  }
   data_offsets_.assign(1, 0);
+  species_block_offsets_.assign(1, 0);
+  matrix_blocks_.clear();
   if (basis_first_.size() != species_sizes_.size())
   {
     basis_first_.resize(species_sizes_.size());
@@ -620,14 +636,35 @@ void OneBodyDensityMatrices::allocate()
   }
   for (std::size_t s = 0; s < species_sizes_.size(); ++s)
   {
-    const std::size_t size = species_basis_[s] < 0 ? 0 : bases_[species_basis_[s]].size();
-    const std::size_t entries = checkedProduct(checkedProduct(size, size), complex_output_ ? 2 : 1);
-    if (data_offsets_.back() > static_cast<std::size_t>(std::numeric_limits<int>::max()) - entries)
+    std::size_t entries = 0;
+    if (species_basis_[s] >= 0)
+    {
+      const std::size_t basis_index = species_basis_[s];
+      const auto& basis = bases_[basis_index];
+      for (std::size_t b = 0; b < basis.blockCount(); ++b)
+      {
+        const std::size_t size = basis.blockSize(b);
+        const std::size_t block_entries = checkedProduct(checkedProduct(size, size), width);
+        if (entries > limit - block_entries)
+          throw UniformCommunicateError("OneBodyDensityMatrices: block output extent exceeds supported integer range");
+        const std::size_t offset = (input_.separateSpinChannels() ? data_offsets_.back() : 0) + entries;
+        matrix_blocks_.push_back({s, basis_index, b, basis.sample_block_start + b, offset});
+        entries += block_entries;
+      }
+    }
+    if (data_offsets_.back() > limit - entries)
       throw UniformCommunicateError("OneBodyDensityMatrices: output extent exceeds supported integer range");
     data_offsets_.push_back(data_offsets_.back() + entries);
+    species_block_offsets_.push_back(matrix_blocks_.size());
   }
-  const std::size_t output_entries = input_.separateSpinChannels() ? data_offsets_.back() :
-      checkedProduct(checkedProduct(bases_.front().size(), bases_.front().size()), complex_output_ ? 2 : 1);
+  std::size_t output_entries = data_offsets_.back();
+  if (!input_.separateSpinChannels())
+  {
+    const auto& basis = bases_.front();
+    output_entries = 0;
+    for (std::size_t b = 0; b < basis.blockCount(); ++b)
+      output_entries += checkedProduct(checkedProduct(basis.blockSize(b), basis.blockSize(b)), width);
+  }
   data_.assign(output_entries, 0);
   matrices_ = MeasurementBuffers<FullPrecValue>{};
   complex_matrices_ = MeasurementBuffers<MeasurementComplex>{};
@@ -796,6 +833,65 @@ void OneBodyDensityMatrices::applySourceNormalization(Communicate* comm)
     comm->allreduce(mismatch);
     if (mismatch)
       throw UniformCommunicateError("OneBodyDensityMatrices: measurement arithmetic differs across MPI ranks");
+  }
+}
+
+void OneBodyDensityMatrices::setupKpointLayouts(Communicate* comm)
+{
+  if (!input_.get_kpoint_resolved())
+    return;
+  int failed = 0;
+  std::string message;
+  std::vector<Real> signature;
+  try
+  {
+    for (int d = 0; d < OHMMS_DIM; ++d)
+      if (!lattice_.BoxBConds[d])
+        throw std::runtime_error("kpoint_resolved requires fully periodic boundaries");
+    bool distinct = false;
+    signature.push_back(bases_.size());
+    for (auto& basis : bases_)
+    {
+      basis.kpoint_layout = std::make_shared<const obdm::KpointBlockLayout>(
+          basis.construction->logical().functions,
+          std::numeric_limits<int>::max() / (complex_output_ ? 2 : 1));
+      distinct = distinct || basis.kpoint_layout->hasDistinctSectors();
+      signature.push_back(basis.size());
+      signature.push_back(basis.blockCount());
+      for (double value : basis.kpoint_layout->definingCell())
+        signature.push_back(value);
+      for (const auto& block : basis.kpoint_layout->blocks())
+      {
+        for (double value : block.kpoint)
+          signature.push_back(value);
+        signature.push_back(block.orbital_indices.size());
+        for (int index : block.orbital_indices)
+          signature.push_back(index);
+      }
+    }
+    if (!distinct)
+      throw std::runtime_error("kpoint_resolved requires distinct sectors within at least one measured matrix; "
+                               "differences only between spin channels do not qualify");
+    if (signature.size() > std::numeric_limits<int>::max())
+      throw std::runtime_error("k-point layout exceeds supported MPI count range");
+  }
+  catch (const std::exception& error) { failed = 1; message = error.what(); }
+  if (comm) comm->allreduce(failed);
+  if (failed)
+    throw UniformCommunicateError("OneBodyDensityMatrices: " +
+        (message.empty() ? std::string("k-point layout failed on another MPI rank") : message));
+  if (comm)
+  {
+    int count = signature.size();
+    comm->bcast(count);
+    std::vector<Real> root(count);
+    if (comm->rank() == 0)
+      root = signature;
+    comm->bcast(root.data(), count);
+    int mismatch = root != signature;
+    comm->allreduce(mismatch);
+    if (mismatch)
+      throw UniformCommunicateError("OneBodyDensityMatrices: k-point output layouts differ across MPI ranks");
   }
 }
 
@@ -1150,8 +1246,16 @@ void OneBodyDensityMatrices::evaluateMatrixImpl(ParticleSet& particles, TrialWav
       {
         const int p = species_firsts_[s] + n;
         basis.evaluate(particles, Position(particles.R[p]), particles.spins[p], is_spinor_, false, p);
-        for (size_t b = 0; b < basis.size(); ++b)
-          buffers.particle_basis[s](n, b) = qmcplusplus::conj(basis.value<T>(b)) * basis.norms[b];
+        for (std::size_t slot = species_block_offsets_[s]; slot < species_block_offsets_[s + 1]; ++slot)
+        {
+          const auto& block = matrix_blocks_[slot];
+          for (std::size_t b = 0; b < basis.blockSize(block.block); ++b)
+          {
+            const auto orbital = basis.orbitalIndex(block.block, b);
+            buffers.particle_basis[slot](n, b) =
+                qmcplusplus::conj(basis.value<T>(orbital)) * basis.norms[orbital];
+          }
+        }
       }
     }
   }
@@ -1173,8 +1277,13 @@ void OneBodyDensityMatrices::evaluateMatrixImpl(ParticleSet& particles, TrialWav
         {
           basis.evaluate(particles, rsamples_[begin + m], is_spinor_ ? ssamples_[begin + m] : 0,
                          is_spinor_, false);
-          for (size_t b = 0; b < basis.size(); ++b)
-            buffers.samples[index](m, b) = basis.value<T>(b) * basis.norms[b];
+          for (std::size_t block = 0; block < basis.blockCount(); ++block)
+            for (std::size_t b = 0; b < basis.blockSize(block); ++b)
+            {
+              const auto orbital = basis.orbitalIndex(block, b);
+              buffers.samples[basis.sample_block_start + block](m, b) =
+                  basis.value<T>(orbital) * basis.norms[orbital];
+            }
         }
       }
     }
@@ -1218,41 +1327,43 @@ void OneBodyDensityMatrices::evaluateMatrixImpl(ParticleSet& particles, TrialWav
     }
     {
       ScopedTimer timer(timers_.products);
-      for (size_t s = 0; s < species_sizes_.size(); ++s)
+      for (std::size_t slot = 0; slot < matrix_blocks_.size(); ++slot)
       {
-        if (species_sizes_[s] == 0 || species_basis_[s] < 0)
+        const auto& block = matrix_blocks_[slot];
+        if (species_sizes_[block.species] == 0)
           continue;
-        obdm::accumulateTile(basis_first_[s], begin == 0, count,
-                             buffers.particle_basis[s], buffers.ratios[s], buffers.samples[species_basis_[s]],
-                             buffers.integrated_basis[s], buffers.projected_ratios[s], buffers.number_matrix[s]);
+        obdm::accumulateTile(basis_first_[block.species], begin == 0, count,
+                             buffers.particle_basis[slot], buffers.ratios[block.species],
+                             buffers.samples[block.sample_slot], buffers.integrated_basis[slot],
+                             buffers.projected_ratios[slot], buffers.number_matrix[slot]);
       }
     }
   }
   {
     ScopedTimer timer(timers_.products);
-    for (size_t s = 0; s < species_sizes_.size(); ++s)
+    for (std::size_t slot = 0; slot < matrix_blocks_.size(); ++slot)
     {
-      if (species_sizes_[s] > 0 && species_basis_[s] >= 0)
-      {
-        obdm::finishMatrix(basis_first_[s], buffers.particle_basis[s], buffers.integrated_basis[s], buffers.number_matrix[s]);
-      }
+      const auto& block = matrix_blocks_[slot];
+      if (species_sizes_[block.species] > 0)
+        obdm::finishMatrix(basis_first_[block.species], buffers.particle_basis[slot],
+                           buffers.integrated_basis[slot], buffers.number_matrix[slot]);
       else
-        buffers.number_matrix[s] = T(0);
+        buffers.number_matrix[slot] = T(0);
     }
   }
   {
     ScopedTimer timer(timers_.accumulate);
-    for (size_t s = 0; s < species_sizes_.size(); ++s)
-      for (size_t element = 0; element < buffers.number_matrix[s].size(); ++element)
+    for (std::size_t slot = 0; slot < matrix_blocks_.size(); ++slot)
+      for (std::size_t element = 0; element < buffers.number_matrix[slot].size(); ++element)
       {
-        const auto value = walker.Weight * buffers.number_matrix[s].data()[element];
+        const auto value = walker.Weight * buffers.number_matrix[slot].data()[element];
         if constexpr (IsComplex_t<T>::value)
         {
-          data_[(input_.separateSpinChannels() ? data_offsets_[s] : 0) + 2 * element] += value.real();
-          data_[(input_.separateSpinChannels() ? data_offsets_[s] : 0) + 2 * element + 1] += value.imag();
+          data_[matrix_blocks_[slot].data_offset + 2 * element] += value.real();
+          data_[matrix_blocks_[slot].data_offset + 2 * element + 1] += value.imag();
         }
         else
-          data_[(input_.separateSpinChannels() ? data_offsets_[s] : 0) + element] += value;
+          data_[matrix_blocks_[slot].data_offset + element] += value;
       }
   }
 }
@@ -1277,6 +1388,12 @@ void OneBodyDensityMatrices::accumulate(const RefVector<MCPWalker>& walkers, con
 { implAccumulate(walkers, psets, wfns, rng); }
 void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
 {
+  std::string instance_path = file.group_path_as_string();
+  if (instance_path.empty() || instance_path.back() != '/')
+    instance_path += '/';
+  if (instance_path.front() != '/')
+    instance_path.insert(instance_path.begin(), '/');
+  instance_path += my_name_;
   h5desc_.clear();
   file.push(my_name_, true);
   writeMetadata(file, input_);
@@ -1312,6 +1429,8 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
   file.push("orbital_manifest", true);
   const int manifest_schema = 1;
   file.write(manifest_schema, "schema_version");
+  const bool construction_applied = true;
+  file.write(construction_applied, "construction_already_applied");
   const std::string cell_convention = "lattice vectors are rows; length in Bohr; reduced k in reciprocal coordinates including 2*pi";
   file.write(cell_convention, "cell_convention");
   for (std::size_t index = 0; index < bases_.size(); ++index)
@@ -1323,30 +1442,67 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
   }
   file.pop();
   file.pop();
-  for (size_t s = 0; s < species_sizes_.size(); ++s)
+  for (std::size_t s = 0; s < species_sizes_.size(); ++s)
   {
     if (species_basis_[s] < 0 || (!input_.separateSpinChannels() && !h5desc_.empty()))
       continue;
-    auto& basis = bases_[species_basis_[s]];
-    h5desc_.emplace_back(hdf_path(my_name_) / "number_matrix" / (input_.separateSpinChannels() ? species_names_[s] : "total"));
-    std::vector<int> shape(2, basis.size());
-    if (complex_output_)
-      shape.push_back(2);
-    h5desc_.back().set_dimensions(shape, input_.separateSpinChannels() ? data_offsets_[s] : 0);
-    const std::string manifest_path = "/" + my_name_ + "/orbital_manifest/basis_" + std::to_string(species_basis_[s]);
-    h5desc_.back().addProperty(manifest_path, "basis_manifest", file);
-    h5desc_.back().addProperty(basis.names, "basis_sposets", file);
-    h5desc_.back().addProperty(basis.norms, "basis_factors", file);
-    h5desc_.back().addProperty(basis.proposal_norms, "proposal_basis_factors", file);
-    if(all_space_density_)
+    const auto& basis = bases_[species_basis_[s]];
+    const auto channel_path = hdf_path(my_name_) / "number_matrix" /
+        (input_.separateSpinChannels() ? species_names_[s] : "total");
+    file.push(channel_path, true);
+    const std::string manifest_path = instance_path + "/orbital_manifest/basis_" +
+        std::to_string(species_basis_[s]);
+    file.write(manifest_path, "basis_manifest");
+    file.write(basis.names, "basis_sposets");
+    file.write(basis.norms, "basis_factors");
+    file.write(basis.proposal_norms, "proposal_basis_factors");
+    file.write(basis.normalization_grid, "normalization_grid");
+    file.write(basis.normalization_error, "normalization_error");
+    file.write(complex_output_, "complex_output");
+    if (all_space_density_)
     {
-      h5desc_.back().addProperty(basis.effective_all_space_squared_norms,"effective_all_space_squared_norms",file);
-      h5desc_.back().addProperty(basis.full_space_normalization_error,"full_space_normalization_error",file);
+      file.write(basis.effective_all_space_squared_norms, "effective_all_space_squared_norms");
+      file.write(basis.full_space_normalization_error, "full_space_normalization_error");
     }
-    h5desc_.back().addProperty(basis.normalization_grid, "normalization_grid", file);
-    h5desc_.back().addProperty(basis.normalization_error, "normalization_error", file);
     if (!basis.numerical_squared_norms.empty())
-      h5desc_.back().addProperty(basis.numerical_squared_norms, "numerical_squared_norms", file);
+      file.write(basis.numerical_squared_norms, "numerical_squared_norms");
+    const std::string layout = basis.kpoint_layout ? "kpoint_blocks" : "dense";
+    file.write(layout, "matrix_layout");
+    if (basis.kpoint_layout)
+    {
+      Matrix<Real> kpoints(basis.blockCount(), OHMMS_DIM), defining_cell(OHMMS_DIM, OHMMS_DIM);
+      for (std::size_t block = 0; block < basis.blockCount(); ++block)
+        for (int d = 0; d < OHMMS_DIM; ++d)
+          kpoints(block, d) = basis.kpoint_layout->blocks()[block].kpoint[d];
+      std::copy(basis.kpoint_layout->definingCell().begin(),
+                basis.kpoint_layout->definingCell().end(), defining_cell.data());
+      const std::string units = "fractional reciprocal coordinates including 2*pi; kpoint_cell lattice vectors are rows in Bohr";
+      const std::string phase = "translation by primitive integer n multiplies phi by exp(+i*2*pi*dot(kpoint,n))";
+      const std::string symmetry = "kpoint_resolved=yes asserts state translation symmetry in kpoint_cell";
+      file.write(kpoints, "kpoints");
+      file.write(defining_cell, "kpoint_cell");
+      file.write(units, "kpoint_units");
+      file.write(phase, "translation_phase");
+      file.write(symmetry, "symmetry_assumption");
+    }
+    file.pop();
+    for (std::size_t block = 0; block < basis.blockCount(); ++block)
+    {
+      auto path = channel_path;
+      if (basis.kpoint_layout)
+        path /= "block_" + std::to_string(block);
+      h5desc_.emplace_back(path);
+      std::vector<int> shape(2, basis.blockSize(block));
+      if (complex_output_)
+        shape.push_back(2);
+      const auto& descriptor = matrix_blocks_[species_block_offsets_[s] + block];
+      h5desc_.back().set_dimensions(shape, descriptor.data_offset);
+      std::vector<int> indices(basis.blockSize(block));
+      for (std::size_t i = 0; i < indices.size(); ++i)
+        indices[i] = basis.orbitalIndex(block, i);
+      h5desc_.back().addProperty(indices, "orbital_indices", file);
+    }
   }
+
 }
 } // namespace qmcplusplus

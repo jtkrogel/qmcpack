@@ -65,6 +65,7 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
   auto setIfInInput = LAMBDA_setIfInInput;
   setIfInInput(name_, "name");
   explicit_spin_summed_ = setIfInInput(spin_summed_, "spin_summed");
+  setIfInInput(kpoint_resolved_, "kpoint_resolved");
   setIfInInput(use_drift_, "use_drift");
   const bool legacy_normalized = setIfInInput(normalized_, "normalized");
   const bool legacy_volume = setIfInInput(volume_normalized_, "volume_normed");

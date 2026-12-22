@@ -35,6 +35,7 @@ public:
   void writeHDF(hdf_archive& file) const
   {
     input_section_.recordEffective("spin_summed", spin_summed_);
+    input_section_.recordEffective("kpoint_resolved", kpoint_resolved_);
     input_section_.writeHDF(file);
   }
 
@@ -84,11 +85,11 @@ public:
     {
       // clang-format off
       section_name  = "OneBodyDensityMatrices";
-      attributes    = {"spin_summed", "name"};
-      parameters    = {"spin_summed", "basis", "integrator", "evaluator", "scale",
+      attributes    = {"spin_summed", "kpoint_resolved", "name"};
+      parameters    = {"spin_summed", "kpoint_resolved", "basis", "integrator", "evaluator", "scale",
                        "corner", "center", "points", "samples", "warmup", "timestep",
                        "use_drift", "acceptance_ratio", "rstats", "normalized", "volume_normed", "normalization_points", "density_fraction", "normalization", "check_normalization", "normalization_tolerance"};
-      bools         = {"check_normalization", "spin_summed", "use_drift", "normalized", "volume_normed", "rstats", "acceptance_ratio"};
+      bools         = {"check_normalization", "spin_summed", "kpoint_resolved", "use_drift", "normalized", "volume_normed", "rstats", "acceptance_ratio"};
       enums         = {"integrator", "evaluator", "normalization"};
       strings       = {"name"};
       multi_strings = {"basis"};
@@ -121,6 +122,7 @@ private:
 
   // Default parameters for OneBodyDensityMatrices
   bool spin_summed_ = false;
+  bool kpoint_resolved_ = false;
   bool explicit_spin_summed_ = false;
   bool automatic_spinor_ = false;
   Normalization normalization_ = Normalization::SOURCE;
@@ -193,6 +195,7 @@ public:
   const std::vector<std::string>& get_basis_sets() const { return basis_sets_; }
   const auto& get_species_basis_sets() const { return species_basis_sets_; }
   int get_normalization_points() const { return normalization_points_; }
+  bool get_kpoint_resolved() const { return kpoint_resolved_; }
   template<typename T>
   friend class testing::OneBodyDensityMatricesTests;
 };

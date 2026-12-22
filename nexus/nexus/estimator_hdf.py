@@ -63,3 +63,146 @@ def read_estimator_instances(path, *, estimator_type=None, name=None, legacy_typ
     if name is not None and not instances:
         raise KeyError(name)
     return instances
+
+
+def _read_manifest_tree(group):
+    """Retain vector strings and typed metadata without joining axis labels."""
+    import h5py
+    vectors = {'sposets', 'roles', 'normalization_domains', 'normalization_derivations'}
+    result = {}
+    for key, value in group.items():
+        if hasattr(value, 'items'):
+            result[key] = _read_manifest_tree(value)
+        else:
+            data = value[()] if isinstance(value, h5py.Dataset) else value
+            array = np.asarray(data)
+            if array.dtype.kind in 'SOU':
+                data = ([decode_hdf_string(item) for item in array.reshape(-1)]
+                        if key in vectors or array.size > 1 else decode_hdf_string(data))
+            result[key] = data
+    return result
+
+
+def _density_manifest_axes(basis):
+    table = basis['matrix_axes']
+    expansion = table['source_expansion']
+    offsets = np.asarray(expansion['row_offsets'], dtype=int)
+    indices = np.asarray(expansion.get('source_indices', []), dtype=int)
+    packed = np.asarray(expansion.get('coefficients', np.empty((0, 2))))
+    coefficients = packed[:, 0] + 1j * packed[:, 1]
+    harmonics = np.asarray(expansion.get('spin_harmonics', []), dtype=int)
+    axes = []
+    for index, local_index in enumerate(table['local_indices']):
+        terms = []
+        for entry in range(int(offsets[index]), int(offsets[index + 1])):
+            source_index = int(indices[entry])
+            terms.append(dict(source_index=source_index, coefficient=coefficients[entry],
+                              spin_harmonic=int(harmonics[entry]),
+                              source=basis['sources'][f'source_{source_index}']))
+        known = bool(table['source_norm_known'][index])
+        axis = dict(manifest_index=index, sposet=table['sposets'][index], local_index=int(local_index),
+                    role=table['roles'][index], source_terms=terms,
+                    source_squared_norm=float(table['source_squared_norms'][index]) if known else None,
+                    normalization_domain=table['normalization_domains'][index],
+                    normalization_derivation=table['normalization_derivations'][index],
+                    effective_factor=float(table['effective_factors'][index]))
+        if bool(table.get('translation_sector_known', np.zeros(len(offsets) - 1))[index]):
+            axis['kpoint'] = np.asarray(table['translation_sectors'][index])
+            axis['kpoint_cell'] = np.asarray(table['translation_cells'][index]).reshape(3, 3)
+        axes.append(axis)
+    return axes
+
+
+def _density_values(group, size, complex_output):
+    if 'value' not in group:
+        return np.empty((0, size, size), dtype=complex if complex_output else float)
+    values = np.asarray(group['value'][()])
+    if values.ndim == 4 and values.shape[-1] == 2:
+        values = values[..., 0] + 1j * values[..., 1]
+    if values.ndim != 3 or values.shape[1:] != (size, size):
+        raise ValueError(f'Invalid density-matrix history shape at {group.name}')
+    return values
+
+
+def read_density_matrices(path, *, name=None, legacy_types=None):
+    """Read named 1RDM histories with exact axis identities and no basis transforms.
+
+    Channels contain actual-sized blocks; dense data has one block. Values have
+    shape [Monte Carlo block,row,column], using complex dtype when needed.
+    Axis records follow orbital_indices and are None for legacy unmanifested
+    data. Construction metadata describes the basis already used in the values.
+    """
+    import h5py
+    descriptions = read_estimator_instances(
+        path, name=name, legacy_types=legacy_types,
+        estimator_type=None if name is not None else 'OneBodyDensityMatrices')
+    result = {}
+    with h5py.File(path, 'r') as archive:
+        for instance, description in descriptions.items():
+            group = archive[instance]
+            if 'number_matrix' not in group:
+                if name is not None:
+                    raise ValueError(f'{instance!r} has no number_matrix')
+                continue
+            record = dict(description)
+            record['orbital_manifest'] = (_read_manifest_tree(group['orbital_manifest'])
+                                           if 'orbital_manifest' in group else None)
+            record['channels'] = {}
+            for channel_name, channel in group['number_matrix'].items():
+                if not isinstance(channel, h5py.Group):
+                    continue
+                basis, axes = None, None
+                manifest_path = (decode_hdf_string(channel['basis_manifest'][()])
+                                 if 'basis_manifest' in channel else None)
+                if manifest_path is not None:
+                    prefix = group.name + '/orbital_manifest/'
+                    if not manifest_path.startswith(prefix) or manifest_path not in archive:
+                        raise ValueError(f'Invalid basis manifest reference at {channel.name}')
+                    basis = _read_manifest_tree(archive[manifest_path])
+                    axes = _density_manifest_axes(basis)
+                block_names = sorted((key for key in channel if key.startswith('block_')),
+                                     key=lambda key: int(key[6:]))
+                layout = (decode_hdf_string(channel['matrix_layout'][()]) if 'matrix_layout' in channel
+                          else 'kpoint_blocks' if block_names else 'dense')
+                if layout not in ('dense', 'kpoint_blocks'):
+                    raise ValueError(f'Unknown density-matrix layout {layout!r}')
+                kpoints = np.asarray(channel['kpoints'][()]) if 'kpoints' in channel else None
+                if layout == 'kpoint_blocks':
+                    if 'value' in channel or kpoints is None or kpoints.shape != (len(block_names), 3):
+                        raise ValueError(f'Inconsistent k-point blocks at {channel.name}')
+                    if block_names != [f'block_{i}' for i in range(len(block_names))]:
+                        raise ValueError(f'Nonconsecutive block identifiers at {channel.name}')
+                    groups = [(key, channel[key]) for key in block_names]
+                else:
+                    if block_names:
+                        raise ValueError(f'Dense and sector histories mixed at {channel.name}')
+                    groups = [(None, channel)]
+                complex_output = (bool(np.asarray(channel['complex_output'][()]).reshape(-1)[0])
+                                  if 'complex_output' in channel else False)
+                blocks = []
+                for block_index, (block_name, block) in enumerate(groups):
+                    if 'orbital_indices' in block:
+                        selected = np.asarray(block['orbital_indices'][()], dtype=int)
+                    elif 'value' in block:
+                        selected = np.arange(block['value'].shape[1], dtype=int)
+                    elif axes is not None:
+                        selected = np.arange(len(axes), dtype=int)
+                    else:
+                        selected = np.empty(0, dtype=int)
+                    if selected.ndim != 1 or np.any(selected < 0):
+                        raise ValueError(f'Invalid orbital indices at {block.name}')
+                    if axes is not None and np.any(selected >= len(axes)):
+                        raise ValueError(f'Orbital indices exceed the manifest at {block.name}')
+                    values = _density_values(block, len(selected), complex_output)
+                    blocks.append(dict(name=block_name, index=block_index, orbital_indices=selected,
+                                       axes=[axes[int(i)] for i in selected] if axes is not None else None,
+                                       kpoint=kpoints[block_index] if kpoints is not None else None,
+                                       values=values))
+                if len({len(block['values']) for block in blocks}) > 1:
+                    raise ValueError(f'Inconsistent Monte Carlo history lengths at {channel.name}')
+                record['channels'][channel_name] = dict(
+                    layout=layout, blocks=blocks, basis_manifest=manifest_path, basis=basis,
+                    kpoints=kpoints,
+                    kpoint_cell=channel['kpoint_cell'][()] if 'kpoint_cell' in channel else None)
+            result[instance] = record
+    return result

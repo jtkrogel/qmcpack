@@ -26,6 +26,7 @@
 #include <exception>
 #include "Utilities/for_testing/Catch2Approx.h"
 #include "OneBodyDensityMatrices.h"
+#include "EstimatorAppendTest.h"
 #include "TrialWaveFunction.h"
 #include "QMCWaveFunctions/WaveFunctionComponent.h"
 #include "OhmmsData/Libxml2Doc.h"
@@ -2460,3 +2461,129 @@ TEST_CASE("1RDM periodic Gaussian source normalization matches native functions"
   }
 }
 }
+
+namespace qmcplusplus
+{
+TEST_CASE("1RDM contracts and appends actual noncontiguous ragged sectors", "[estimators][obdm_kpoint]")
+{
+  const auto lattice = densityCell(2 * M_PI);
+  SimulationCell cell(lattice);
+  ParticleSet particles(cell);
+  densityParticles(particles, {1}, {"u"});
+  SPOSet::SPOMap spos;
+  auto orbitals = std::make_unique<DensityAnalyticSPO>(
+      lattice, "fourier", 5, 0, -1, DensityAnalyticSPO::Kind::fourier);
+  auto info = *orbitals->getOrbitalProvenance();
+  auto primitive = info.functions.front().normalization.cell;
+  primitive[0] = M_PI;
+#ifdef QMC_COMPLEX
+  const std::vector<std::vector<int>> indices{{0, 2, 4}, {1, 3}};
+#else
+  const std::vector<std::vector<int>> indices{{0, 3, 4}, {1, 2}};
+#endif
+  for (int block = 0; block < 2; ++block)
+    for (int index : indices[block])
+    {
+      info.functions[index].sector = {orbital_provenance::Position{{block * .5, 0, 0}}, primitive};
+      info.functions[index].complex_valued = IsComplex_t<QMCTraits::ValueType>::value;
+    }
+  orbitals->setOrbitalProvenance(std::move(info));
+  spos.emplace("fourier", std::move(orbitals));
+  RuntimeOptions options;
+  TrialWaveFunction psi(options); // Constant one-electron translation eigenstate.
+  OperatorEstBase::MCPWalker walker(1);
+  walker.Weight = 1.75;
+  FakeRandom<double> rng;
+  const std::size_t width = IsComplex_t<QMCTraits::ValueType>::value ? 2 : 1;
+  const double tolerance = std::is_same_v<QMCTraits::RealType, float> ? 3e-6 : 2e-12;
+  for (int association : {0, 1})
+  {
+    Libxml2Document dense_xml, block_xml;
+    const std::string common = "<parameter name='basis'>fourier</parameter><parameter name='points'>8</parameter>";
+    REQUIRE(dense_xml.parseFromString("<estimator type='OneBodyDensityMatrices' name='dense'>" +
+                                      common + "</estimator>"));
+    REQUIRE(block_xml.parseFromString("<estimator type='OneBodyDensityMatrices' name='ragged'>" +
+        common + "<parameter name='kpoint_resolved'>yes</parameter></estimator>"));
+    OneBodyDensityMatrices dense(OneBodyDensityMatricesInput(dense_xml.getRoot()), lattice,
+                                  particles.getSpeciesSet(), spos, particles);
+    OneBodyDensityMatrices blocked(OneBodyDensityMatricesInput(block_xml.getRoot()), lattice,
+                                    particles.getSpeciesSet(), spos, particles);
+    Access::association(dense, association);
+    Access::association(blocked, association);
+    REQUIRE(dense.get_data().size() == 25 * width);
+    REQUIRE(blocked.get_data().size() == 13 * width);
+    CHECK(Access::matrixAndSampleBytes(blocked) + 12 * sizeof(OneBodyDensityMatrices::FullPrecValue) ==
+          Access::matrixAndSampleBytes(dense));
+    dense.accumulate({walker}, {particles}, {psi}, {}, rng);
+    blocked.accumulate({walker}, {particles}, {psi}, {}, rng);
+    dense.normalize(1 / walker.Weight);
+    blocked.normalize(1 / walker.Weight);
+    CHECK(dense.get_data()[0] == Approx(1).margin(tolerance));
+    std::size_t offset = 0;
+    for (const auto& sector : indices)
+      for (int row : sector)
+        for (int column : sector)
+          for (std::size_t part = 0; part < width; ++part)
+            CHECK(blocked.get_data()[offset++] ==
+                  Approx(dense.get_data()[(row * 5 + column) * width + part]).margin(tolerance));
+    auto clone = blocked.spawnCrowdClone();
+    CHECK(clone->get_data().size() == 13 * width);
+    hdf_archive file;
+    const auto filename = "ragged_sectors_rank" + std::to_string(OHMMS::Controller->rank()) +
+        "_association" + std::to_string(association) + ".h5";
+    REQUIRE(file.create(filename));
+    file.push("parent", true);
+    blocked.registerOperatorEstimator(file);
+    blocked.write(file);
+    blocked.write(file);
+    CHECK_FALSE(file.is_dataset("ragged/number_matrix/u/value"));
+    Matrix<double> kpoints, kcell;
+    REQUIRE(file.readEntry(kpoints, "ragged/number_matrix/u/kpoints"));
+    REQUIRE(file.readEntry(kcell, "ragged/number_matrix/u/kpoint_cell"));
+    REQUIRE(kpoints.rows() == 2);
+    REQUIRE(kpoints.cols() == 3);
+    CHECK(kpoints(0, 0) == 0);
+    CHECK(kpoints(1, 0) == -.5);
+    CHECK(kcell(0, 0) == Approx(M_PI));
+    for (int block = 0; block < 2; ++block)
+    {
+      std::vector<int> recorded;
+      REQUIRE(file.readEntry(recorded, "ragged/number_matrix/u/block_" +
+                            std::to_string(block) + "/orbital_indices"));
+      CHECK(recorded == indices[block]);
+    }
+    std::string manifest;
+    REQUIRE(file.readEntry(manifest, "ragged/number_matrix/u/basis_manifest"));
+    CHECK(manifest == "/parent/ragged/orbital_manifest/basis_0");
+    testing::checkCustomOutputAppend(blocked, file,
+        {"ragged/number_matrix/u/block_0/value", "ragged/number_matrix/u/block_1/value"});
+    CHECK(file.group_path_as_string() == "parent");
+    file.pop();
+  }
+}
+
+TEST_CASE("1RDM kpoint output rejects unavailable and single-sector bases", "[estimators][obdm_kpoint]")
+{
+  const auto lattice = densityCell(2 * M_PI);
+  SimulationCell cell(lattice);
+  ParticleSet particles(cell);
+  densityParticles(particles, {1}, {"u"});
+  for (bool missing : {false, true})
+  {
+    SPOSet::SPOMap spos;
+    auto orbitals = std::make_unique<DensityAnalyticSPO>(
+        lattice, "fourier", 3, 0, -1, DensityAnalyticSPO::Kind::fourier);
+    auto info = *orbitals->getOrbitalProvenance();
+    if (!missing)
+      for (auto& function : info.functions)
+        function.sector = {orbital_provenance::Position{{0, 0, 0}}, function.normalization.cell};
+    orbitals->setOrbitalProvenance(std::move(info));
+    spos.emplace("fourier", std::move(orbitals));
+    Libxml2Document xml;
+    REQUIRE(xml.parseFromString("<estimator type='OneBodyDensityMatrices' kpoint_resolved='yes'>"
+        "<parameter name='basis'>fourier</parameter></estimator>"));
+    CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(xml.getRoot()), lattice,
+        particles.getSpeciesSet(), spos, particles), UniformCommunicateError);
+  }
+}
+} // namespace qmcplusplus

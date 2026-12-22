@@ -10,6 +10,7 @@
 #include "QMCWaveFunctions/CompositeSPOSet.h"
 #include "OneBodyDensityMatricesInput.h"
 #include "OneBodyDensityMatrixBasis.h"
+#include "OneBodyDensityMatrixBlocks.h"
 #include "ParticleBase/RandomSeqGenerator.h"
 #include <array>
 #include "type_traits/complex_help.hpp"
@@ -66,6 +67,13 @@ private:
     SPOSet::ValueVector values, laplacians, spin_gradients;
     SPOSet::GradVector gradients;
     std::shared_ptr<const obdm::BasisConstruction> construction;
+    std::shared_ptr<const obdm::KpointBlockLayout> kpoint_layout;
+    std::size_t sample_block_start = 0;
+    std::size_t blockCount() const { return kpoint_layout ? kpoint_layout->blocks().size() : 1; }
+    std::size_t blockSize(std::size_t block) const
+    { return kpoint_layout ? kpoint_layout->blocks()[block].orbital_indices.size() : size(); }
+    std::size_t orbitalIndex(std::size_t block, std::size_t index) const
+    { return kpoint_layout ? kpoint_layout->blocks()[block].orbital_indices[index] : index; }
     std::vector<std::size_t> component_evaluation_sizes, selected_native_axes;
     std::vector<MeasurementComplex> transformed_values, transformed_spin_gradients;
     std::vector<std::array<MeasurementComplex, OHMMS_DIM>> transformed_gradients;
@@ -110,6 +118,7 @@ private:
                                             RandomBase<FullPrecReal>& rng, MeasurementBuffers<T>& buffers);
   bool preferBasisFirst(int particles) const;
   void applySourceNormalization(Communicate* comm);
+  void setupKpointLayouts(Communicate* comm);
   void normalizeBasis(ParticleSet& particles, Communicate* comm = nullptr);
   void normalizeBasisImpl(ParticleSet& particles);
   void initializeProposalContext(const ParticleSet& particles, Communicate* comm = nullptr);
@@ -170,6 +179,12 @@ private:
   std::vector<int> species_sizes_, species_firsts_;
   std::vector<std::string> species_names_;
   std::vector<size_t> data_offsets_;
+  struct MatrixBlock
+  {
+    std::size_t species, basis, block, sample_slot, data_offset;
+  };
+  std::vector<MatrixBlock> matrix_blocks_;
+  std::vector<std::size_t> species_block_offsets_;
   std::vector<Real> proposal_weights_;
   // Favor the smaller quadratic-basis product with a conservative tiled-call
   // crossover. Each crowd owns its bounded intermediate arrays.

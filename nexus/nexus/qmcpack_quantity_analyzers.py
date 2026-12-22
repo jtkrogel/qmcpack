@@ -1647,63 +1647,94 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
 
     def load_data_local(self,data=None):
         if data is None:
-            msg = 'attempted load without data'
-            raise ValueError(msg)
-        #end if
-        i = complex(0,1)
+            raise ValueError('attempted load without data')
+        from .estimator_hdf import _read_manifest_tree, _density_manifest_axes, decode_hdf_string
         loc_data = QAHDFdata()
         name = self.info.name
         self.info.complex = False
+        self.info.metadata = obj()
+        self.info.basis_metadata = obj()
         if name in data:
             matrices = data[name]
             del data[name]
             matrices._remove_hidden()
-            self.info.metadata = obj()
-            self.info.basis_metadata = obj()
+            manifest = (_read_manifest_tree(matrices.orbital_manifest)
+                        if 'orbital_manifest' in matrices else None)
+            axis_cache = {}
             for mname,matrix in matrices.items():
                 if mname not in ('number_matrix','energy_matrix'):
-                    self.info.metadata[mname] = matrix
+                    self.info.metadata[mname] = manifest if mname == 'orbital_manifest' else matrix
                     continue
-                #end if
                 mdata = HDFgroup()
                 mdata._remove_hidden()
                 loc_data[mname] = mdata
-                for species,d in matrix.items():
-                    if 'value' not in d:
+                for species,channel in matrix.items():
+                    if not hasattr(channel, 'items'):
                         continue
-                    #end if
-                    for key in ('basis_sposets','basis_factors'):
-                        if key in d:
-                            if species not in self.info.basis_metadata:
-                                self.info.basis_metadata[species] = obj()
-                            #end if
-                            self.info.basis_metadata[species][key] = d[key]
-                            del d[key]
-                        #end if
-                    #end for
-                    v = d.value
-                    if 'value_squared' in d:
-                        v2 = d.value_squared
-                    #end if
-                    if len(v.shape)==4 and v.shape[3]==2:
-                        d.value         = v[:,:,:,0]  + i*v[:,:,:,1]
-                        if 'value_squared' in d:
-                            d.value_squared = v2[:,:,:,0] + i*v2[:,:,:,1]
-                        #end if
-                        self.info.complex = True
-                    #end if
-                    mdata[species] = d
-                #end for
-            #end for
-            if len(self.info.metadata)==0:
-                del self.info.metadata
-            #end if
-            if len(self.info.basis_metadata)==0:
-                del self.info.basis_metadata
-            #end if
-        #end for
+                    block_names = sorted((key for key in channel.keys() if key.startswith('block_') and
+                                          hasattr(channel[key], 'items')),
+                                         key=lambda key: int(key[6:]))
+                    if block_names and 'value' in channel:
+                        raise ValueError('Mixed dense and k-point density-matrix histories')
+                    common = obj()
+                    for key,value in channel.items():
+                        if key not in ('value','value_squared') and key not in block_names:
+                            common[key] = value
+                    axes = None
+                    if 'basis_manifest' in channel:
+                        reference = decode_hdf_string(channel.basis_manifest)
+                        prefix,separator,basis_name = reference.partition('/orbital_manifest/')
+                        if (not separator or prefix.rstrip('/').rsplit('/',1)[-1] != name or
+                            manifest is None or basis_name not in manifest):
+                            raise ValueError('Invalid density-matrix basis manifest reference')
+                        if basis_name not in axis_cache:
+                            axis_cache[basis_name] = _density_manifest_axes(manifest[basis_name])
+                        axes = axis_cache[basis_name]
+                    units = [(None,channel)] if not block_names else [(key,channel[key]) for key in block_names]
+                    if block_names:
+                        kpoints = np.asarray(channel.kpoints)
+                        if kpoints.shape != (len(block_names),3):
+                            raise ValueError('Inconsistent density-matrix k-point list')
+                    for block_index,(block_name,unit) in enumerate(units):
+                        if 'value' not in unit:
+                            continue
+                        unit_name = species if block_name is None else species+'/'+block_name
+                        values = np.asarray(unit.value)
+                        output = HDFgroup()
+                        output._remove_hidden()
+                        output.value = (values[:,:,:,0]+1j*values[:,:,:,1]
+                                        if values.ndim==4 and values.shape[-1]==2 else values)
+                        if output.value.ndim != 3 or output.value.shape[1] != output.value.shape[2]:
+                            raise ValueError('Invalid density-matrix history shape')
+                        self.info.complex |= np.iscomplexobj(output.value)
+                        if 'value_squared' in unit:
+                            squared = np.asarray(unit.value_squared)
+                            output.value_squared = (squared[:,:,:,0]+1j*squared[:,:,:,1]
+                                                    if squared.ndim==4 and squared.shape[-1]==2 else squared)
+                        mdata[unit_name] = output
+                        if common or axes is not None or block_name is not None:
+                            metadata = obj()
+                            metadata.update(common)
+                            selected = np.asarray(unit.orbital_indices,dtype=int) if 'orbital_indices' in unit else \
+                                np.arange(output.value.shape[1],dtype=int)
+                            if selected.shape != (output.value.shape[1],) or np.any(selected<0):
+                                raise ValueError('Invalid density-matrix orbital indices')
+                            if axes is not None and np.any(selected>=len(axes)):
+                                raise ValueError('Density-matrix indices exceed its manifest')
+                            metadata.orbital_indices = selected
+                            metadata.orbital_axes = [axes[int(i)] for i in selected] if axes is not None else None
+                            metadata.channel = species
+                            if block_name is not None:
+                                metadata.block_name = block_name
+                                metadata.block_index = block_index
+                                metadata.kpoint = kpoints[block_index]
+                            self.info.basis_metadata[unit_name] = metadata
+        if not self.info.metadata:
+            del self.info.metadata
+        if not self.info.basis_metadata:
+            del self.info.basis_metadata
         self.data = loc_data
-        self.info.should_remove = False
+        self.info.should_remove = not any(bool(matrix) for matrix in loc_data.values())
     #end def load_data_local
 
 
@@ -1745,6 +1776,13 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
                 mres[species_name] = msres
 
                 species_data = self.data[matrix_name][species_name]
+                basis_metadata = self.info.get('basis_metadata',obj()).get(species_name,None)
+                if basis_metadata is not None:
+                    msres.orbital_indices = basis_metadata.orbital_indices.copy()
+                    msres.orbital_axes = basis_metadata.orbital_axes
+                    msres.retained_orbital_indices = msres.orbital_indices.copy()
+                    msres.retained_orbital_axes = msres.orbital_axes
+                    msres.eigenvector_row_indices = msres.orbital_indices.copy()
 
                 md_all = species_data.value
                 mdata  = md_all[nbe:,...]
@@ -1818,6 +1856,14 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
                             sig_occ[s,sig_states] = True
                         #end for
                     #end if
+                    # Keep basis-row identities after occupation filtering.
+                    # Eigenvector columns can be sorted mixtures; their rows
+                    # still refer to these retained source-basis functions.
+                    if basis_metadata is not None:
+                        msres.retained_orbital_indices = msres.orbital_indices[sig_states]
+                        msres.retained_orbital_axes = ([msres.orbital_axes[int(i)] for i in sig_states]
+                                                      if msres.orbital_axes is not None else None)
+                        msres.eigenvector_row_indices = msres.retained_orbital_indices.copy()
                     # remove states with insignificant occupation
                     mos = m
                     m = m[sig_occ]
@@ -2021,7 +2067,8 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
         prefix = self.method_info.file_prefix
         nm = self.number_matrix
         for gname,g in nm.items():
-            filename =  f'{prefix}.dm1b_{gname}.dat'
+            output_name = gname.replace('/', '_')
+            filename =  f'{prefix}.dm1b_{output_name}.dat'
             filepath = os.path.join(path,filename)
             mean  = g.matrix.ravel()
             error = g.matrix_error.ravel()
