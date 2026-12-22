@@ -45,8 +45,7 @@ def finish_and_validate(root,manifest,drivers,copy=False):
     'input_write', 'input_image_write', 'analyzer_image_write',
     pytest.param('sim_image_write', marks=pytest.mark.xfail(strict=True, raises=AssertionError,
         reason='WF-BUG-001: interrupted serialization leaves an unreadable simulation image')),
-    pytest.param('copy', marks=pytest.mark.xfail(strict=True, raises=AssertionError,
-        reason='WF-BUG-012: interrupted file copy is reused as its own input source')),
+    'copy',
     'before_submit','analysis','analysis_committed','incorporation',
 ])
 def test_kill_resume_preserves_results_and_application_count(tmp_path,boundary):

@@ -998,7 +998,25 @@ class Simulation(NexusCore):
         src = os.path.dirname(os.path.abspath(sourcefile))
         dst = os.path.abspath(dest)
         if src!=dst:
-            shutil.copy2(sourcefile,dest)
+            destination = Path(dest)
+            if destination.is_dir():
+                destination /= Path(sourcefile).name
+            # Preserve copy2's same-file protection and destination symlinks.
+            if destination.exists() and os.path.samefile(sourcefile,destination):
+                raise shutil.SameFileError(f'{sourcefile!r} and {str(destination)!r} are the same file')
+            if destination.is_symlink():
+                destination = destination.resolve()
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=destination.parent,
+                        prefix='.nexus-copy-',suffix='.tmp',delete=False) as stream:
+                    temporary = Path(stream.name)
+                # Publish only after both contents and metadata have copied.
+                shutil.copy2(sourcefile,temporary)
+                os.replace(temporary,destination)
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
         #end if
     #end def copy_file
 
