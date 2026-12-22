@@ -157,7 +157,10 @@ void OneBodyDensityMatrices::Basis::evaluate(ParticleSet& particles, const Posit
       const auto count = component_evaluation_sizes[c];
       SPOSet* auxiliary = imaginary_components.empty() ? nullptr : imaginary_components[c].functions.get();
       const std::size_t extra = auxiliary ? auxiliary->getOrbitalSetSize() : 0;
-      evaluate_component(*functions.components[c], offset, count - extra);
+      auto& primary = primary_measurement_components.empty() ||
+              !primary_measurement_components[c].functions ?
+          *functions.components[c] : *primary_measurement_components[c].functions;
+      evaluate_component(primary, offset, count - extra);
       if (auxiliary)
         evaluate_component(*auxiliary, offset + count - extra, extra);
       offset += count;
@@ -766,6 +769,8 @@ void OneBodyDensityMatrices::applySourceNormalization(Communicate* comm)
       basis.selected_native_axes.clear();
       basis.imaginary_components.clear();
       basis.imaginary_components.resize(basis.functions.components.size());
+      basis.primary_measurement_components.clear();
+      basis.primary_measurement_components.resize(basis.functions.components.size());
       std::size_t original_offset = 0, component_index = 0;
       bool completed = false;
       for (const auto& component : basis.functions.components)
@@ -801,7 +806,8 @@ void OneBodyDensityMatrices::applySourceNormalization(Communicate* comm)
         std::vector<std::size_t> missing;
         for (std::size_t i = 0; i < count; ++i)
           if (auto imaginary = obdm::BasisConstruction::independentImaginaryPartner(
-                  native, native.functions[original_offset + i]))
+                  native, native.functions[original_offset + i],
+                  obdm_source::needsIndependentImaginaryComponent(*component, native, original_offset + i)))
           {
             const auto& function = native.functions[original_offset + i];
             const auto term = std::find_if(function.expansion.begin(), function.expansion.end(),
@@ -822,8 +828,12 @@ void OneBodyDensityMatrices::applySourceNormalization(Communicate* comm)
           }
         if (!missing.empty())
         {
-          basis.imaginary_components[component_index].functions =
-              obdm_source::recoverImaginaryMeasurementComponents(*component, native, missing);
+          if (auto packed = obdm_source::makePackedC2RMeasurementComponents(
+                  *component, native, missing, count + bool(partner)))
+            basis.primary_measurement_components[component_index].functions = std::move(packed);
+          else
+            basis.imaginary_components[component_index].functions =
+                obdm_source::recoverImaginaryMeasurementComponents(*component, native, missing);
           completed = true;
         }
         basis.component_evaluation_sizes.push_back(count + bool(partner) + missing.size());

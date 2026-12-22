@@ -149,6 +149,27 @@ public:
     ++nComplexBands;
   }
 
+  // Private CPU measurement clones may expose every already-stored pair.
+  // Return the old native packing before enabling the wider scalar output.
+  std::size_t enableAllPairsForMeasurement(std::size_t requested_native,
+                                          std::vector<std::size_t>& native_selection)
+  {
+    if (offload_mapper_ || kPoints.size() > std::numeric_limits<int>::max() / 2)
+      throw std::runtime_error("C2R complete measurement packing requires a bounded CPU set");
+    native_selection.clear();
+    for (std::size_t j = 0; j < kPoints.size(); ++j)
+    {
+      native_selection.push_back(2 * j);
+      if (j < static_cast<std::size_t>(nComplexBands))
+        native_selection.push_back(2 * j + 1);
+    }
+    if (requested_native > native_selection.size())
+      throw std::runtime_error("C2R complete measurement packing exceeds stored native channels");
+    native_selection.resize(requested_native);
+    nComplexBands = kPoints.size();
+    return 2 * kPoints.size();
+  }
+
   void resizeStorage(size_t n) override;
 
   /// this routine can not be called from threaded region

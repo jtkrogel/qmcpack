@@ -173,7 +173,7 @@ public:
   // A genuinely complex source in a self-conjugate sector needs its discarded
   // imaginary component. This does not add a second reported source axis.
   static std::optional<orbital_provenance::Function> independentImaginaryPartner(
-      const OrbitalProvenance& native, const orbital_provenance::Function& function)
+      const OrbitalProvenance& native, const orbital_provenance::Function& function, bool force = false)
   {
     const auto source = realSource(native, function);
     if (!source)
@@ -184,8 +184,8 @@ public:
         std::any_of(record.reduced_k->begin(), record.reduced_k->end(), [](double value) {
           return std::abs(2 * value - std::round(2 * value)) > 1e-8;
         }) ||
-        std::abs(std::abs(*record.square_per_volume) - *record.norm_per_volume) <=
-            1e-10 * *record.norm_per_volume)
+        (!force && std::abs(std::abs(*record.square_per_volume) - *record.norm_per_volume) <=
+            1e-10 * *record.norm_per_volume))
       return {};
     auto imaginary = function;
     imaginary.local_index = -1; // a recovered channel, not another selected SPO

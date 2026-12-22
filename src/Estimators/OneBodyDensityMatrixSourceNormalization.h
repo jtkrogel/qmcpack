@@ -12,6 +12,16 @@ namespace qmcplusplus::obdm_source
 // mode. Numerical norm replacement cannot repair the selected orbital identity.
 void validateNativeConstruction(const SPOSet& functions, const Lattice& lattice);
 
+// Resolve single-component eligibility from source coefficient conjugation, not
+// just nearly equal norm and square moments.
+bool needsIndependentImaginaryComponent(const SPOSet& original, const OrbitalProvenance& info,
+                                       std::size_t index);
+
+// For C2R, emit the original channels and appended imaginary helpers in one
+// native evaluation, sharing the existing complex coefficient table.
+std::unique_ptr<SPOSet> makePackedC2RMeasurementComponents(const SPOSet& original,
+    const OrbitalProvenance& info, const std::vector<std::size_t>& indices, std::size_t native_count);
+
 // Rebuild only missing imaginary measurement channels from accessible source
 // coefficients at the original mesh/phase. Trial evaluation is unchanged.
 std::unique_ptr<SPOSet> recoverImaginaryMeasurementComponents(const SPOSet& original,

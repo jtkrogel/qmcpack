@@ -7,6 +7,7 @@
 #include <catch2/catch_approx.hpp>
 #include "Configuration.h"
 #include "OneBodyDensityMatrixSourceNorms.h"
+#include "OneBodyDensityMatrixSourceConjugation.h"
 #include "OneBodyDensityMatrixBasis.h"
 #include "QMCWaveFunctions/BsplineFactory/SplineOrbitalProvenance.h"
 #include "einspline/bspline_create.h"
@@ -268,6 +269,45 @@ TEST_CASE("1RDM direct complex splines undo only their internal construction pha
     const auto input = std::polar(1.7, phase);
     CHECK(std::abs(construction.evaluate(0, std::vector<std::complex<double>>{band.phase * input}) - input) < 1e-12);
   }
+}
+
+
+TEST_CASE("1RDM source conjugation retains tiny independent components",
+          "[estimators][obdm_basis]")
+{
+  using Complex = std::complex<double>;
+  using Position = orbital_provenance::Position;
+  const std::array<int, 3> mesh{8, 8, 8};
+  const std::vector<std::array<int, 3>> vectors{{0, 0, 0}, {1, 0, 0}, {-1, 0, 0}};
+  for (double angle : {0., .41, -1.2, 1.5707963267948966})
+  {
+    const auto phase = std::polar(1., angle);
+    std::vector<Complex> real{phase * .7, phase * Complex(.3, -.2), phase * Complex(.3, .2)};
+    CHECK(obdm_source::sourceIsRealUpToPhase(vectors, real, mesh, Position{0, 0, 0}));
+  }
+  for (double small : {2e-8, 1e-20})
+  {
+    std::vector<Complex> independent{{1, 0}, {0, small}, {0, small}};
+    const double A = 1 + 2 * small * small;
+    const double B = 1 - 2 * small * small;
+    CHECK(std::abs(A - B) < 1e-10 * A); // moments alone cannot decide
+    CHECK_FALSE(obdm_source::sourceIsRealUpToPhase(vectors, independent, mesh, Position{0, 0, 0}));
+  }
+  const std::vector<std::array<int, 3>> half_vectors{{0, 0, 0}, {-1, 0, 0}};
+  for (const auto& coefficients : {std::vector<Complex>{{1, 0}, {1, 0}},
+                                    std::vector<Complex>{{0, .7}, {0, -.7}}})
+    CHECK(obdm_source::sourceIsRealUpToPhase(half_vectors, coefficients, mesh, Position{.5, 0, 0}));
+  CHECK_FALSE(obdm_source::sourceIsRealUpToPhase(half_vectors,
+      std::vector<Complex>{{1, 0}, {0, 1}}, mesh, Position{0, 0, 0}));
+  CHECK_FALSE(obdm_source::sourceIsRealUpToPhase(half_vectors,
+      std::vector<Complex>{{1, 0}, {1, 0}}, mesh, Position{.25, 0, 0}));
+  // Follow native even-mesh Nyquist filtering and conjugation exactly.
+  CHECK(obdm_source::sourceIsRealUpToPhase(std::vector<std::array<int, 3>>{{0, 0, 0}, {4, 0, 0}},
+      std::vector<Complex>{{1, 0}, {0, 3}}, mesh, Position{0, 0, 0}));
+  CHECK(obdm_source::sourceIsRealUpToPhase(std::vector<std::array<int, 3>>{{-4, 0, 0}},
+      std::vector<Complex>{{.3, .2}}, mesh, Position{0, 0, 0}));
+  CHECK_THROWS_AS(obdm_source::sourceIsRealUpToPhase(vectors,
+      std::vector<Complex>(3, {0, 0}), mesh, Position{0, 0, 0}), std::invalid_argument);
 }
 
 } // namespace qmcplusplus

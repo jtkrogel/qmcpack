@@ -4,6 +4,7 @@
 // Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
 #include "OneBodyDensityMatrixSourceNormalization.h"
+#include "OneBodyDensityMatrixSourceConjugation.h"
 #include "OneBodyDensityMatrixSourceNorms.h"
 #include "PeriodicGaussianMetric.h"
 #include "QMCWaveFunctions/CompositeSPOSet.h"
@@ -17,6 +18,8 @@
 #include "QMCWaveFunctions/BsplineFactory/SplineC2C.h"
 #else
 #include "QMCWaveFunctions/BsplineFactory/SplineR2R.h"
+#include "QMCWaveFunctions/BsplineFactory/SplineC2R.h"
+#include "QMCWaveFunctions/FourierOrbitalNorms.h"
 #include "QMCWaveFunctions/BsplineFactory/einspline_helper.hpp"
 #include "spline2/MultiBspline.hpp"
 #include "spline2/MultiBsplineSetter.hpp"
@@ -167,6 +170,66 @@ std::vector<Norm> splineNorms(const Spline& spline, const Lattice& lattice, int 
 }
 
 #ifndef QMC_COMPLEX
+
+template<class ST> class PackedC2RMeasurement final : public SPOSet
+{
+  std::unique_ptr<SPOSet> native_;
+  std::vector<std::size_t> selection_;
+  ValueVector packed_values_, packed_laplacians_;
+  GradVector packed_gradients_;
+public:
+  PackedC2RMeasurement(const SplineC2R<ST>& original, const OrbitalProvenance& info,
+                       const std::vector<std::size_t>& missing, std::size_t native_count)
+      : SPOSet(original.getName() + "::measurement_components", original.getOrbitalSetSize()),
+        native_(original.makeClone())
+  {
+    const auto count = static_cast<SplineC2R<ST>&>(*native_).enableAllPairsForMeasurement(
+        native_count, selection_);
+    for (std::size_t index : missing)
+    {
+      const auto storage = info.functions.at(index).storage_index;
+      if (storage < 0 || std::size_t(storage) >= count / 2)
+        throw std::runtime_error("1RDM basis: recovered C2R storage index is invalid");
+      selection_.push_back(2 * std::size_t(storage) + 1);
+    }
+    packed_values_.resize(count);
+    packed_laplacians_.resize(count);
+    packed_gradients_.resize(count);
+  }
+  PackedC2RMeasurement(const PackedC2RMeasurement& other)
+      : SPOSet(other), native_(other.native_->makeClone()), selection_(other.selection_),
+        packed_values_(other.packed_values_.size()), packed_laplacians_(other.packed_laplacians_.size()),
+        packed_gradients_(other.packed_gradients_.size()) {}
+  std::string getClassName() const override { return "C2RMeasurementComponents"; }
+  bool isParticleContextIndependent() const override { return native_->isParticleContextIndependent(); }
+  std::shared_ptr<const OrbitalProvenance> getOrbitalProvenance() const override
+  { return native_->getOrbitalProvenance(); }
+  std::unique_ptr<SPOSet> makeClone() const override
+  { return std::make_unique<PackedC2RMeasurement>(*this); }
+  void evaluateValue(const ParticleSet& particles, int particle, ValueVector& values) override
+  {
+    if (values.size() > selection_.size())
+      throw std::runtime_error("1RDM basis: invalid packed C2R measurement extent");
+    native_->evaluateValue(particles, particle, packed_values_);
+    for (std::size_t i = 0; i < values.size(); ++i)
+      values[i] = packed_values_[selection_[i]];
+  }
+  void evaluateVGL(const ParticleSet& particles, int particle, ValueVector& values,
+                   GradVector& gradients, ValueVector& laplacians) override
+  {
+    if (values.size() > selection_.size() || gradients.size() < values.size() ||
+        laplacians.size() < values.size())
+      throw std::runtime_error("1RDM basis: invalid packed C2R derivative extent");
+    native_->evaluateVGL(particles, particle, packed_values_, packed_gradients_, packed_laplacians_);
+    for (std::size_t i = 0; i < values.size(); ++i)
+    {
+      values[i] = packed_values_[selection_[i]];
+      gradients[i] = packed_gradients_[selection_[i]];
+      laplacians[i] = packed_laplacians_[selection_[i]];
+    }
+  }
+};
+
 template<class ST> class ImaginaryMeasurementSpline final : public SplineR2R<ST>
 {
 public:
@@ -292,6 +355,81 @@ std::unique_ptr<SPOSet> recoverImaginaryMeasurementComponents(const SPOSet& orig
     return recoverImaginaryComponents(*spline, info, indices);
 #endif
   throw std::runtime_error("1RDM basis: unavailable independent component requires native CPU R2R source recovery");
+}
+
+
+bool needsIndependentImaginaryComponent(const SPOSet& original, const OrbitalProvenance& info,
+                                       std::size_t index)
+{
+#ifndef QMC_COMPLEX
+  const auto* r2r_float = dynamic_cast<const SplineR2R<float>*>(&original);
+  const auto* r2r_double = dynamic_cast<const SplineR2R<double>*>(&original);
+  const auto* c2r_float = dynamic_cast<const SplineC2R<float>*>(&original);
+  const auto* c2r_double = dynamic_cast<const SplineC2R<double>*>(&original);
+  const bool r2r = (r2r_float && typeid(original) == typeid(SplineR2R<float>)) ||
+      (r2r_double && typeid(original) == typeid(SplineR2R<double>));
+  const bool c2r = (c2r_float && typeid(original) == typeid(SplineC2R<float>)) ||
+      (c2r_double && typeid(original) == typeid(SplineC2R<double>));
+  const auto& function = info.functions.at(index);
+  if ((!r2r && !c2r) || function.complex_valued || function.spinor ||
+      function.storage_index < 0 || function.expansion.size() != 2)
+    return false;
+  const auto first = std::find_if(function.expansion.begin(), function.expansion.end(),
+      [&](const auto& term) { return !info.sources[term.source].conjugated; });
+  if (first == function.expansion.end())
+    return false;
+  const auto& source = info.sources[first->source];
+  if (source.format != "eshdf_plane_wave" || !source.reduced_k ||
+      !source.norm_per_volume || !source.square_per_volume || *source.norm_per_volume <= 0)
+    return false;
+  for (int d = 0; d < 3; ++d)
+  {
+    const double value = 2 * source.reduced_k->at(d);
+    if (!orbital_provenance::finite(value) || std::abs(value) > std::numeric_limits<int>::max())
+      throw std::runtime_error("1RDM basis: unsupported source translation sector");
+    if (std::abs(value - std::round(value)) > 1e-8)
+      return false;
+  }
+  if (std::abs(std::abs(*source.square_per_volume) - *source.norm_per_volume) >
+      1e-10 * *source.norm_per_volume)
+    return true;
+  // A periodic-part spline times a nonzero Bloch phase need not preserve a
+  // real-up-to-phase Fourier construction between mesh nodes. Its stored
+  // second component is available without coefficient duplication.
+  if (c2r && std::any_of(source.reduced_k->begin(), source.reduced_k->end(),
+                         [](double value) { return value != 0; }))
+    return true;
+  if (!source.fourier_mesh || source.file.empty())
+    throw std::runtime_error("1RDM basis: source coefficients are required to establish a single real component");
+  hdf_archive input;
+  if (!input.open(source.file, H5F_ACC_RDONLY))
+    throw std::runtime_error("1RDM basis: cannot reopen source for real-component classification");
+  const auto root = source.dataset.substr(0, source.dataset.find("/spin_"));
+  std::vector<TinyVector<int, 3>> vectors;
+  if (!input.readEntry(vectors, root + "/gvectors") &&
+      !input.readEntry(vectors, "/electrons/kpoint_0/gvectors"))
+    throw std::runtime_error("1RDM basis: missing reciprocal vectors for real-component classification");
+  Vector<std::complex<double>> coefficients(vectors.size());
+  if (!input.readEntry(coefficients, source.dataset) || coefficients.size() != vectors.size())
+    throw std::runtime_error("1RDM basis: missing Fourier coefficients for real-component classification");
+  return !sourceIsRealUpToPhase(vectors, coefficients, *source.fourier_mesh, *source.reduced_k);
+#endif
+  return false;
+}
+
+
+std::unique_ptr<SPOSet> makePackedC2RMeasurementComponents(const SPOSet& original,
+    const OrbitalProvenance& info, const std::vector<std::size_t>& indices, std::size_t native_count)
+{
+#ifndef QMC_COMPLEX
+  if (const auto* spline = dynamic_cast<const SplineC2R<float>*>(&original);
+      spline && typeid(original) == typeid(SplineC2R<float>))
+    return std::make_unique<PackedC2RMeasurement<float>>(*spline, info, indices, native_count);
+  if (const auto* spline = dynamic_cast<const SplineC2R<double>*>(&original);
+      spline && typeid(original) == typeid(SplineC2R<double>))
+    return std::make_unique<PackedC2RMeasurement<double>>(*spline, info, indices, native_count);
+#endif
+  return nullptr;
 }
 
 void validateNativeConstruction(const SPOSet& functions, const Lattice& lattice)

@@ -86,6 +86,7 @@ private:
       AuxiliaryComponent& operator=(AuxiliaryComponent&&) = default;
     };
     std::vector<AuxiliaryComponent> imaginary_components;
+    std::vector<AuxiliaryComponent> primary_measurement_components;
     std::vector<std::size_t> component_evaluation_sizes, selected_native_axes;
     std::vector<MeasurementComplex> transformed_values, transformed_spin_gradients;
     std::vector<std::array<MeasurementComplex, OHMMS_DIM>> transformed_gradients;

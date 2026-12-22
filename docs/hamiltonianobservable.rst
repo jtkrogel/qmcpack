@@ -2950,10 +2950,18 @@ At Gamma and other self-conjugate sectors, analytic source norm and square
 moments distinguish a real orbital with a global complex phase from two
 independent real components. A single sufficient contributor reconstructs the
 input phase and remains one matrix axis; no duplicate conjugate is introduced.
+Single-component eligibility is checked against the source coefficient
+conjugation relation. Nearly equal norm and square moments alone can hide
+small independent components. A periodic-part spline with a nonzero Bloch phase
+also retains its available second component when needed between mesh nodes.
+
 When a native CPU R2R set requires an independent imaginary component,
 the estimator reopens the accessible source coefficients and constructs only
 that missing channel at the original FFT mesh and phase. Its private spline
 coefficients are shared across crowd clones; evaluation scratch is private.
+For CPU C2R sets, both components are already stored. A private measurement
+view uses that existing coefficient table and evaluates it once, preserving the
+selected native channels and appending the necessary imaginary contributors.
 Recovered contributors have ``measurement_auxiliary=true`` and local index
 ``-1`` in the manifest, rather than a fictitious input SPO index. They do not
 add reported matrix axes. Other unavailable independent constructions receive
