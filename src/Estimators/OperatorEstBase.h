@@ -199,6 +199,9 @@ public:
    */
   virtual void write(hdf_archive& file);
 
+  /// Resume the registered histories under the unchanged-basis assumption.
+  virtual void resumeOutput(hdf_archive& file);
+
   /** Calls zero on every OperatorEstBase in refvector
    *
    *  like collect this is intended to be called with a refvector

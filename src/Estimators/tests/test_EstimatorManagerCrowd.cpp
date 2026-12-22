@@ -1,3 +1,4 @@
+#include "EstimatorAppendTest.h"
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
@@ -314,8 +315,9 @@ TEST_CASE("PairCorrelation includes a partial final radial bin", "[estimators][p
   CHECK_THROWS_AS(PairCorrelationEstimator(PairCorrelationInput(doc.getRoot()), {}, electrons), UniformCommunicateError);
 }
 
-TEST_CASE("PairCorrelation appends radial blocks to HDF", "[estimators][pair_contract]")
+TEST_CASE("PairCorrelation appends radial blocks to HDF", "[estimators][pair_contract][estimator_append]")
 {
+  if (OHMMS::Controller->rank() != 0) return;
   const SimulationCell cell;
   ParticleSet electrons(cell);
   electrons.setName("e");
@@ -342,10 +344,11 @@ TEST_CASE("PairCorrelation appends radial blocks to HDF", "[estimators][pair_con
   }
   file.close();
   REQUIRE(file.open("pair_blocks.h5"));
+  testing::checkCustomOutputAppend(estimator, file, {"gofr/gofr_e_0_0/values", "gofr/gofr_e_total/values"});
   std::vector<double> values;
-  std::array<std::size_t, 2> shape{{2, 4}};
+  std::array<std::size_t, 2> shape{{3, 4}};
   REQUIRE_NOTHROW(file.readSlabReshaped(values, shape, "gofr/gofr_e_0_0/values"));
-  REQUIRE(values.size() == 8);
+  REQUIRE(values.size() == 12);
   CHECK(values[0] > 0);
   CHECK(values[3] == 0);
   CHECK(values[4] == 0);

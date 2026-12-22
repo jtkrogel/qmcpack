@@ -44,6 +44,7 @@ public:
   std::size_t getFullDataSize() const override;
   void registerOperatorEstimator(hdf_archive& file) override;
   void write(hdf_archive& file) override;
+  void resumeOutput(hdf_archive& file) override;
   void collect(const RefVector<OperatorEstBase>& estimators) override;
   void zero() override;
 

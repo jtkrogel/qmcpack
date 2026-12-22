@@ -303,6 +303,17 @@ void StructureFactorEstimator::registerOperatorEstimator(hdf_archive& file)
   file.pop();
 }
 
+void StructureFactorEstimator::resumeOutput(hdf_archive& file)
+{
+  file.push(my_name_);
+  append_positions_[0] = ObservableHelper::getRecordCount(file, "sfk_e_e");
+  append_positions_[1] = ObservableHelper::getRecordCount(file, "total");
+  append_positions_[2] = input_.get_write_rho() ? ObservableHelper::getRecordCount(file, "rhok_e") : 0;
+  append_positions_[3] = species_pairs_.size() ? ObservableHelper::getRecordCount(file, "species_pair") : 0;
+  append_positions_[4] = species_rho_.size() ? ObservableHelper::getRecordCount(file, "species_rho") : 0;
+  file.pop();
+}
+
 void StructureFactorEstimator::write(hdf_archive& file)
 {
   file.push(my_name_);

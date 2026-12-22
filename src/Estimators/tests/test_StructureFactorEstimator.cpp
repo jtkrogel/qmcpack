@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include "FakeRandom.h"
+#include "EstimatorAppendTest.h"
 
 namespace qmcplusplus
 {
@@ -368,8 +369,9 @@ TEST_CASE("StructureFactorEstimator::Accumulate", "[estimators]")
 }
 
 
-TEST_CASE("StructureFactor independent Fourier moments and species cross terms", "[estimators][sfgrid]")
+TEST_CASE("StructureFactor independent Fourier moments and species cross terms", "[estimators][sfgrid][estimator_append]")
 {
+  if (OHMMS::Controller->rank() != 0) return;
   Lattice lattice;
   lattice.R.diagonal(2 * M_PI);
   lattice.BoxBConds = 1;
@@ -462,20 +464,23 @@ TEST_CASE("StructureFactor independent Fourier moments and species cross terms",
     estimator.write(file);
     CHECK(file.group_path_as_string() == parent);
     CHECK(file.is_group("spin_sk/kpoints"));
+    testing::checkCustomOutputAppend(estimator, file, {"spin_sk/sfk_e_e", "spin_sk/total", "spin_sk/rhok_e",
+                                                    "spin_sk/species_pair", "spin_sk/species_rho"});
     file.pop();
     file.close();
     REQUIRE(file.open("structure_factor_species.h5"));
     std::vector<double> output;
-    std::array<std::size_t, 4> shape{{2, 3, nk, 2}};
+    std::array<std::size_t, 4> shape{{3, 3, nk, 2}};
     REQUIRE_NOTHROW(file.readSlabReshaped(output, shape, "parent/spin_sk/species_pair"));
-    CHECK(output.size() == 2 * 3 * nk * 2);
-    CHECK(output[0] == Approx(estimator.getSpeciesPairs()(0, 0).real()));
+    CHECK(output.size() == 3 * 3 * nk * 2);
+    CHECK(output[0] == Approx(pairs[0][0].real() / 4));
     CHECK(output[3 * nk * 2] == Approx(output[0]));
   }
 }
 
-TEST_CASE("StructureFactor total only and empty species do not require ion or SK caches", "[estimators][sfgrid]")
+TEST_CASE("StructureFactor total only and empty species do not require ion or SK caches", "[estimators][sfgrid][estimator_append]")
 {
+  if (OHMMS::Controller->rank() != 0) return;
   Lattice lattice;
   lattice.R.diagonal(2 * M_PI);
   lattice.BoxBConds = 1;
@@ -488,10 +493,11 @@ TEST_CASE("StructureFactor total only and empty species do not require ion or SK
   particles.R[0] = {0.2, 0.4, 0.6};
   FakeRandom<OHMMS_PRECISION_FULL> rng;
   for (const auto spin : {"no", "yes"})
+  for (const bool write_rho : {false, true})
   {
     Libxml2Document doc;
-    REQUIRE(doc.parseFromString(std::string("<estimator type='StructureFactor' spin_resolved='") + spin +
-        "'><parameter name='kpoints'>0 0 0 2 0 0</parameter></estimator>"));
+    REQUIRE(doc.parseFromString(std::string("<estimator type='StructureFactor' name='optional_sk' spin_resolved='") + spin +
+        "' writerho='" + (write_rho ? "yes" : "no") + "'><parameter name='kpoints'>0 0 0 2 0 0</parameter></estimator>"));
     auto estimator = testing::StructureFactorAccess::makeStructureFactorEstimator(StructureFactorInput(doc.getRoot()), particles, particles);
     OperatorEstBase::MCPWalker walker(1);
     walker.Weight = 1.75;
@@ -499,9 +505,18 @@ TEST_CASE("StructureFactor total only and empty species do not require ion or SK
     estimator.normalize(1 / walker.Weight);
     CHECK(estimator.getSKElecElec()[0] == Approx(1));
     CHECK(estimator.getSKElecElec()[1] == Approx(1));
-    CHECK(estimator.getRhoKElec().size() == 0);
+    CHECK(estimator.getRhoKElec().size() == (write_rho ? 2 : 0));
     if (estimator.getSpeciesPairs().size())
       CHECK(estimator.getSpeciesPairs()(2, 0) == std::complex<double>(0));
+    hdf_archive file;
+    REQUIRE(file.create("structure_factor_optional_append.h5"));
+    estimator.registerOperatorEstimator(file);
+    estimator.write(file);
+    std::vector<std::string> paths{"optional_sk/sfk_e_e", "optional_sk/total"};
+    if (write_rho) paths.push_back("optional_sk/rhok_e");
+    if (estimator.getSpeciesPairs().size()) paths.push_back("optional_sk/species_pair");
+    if (estimator.getSpeciesRho().size()) paths.push_back("optional_sk/species_rho");
+    testing::checkCustomOutputAppend(estimator, file, paths);
   }
 }
 

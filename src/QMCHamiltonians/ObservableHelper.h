@@ -88,6 +88,12 @@ public:
 
   void write(const value_type* const first_v, hdf_archive& file);
 
+  /// Resume an unchanged observable at the end of its existing history.
+  hsize_t resume(hdf_archive& file);
+
+  /// Leading history extent of an existing dataset, or zero when absent.
+  static hsize_t getRecordCount(hdf_archive& file, const std::string& dataset);
+
   const hdf_path& getGroupName() const { return group_name; }
 
   ///starting index

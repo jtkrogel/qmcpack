@@ -49,6 +49,7 @@ public:
   void startBlock(int) override {}
   void registerOperatorEstimator(hdf_archive& file) override;
   void write(hdf_archive& file) override;
+  void resumeOutput(hdf_archive& file) override;
   using OperatorEstBase::zero;
   void zero() override;
   RefVector<NESpaceGrid<FullPrecReal>> getSpaceGrids();

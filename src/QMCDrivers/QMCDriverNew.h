@@ -453,6 +453,9 @@ protected:
    */
   std::unique_ptr<EstimatorManagerNew> estimator_manager_;
 
+  /// Continue the output histories selected by qmc/@append.
+  bool append_run_ = false;
+
   ///record engine for walkers
   std::unique_ptr<HDFWalkerOutput> wOut;
 

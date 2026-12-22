@@ -542,6 +542,30 @@ void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
   }
   file.pop();
 }
+void NEEnergyDensityEstimator::resumeOutput(hdf_archive& file)
+{
+  file.push(my_name_);
+  append_positions_[0] = ObservableHelper::getRecordCount(file, "outside/value");
+  append_positions_[1] = ion_values_.size() ? ObservableHelper::getRecordCount(file, "ions/value") : 0;
+  append_positions_[2] = ObservableHelper::getRecordCount(file, "variables/nsamples");
+  if (legacy_)
+    for (auto& grid : legacy_->grids)
+      grid->resumeOutput(file);
+  else
+  {
+    file.push("grids");
+    for (auto& grid : direct_grids_)
+    {
+      file.push(grid.name);
+      grid.append[0] = ObservableHelper::getRecordCount(file, "value");
+      grid.append[1] = ObservableHelper::getRecordCount(file, "outside");
+      file.pop();
+    }
+    file.pop();
+  }
+  file.pop();
+}
+
 void NEEnergyDensityEstimator::write(hdf_archive& file)
 {
   file.push(my_name_);

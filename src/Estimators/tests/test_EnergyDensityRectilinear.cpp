@@ -12,6 +12,7 @@
 #include <MinimalParticlePool.h>
 #include "OhmmsData/Libxml2Doc.h"
 #include "FakeRandom.h"
+#include "EstimatorAppendTest.h"
 #include <numeric>
 #include <array>
 #include <limits>
@@ -64,8 +65,9 @@ const std::string full_grid = R"(<parameter name="grid">2 1 1</parameter>
 using Access = testing::EnergyDensityAccess;
 }
 
-TEST_CASE("Direct EnergyDensity conserves weighted fields with independent grids and point ions", "[estimators][energy_direct]")
+TEST_CASE("Direct EnergyDensity conserves weighted fields with independent grids and point ions", "[estimators][energy_direct][estimator_append]")
 {
+  if (OHMMS::Controller->rank() != 0) return;
   for (const bool ion_points : {false, true})
   {
     auto pool = energyPool();
@@ -165,19 +167,27 @@ TEST_CASE("Direct EnergyDensity conserves weighted fields with independent grids
       estimator.write(file);
       CHECK(file.group_path_as_string() == parent);
     }
+    std::vector<std::string> paths{"ed/outside/value"};
+    for (const auto& name : {"left", "right", "all"})
+    {
+      paths.push_back(std::string("ed/grids/") + name + "/value");
+      paths.push_back(std::string("ed/grids/") + name + "/outside");
+    }
+    if (ion_points) paths.push_back("ed/ions/value");
+    testing::checkCustomOutputAppend(estimator, file, paths);
     file.pop();
     file.close();
     REQUIRE(file.open("energy_direct_blocks.h5"));
     std::vector<double> values;
-    std::array<std::size_t, 3> shape{{3, 2, 3}};
+    std::array<std::size_t, 3> shape{{4, 2, 3}};
     REQUIRE_NOTHROW(file.readSlabReshaped(values, shape, "parent/ed/grids/all/value"));
-    CHECK(values.size() == 18);
+    CHECK(values.size() == 24);
     CHECK(values[0] == Approx(reference[2][0] / 4));
     CHECK(file.is_dataset_of_type<std::uint64_t>("parent/ed/variables/nsamples"));
     std::vector<std::uint64_t> counts;
-    std::array<std::size_t, 2> count_shape{{3, 1}};
+    std::array<std::size_t, 2> count_shape{{4, 1}};
     REQUIRE_NOTHROW(file.readSlabReshaped(counts, count_shape, "parent/ed/variables/nsamples"));
-    CHECK((counts == std::vector<std::uint64_t>{2, 2, 2}));
+    CHECK((counts == std::vector<std::uint64_t>{2, 2, 2, 0}));
     file.close();
     REQUIRE(file.create("energy_direct_new_file.h5"));
     estimator.registerOperatorEstimator(file);
@@ -223,8 +233,9 @@ TEST_CASE("Direct EnergyDensity handles missing categories and changing active p
     CHECK(estimator.getSampleCount() == active);
   }
 }
-TEST_CASE("EnergyDensity compatibility grids preserve parent groups and point-ion conservation", "[estimators][energy_direct]")
+TEST_CASE("EnergyDensity compatibility grids preserve parent groups and point-ion conservation", "[estimators][energy_direct][estimator_append]")
 {
+  if (OHMMS::Controller->rank() != 0) return;
   for (const bool points : {false, true})
   {
     auto pool = MinimalParticlePool::make_diamondC_1x1x1(*OHMMS::Controller);
@@ -256,11 +267,15 @@ TEST_CASE("EnergyDensity compatibility grids preserve parent groups and point-io
     CHECK(file.group_path_as_string() == parent);
     CHECK(file.is_group("EDatom/spacegrid1"));
     CHECK(file.is_group("EDatom/spacegrid2"));
+    const auto old_ion_values = Access::ions(estimator);
+    std::vector<std::string> paths{"EDatom/outside/value", "EDatom/spacegrid1/value", "EDatom/spacegrid2/value"};
+    if (points) paths.push_back("EDatom/ions/value");
+    testing::checkCustomOutputAppend(estimator, file, paths);
     file.pop();
     file.close();
     REQUIRE(file.open("energy_compatibility_groups.h5"));
     std::vector<double> values;
-    std::array<std::size_t, 2> shape{{2, 3}};
+    std::array<std::size_t, 2> shape{{3, 3}};
     REQUIRE_NOTHROW(file.readSlabReshaped(values, shape, "parent/EDatom/spacegrid2/value"));
     // The compatibility sphere has an open radial lower bound: the ion at
     // its own center lies outside this grid but inside the other sphere.
@@ -272,8 +287,8 @@ TEST_CASE("EnergyDensity compatibility grids preserve parent groups and point-io
     if (points)
     {
       CHECK(Access::ions(estimator).rows() == ion_potential.size());
-      CHECK(Access::ions(estimator)(0, 0) == Approx(1));
-      CHECK(Access::ions(estimator)(0, 2) == Approx(3));
+      CHECK(old_ion_values(0, 0) == Approx(1));
+      CHECK(old_ion_values(0, 2) == Approx(3));
     }
   }
 }

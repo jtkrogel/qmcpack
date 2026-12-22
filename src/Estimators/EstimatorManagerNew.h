@@ -93,7 +93,7 @@ public:
    *
    * Replace reportHeader and reset functon.
    */
-  void startDriverRun(const std::string& root_name);
+  void startDriverRun(const std::string& root_name, bool append = false);
 
   /** Stop the manager at the end of a driver run().
    * Flush/close files.

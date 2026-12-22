@@ -109,6 +109,9 @@ public:
   const ScalarEstimatorBase& getMainEstimator() { return *(emn_.main_estimator_.get()); }
   auto getBlockWeight() const { return emn_.PropertyCache[emn_.weightInd]; }
   auto getAcceptanceRatio() const { return emn_.PropertyCache[emn_.acceptRatioInd]; }
+  int getRecordCount() const { return emn_.RecordCount; }
+  void setMainEstimator(std::unique_ptr<ScalarEstimatorBase> estimator)
+  { emn_.addMainEstimator(std::move(estimator)); }
   RefVector<OperatorEstBase> getOperatorEstimators() { return convertUPtrToRefVector(emn_.operator_ests_); }
 
 private:

@@ -157,6 +157,7 @@ void QMCDriverNew::initPopulationAndCrowds(const AdjustedWalkerCounts& awc)
  */
 void QMCDriverNew::setStatus(const std::string& aname, const std::string& h5name, bool append)
 {
+  append_run_ = append;
   app_log() << "\n========================================================="
             << "\n  Start " << QMCType << "\n  File Root " << get_root_name();
   app_log() << "\n=========================================================" << std::endl;

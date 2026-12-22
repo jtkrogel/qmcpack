@@ -10,6 +10,8 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include <cassert>
+#include <sstream>
+#include <fstream>
 #include <array>
 #include <type_traits>
 #include <functional>
@@ -57,6 +59,46 @@ namespace qmcplusplus
 
 namespace
 {
+int scalarHistoryRecords(const std::filesystem::path& path)
+{
+  std::ifstream input(path, std::ios::binary);
+  if (!input)
+    return 0;
+  input.seekg(0, std::ios::end);
+  std::streamoff remaining = input.tellg();
+  if (remaining < 0)
+    throw std::runtime_error("cannot read scalar output extent");
+  std::string tail;
+  // Read only the final record, including records wider than one chunk.
+  while (remaining > 0)
+  {
+    const auto count = std::min<std::streamoff>(remaining, 4096);
+    remaining -= count;
+    std::string block(static_cast<std::size_t>(count), '\0');
+    input.seekg(remaining, std::ios::beg);
+    input.read(block.data(), static_cast<std::streamsize>(count));
+    if (!input)
+      throw std::runtime_error("cannot read scalar output history");
+    tail.insert(0, block);
+    const auto last = tail.find_last_not_of("\r\n \t");
+    if (last == std::string::npos)
+      continue;
+    const auto newline = tail.rfind('\n', last);
+    if (newline == std::string::npos && remaining > 0)
+      continue;
+    const auto first = newline == std::string::npos ? 0 : newline + 1;
+    std::istringstream fields(tail.substr(first, last - first + 1));
+    fields >> std::ws;
+    if (fields.peek() == '#')
+      return 0;
+    long long index = -1;
+    if (!(fields >> index) || index < 0 || index >= std::numeric_limits<int>::max())
+      throw std::runtime_error("scalar output record index exceeds supported range");
+    return static_cast<int>(index + 1);
+  }
+  return 0;
+}
+
 bool ordinaryGroupName(const std::string& name)
 {
   return !name.empty() && name != "." && name != ".." && name.find('/') == std::string::npos &&
@@ -319,7 +361,7 @@ void EstimatorManagerNew::addHeader(std::ostream& o)
 }
 
 /// \todo clean up this method its a mess
-void EstimatorManagerNew::startDriverRun(const std::string& root_name)
+void EstimatorManagerNew::startDriverRun(const std::string& root_name, bool append)
 {
   if (root_name.empty())
     throw UniformCommunicateError("EstimatorManagerNew: output root name must be nonempty");
@@ -352,20 +394,39 @@ void EstimatorManagerNew::startDriverRun(const std::string& root_name)
     {
       std::filesystem::path fname(root_name);
       fname.concat(".scalar.dat");
-      Archive = std::make_unique<std::ofstream>(fname);
+      const bool continuing = append && std::filesystem::exists(root_name + ".stat.h5");
+      const bool scalar_header = !continuing || !std::filesystem::exists(fname) ||
+          std::filesystem::file_size(fname) == 0;
+      Archive = std::make_unique<std::ofstream>(fname, continuing ? std::ios::app : std::ios::out);
       if (!*Archive)
-        throw std::runtime_error("cannot create scalar output " + fname.string());
-      addHeader(*Archive);
+        throw std::runtime_error("cannot open scalar output " + fname.string());
+      if (scalar_header)
+        addHeader(*Archive);
       h5desc.clear();
       fname = root_name + ".stat.h5";
       h_file = std::make_unique<hdf_archive>();
-      if (!h_file->create(fname))
-        throw std::runtime_error("cannot create HDF output " + fname.string());
+      const bool opened = continuing ? h_file->open(fname, H5F_ACC_RDWR) : h_file->create(fname);
+      if (!opened)
+        throw std::runtime_error("cannot open HDF output " + fname.string());
       main_estimator_->registerObservables(h5desc, *h_file);
       for (auto& estimator : scalar_ests_)
         estimator->registerObservables(h5desc, *h_file);
       for (auto& estimator : operator_ests_)
         estimator->registerOperatorEstimator(*h_file);
+      if (continuing)
+      {
+        if (h5desc.empty())
+          RecordCount = scalarHistoryRecords(root_name + ".scalar.dat");
+        for (auto& descriptor : h5desc)
+        {
+          const auto records = descriptor.resume(*h_file);
+          if (records > std::numeric_limits<int>::max())
+            throw std::runtime_error("existing output history exceeds supported record count");
+          RecordCount = std::max(RecordCount, static_cast<int>(records));
+        }
+        for (auto& estimator : operator_ests_)
+          estimator->resumeOutput(*h_file);
+      }
     }
     catch (const std::exception& error)
     {
@@ -379,6 +440,7 @@ void EstimatorManagerNew::startDriverRun(const std::string& root_name)
     my_comm_.bcast(io_error);
     throw UniformCommunicateError("EstimatorManagerNew: " + io_error);
   }
+  my_comm_.bcast(RecordCount);
 }
 
 void EstimatorManagerNew::stopDriverRun()

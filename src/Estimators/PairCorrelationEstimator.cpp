@@ -358,6 +358,14 @@ void PairCorrelationEstimator::registerOperatorEstimator(hdf_archive& file)
   file.pop();
 }
 
+void PairCorrelationEstimator::resumeOutput(hdf_archive& file)
+{
+  file.push(my_name_);
+  for (std::size_t channel = 0; channel < gof_r_prefix_.size(); ++channel)
+    append_positions_[channel] = ObservableHelper::getRecordCount(file, gof_r_prefix_[channel] + "/values");
+  file.pop();
+}
+
 void PairCorrelationEstimator::write(hdf_archive& file)
 {
   file.push(hdf_path{my_name_});

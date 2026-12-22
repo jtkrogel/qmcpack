@@ -68,6 +68,12 @@ void OperatorEstBase::write(hdf_archive& file)
     descriptor.write(data_.data(), file);
 }
 
+void OperatorEstBase::resumeOutput(hdf_archive& file)
+{
+  for (auto& descriptor : h5desc_)
+    descriptor.resume(file);
+}
+
 void OperatorEstBase::packData(PooledData<Real>& buffer) const { buffer.add(data_.begin(), data_.end()); }
 
 void OperatorEstBase::unpackData(PooledData<Real>& buffer) { buffer.get(data_.begin(), data_.end()); }

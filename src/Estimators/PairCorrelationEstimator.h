@@ -85,6 +85,7 @@ public:
    *         ...
    */
   void write(hdf_archive& file) override;
+  void resumeOutput(hdf_archive& file) override;
 
 private:
   friend class testing::PairCorrelationEstimatorAccess;
