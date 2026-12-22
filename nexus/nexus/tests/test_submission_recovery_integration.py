@@ -136,7 +136,8 @@ def test_lost_submission_response_does_not_duplicate_accepted_job(tmp_path, emul
 
 @pytest.mark.parametrize('serial', [False, True])
 @pytest.mark.parametrize('interrupt_adoption', [False, True])
-def test_completed_manual_bundle_retry_reuses_only_bundle_submission(tmp_path, emulated_queue, serial, interrupt_adoption):
+@pytest.mark.parametrize('with_parent', [False, True])
+def test_completed_manual_bundle_retry_reuses_only_bundle_submission(tmp_path, emulated_queue, serial, interrupt_adoption, with_parent):
     manifest = tmp_path/'manifest.json'
     spec = {'backend': 'generic_slurm', 'expect_complete': False, 'application_timeout': 0.2, 'nodes': [
         {'label': 'A', 'seed': 1, 'fail': True}, {'label': 'B', 'seed': 7},
@@ -144,6 +145,10 @@ def test_completed_manual_bundle_retry_reuses_only_bundle_submission(tmp_path, e
             {'producer': 'A', 'results': ['value', 'artifact']},
             {'producer': 'B', 'results': ['artifact']}]}],
         'bundles': [{'label': 'group', 'members': ['A', 'B'], 'serial': serial}]}
+    if with_parent:
+        for entry in spec['nodes'][:2]:
+            entry['dependencies'] = [{'producer': 'X', 'results': ['other']}]
+        spec['nodes'].append({'label': 'X', 'seed': 17})
     manifest.write_text(json.dumps(spec))
     drivers = []
     try:
@@ -179,8 +184,11 @@ def test_completed_manual_bundle_retry_reuses_only_bundle_submission(tmp_path, e
         assert report['A']['process_id'] is None and report['B']['process_id'] is None
         assert all(item['completed'] and not item['failed'] for item in report.values())
         assert (input_path.read_bytes(), script.read_bytes()) == prepared
-        assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=2, B=1 if serial else 2, C=1)
-        assert len(emulated_queue('inspect')['jobs']) == 3
+        expected = Counter(A=2, B=1 if serial else 2, C=1)
+        if with_parent:
+            expected['X'] = 1
+        assert Counter(event['label'] for event in starts(tmp_path)) == expected
+        assert len(emulated_queue('inspect')['jobs']) == 3 + int(with_parent)
         assert json.loads(Path(layout['C']['result']).read_text())['value'] == 36
     finally:
         stop_owned_processes(tmp_path, drivers)

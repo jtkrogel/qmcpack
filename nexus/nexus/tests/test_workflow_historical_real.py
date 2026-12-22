@@ -1,6 +1,7 @@
 """Old real-analyzer caches feeding newly added real consumers; no QE launch."""
 import hashlib
 import json
+import pickle
 from pathlib import Path
 import shutil
 
@@ -18,14 +19,10 @@ FIXTURES = Path(__file__).with_name('historical_workflow_files') / 'pwscf_analyz
 
 @pytest.mark.parametrize('version', [
     'current',
-    pytest.param('pre_package', marks=pytest.mark.xfail(
-        strict=True, raises=AttributeError,
-        reason='WF-BUG-017: old Pwscf analyzer fields are not migrated')),
-    pytest.param('pre_timestamps', marks=pytest.mark.xfail(
-        strict=True, raises=AttributeError,
-        reason='WF-BUG-018: removed obj_nexus type prevents loading real old caches')),
+    'pre_package', 'pre_timestamps',
 ])
-def test_historical_relaxation_cache_feeds_new_written_scf(tmp_path, version):
+@pytest.mark.parametrize('cache_only', [False, True])
+def test_historical_relaxation_cache_feeds_new_written_scf(tmp_path, version, cache_only):
     @isolate_nexus_core
     def check(tmp_path):
         original = FIXTURES / ('pre_package' if version == 'current' else version)
@@ -49,6 +46,9 @@ def test_historical_relaxation_cache_feeds_new_written_scf(tmp_path, version):
             producer.save_analyzer_image(producer.analyzer_type(producer, analyze=True))
         image = Path(producer.imresdir) / producer.analyzer_image
         assert image.is_file()
+        original_cache = image.read_bytes()
+        if cache_only:
+            (tmp_path/'relax/relax.out').unlink()
         expected = provenance['expected']
         assert expected['relaxation_steps'] == 4
         assert expected['pos_bohr'][0] == [-0.089936864] * 3
@@ -72,4 +72,42 @@ def test_historical_relaxation_cache_feeds_new_written_scf(tmp_path, version):
                 np.linalg.inv(np.asarray(expected['axes_bohr'])))
             np.testing.assert_allclose(fractional_difference - np.rint(fractional_difference),
                                        0, atol=1e-7)
+        assert image.read_bytes() == original_cache
     check(tmp_path)
+
+
+@pytest.mark.parametrize('contents', [b'not a pickle', b'\x80\x05'])
+def test_corrupt_analyzer_cache_keeps_deserialization_error(tmp_path, contents):
+    from nexus.nexus_base import NexusCore
+    image = tmp_path/'bad.p'; image.write_bytes(contents)
+    with pytest.raises((pickle.UnpicklingError, EOFError)):
+        NexusCore().load(image)
+
+
+def test_unrelated_removed_class_is_not_mapped(tmp_path, monkeypatch):
+    import sys
+    from types import ModuleType
+    from nexus.nexus_base import NexusCore
+    module = ModuleType('unrelated_cache_fixture')
+    cls = type('RemovedType', (), {'__module__': module.__name__})
+    module.RemovedType = cls
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    image = tmp_path/'unknown.p'; image.write_bytes(pickle.dumps(cls()))
+    del module.RemovedType
+    with pytest.raises(AttributeError, match='RemovedType'):
+        NexusCore().load(image)
+
+
+def test_current_user_class_keeps_its_module_even_if_named_like_nexus(tmp_path, monkeypatch):
+    import sys
+    from types import ModuleType
+    from nexus.developer import obj
+    from nexus.nexus_base import NexusCore
+    module = ModuleType('structure')
+    cls = type('Structure', (), {'__module__': 'structure'})
+    module.Structure = cls
+    monkeypatch.setitem(sys.modules, 'structure', module)
+    payload = cls(); payload.user_value = 7
+    image = tmp_path/'current.p'; image.write_bytes(pickle.dumps(obj(payload=payload)))
+    loaded = NexusCore(); loaded.load(image)
+    assert type(loaded.payload) is cls and loaded.payload.user_value == 7

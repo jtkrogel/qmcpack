@@ -582,7 +582,7 @@ def _forward_ids(root):
 def _reactivate(manager, sim):
     affected = _forward_ids(sim)
     for cid, root in manager.cascades.items():
-        if _forward_ids(root) & affected:
+        if not root.bundled and _forward_ids(root) & affected:
             manager.progressing_cascades[cid] = root
 
 

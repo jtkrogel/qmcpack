@@ -200,6 +200,7 @@ class SimTool:
             spacing = max(map(len, inds)) + 1
             if not val and 'submitted' in inds:
                 sim['submission_state'] = None
+                sim['process_identity'] = None
                 for directory in {str(path.parent), sim.get('imremdir',str(path.parent))}:
                     archive_receipts(directory)
                 clear_execution_times(sim.get('timestamps',{}))

@@ -154,6 +154,17 @@ class Pwscf(Simulation):
     #end def check_result
 
 
+    @staticmethod
+    def _analyzer_output(analyzer, name):
+        """Read supported output fields from current or historical caches."""
+        if 'results_out' in analyzer:
+            return getattr(analyzer.results_out, name)
+        legacy_name = {'relax_structures': 'structures', 'E': 'E'}.get(name)
+        if legacy_name is not None and legacy_name in analyzer:
+            return analyzer[legacy_name]
+        raise AttributeError(f'PWSCF analyzer cache has no compatible {name} result')
+
+
     def get_result(self,result_name,sim):
         result = obj()
         input = self.input
@@ -188,7 +199,7 @@ class Pwscf(Simulation):
             result.location = os.path.join(self.locdir,outdir,prefix+'.wfc1')
         elif result_name=='structure':
             pa = self.load_analyzer_image()
-            structs = pa.results_out.relax_structures
+            structs = self._analyzer_output(pa, 'relax_structures')
             struct  = structs[len(structs)-1]
             pos   = struct.positions
             atoms = struct.atoms
@@ -446,7 +457,7 @@ class Pwscf(Simulation):
         analyzer = self.load_analyzer_image()
         input    = analyzer.input
         if 'energy' in self.produces:
-            self.products.energy = analyzer.results_out.E
+            self.products.energy = self._analyzer_output(analyzer, 'E')
         if 'charge_density' in self.produces:
             outdir = input.control.outdir
             path   = os.path.join(self.locdir,outdir)
@@ -457,7 +468,7 @@ class Pwscf(Simulation):
             self.products.orbitals = path
         if 'structure' in self.produces:
             pa = analyzer
-            structs = pa.results_out.relax_structures
+            structs = self._analyzer_output(pa, 'relax_structures')
             struct  = deepcopy(structs[len(structs)-1])
             pos     = struct.positions
             atoms   = struct.atoms

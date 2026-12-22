@@ -111,8 +111,6 @@ def test_completed_work_survives_kill_during_state_replacement(tmp_path):
         stop_owned_processes(tmp_path, drivers)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason='WF-BUG-002: workstation resume resubmits a surviving application')
 def test_resume_reuses_surviving_workstation_application(tmp_path):
     manifest = make_manifest(tmp_path, gated=True)
     drivers = []

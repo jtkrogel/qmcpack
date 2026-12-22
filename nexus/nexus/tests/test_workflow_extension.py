@@ -36,8 +36,7 @@ def final_nodes():
 
 @pytest.mark.parametrize('first_phase', [
     'completed', 'blocked',
-    pytest.param('generate_setup', marks=pytest.mark.xfail(
-        strict=True, raises=AssertionError, reason='WF-BUG-004: prepared consumer input is not rewritten with actual results')),
+    'generate_setup',
     'status_only',
 ])
 def test_extend_and_reorder_static_script(tmp_path, first_phase):

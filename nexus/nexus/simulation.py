@@ -85,6 +85,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from .developer import DevBase, FileFormatError, NexusError, obj, save
 from . import submission_recovery
+from . import workstation_recovery
 from .machines import Job, Workstation, get_machine
 from .nexus_base import NexusCore, NexusUnpickler, SimStage, dynamic_storage, nexus_config
 from .physical_system import PhysicalSystem
@@ -269,6 +270,7 @@ class Simulation(NexusCore):
         'path',
         'process_id',
         'submission_state',
+        'process_identity',
         # Properties of the executable
         'app_name',
         'app_props',
@@ -464,6 +466,7 @@ class Simulation(NexusCore):
         self.loaded         = False
         self.process_id     = None
         self.submission_state = None # Legacy/unknown until registered for batch submission.
+        self.process_identity = None
 
         if infile is None:
             self.infile  = self.identifier + self.infile_extension
@@ -636,6 +639,7 @@ class Simulation(NexusCore):
 
     def reset_indicators(self):
         self.submission_state = None
+        self.process_identity = None
         # Explicit reset starts a new execution; old receipts are history.
         if getattr(self,'job',None) is not None and self.job.batch_mode:
             for directory in {self.imlocdir,self.imremdir}:
@@ -986,6 +990,15 @@ class Simulation(NexusCore):
                 #end for
             #end for
             if not self.got_dependencies:
+                real_results = any(name != 'other' for dep in self.ordered_dependencies
+                                   for name in dep.results)
+                unstarted = not self.submitted or self.job.status == self.job.states.waiting
+                if real_results and unstarted and (self.setup or self.sent_files):
+                    # Persist invalidation before touching generated input: a
+                    # kill during refresh must retry writing and staging it.
+                    self.setup = self.sent_files = False
+                    if os.path.isfile(os.path.join(self.imlocdir, self.sim_image)):
+                        self.save_image()
                 for dep in self.ordered_dependencies:
                     sim = dep.sim
                     for result_name,result in dep.results.items():
@@ -1074,7 +1087,7 @@ class Simulation(NexusCore):
             # into an object that does not already define these controls.
             if key in ('block','block_subcascade') and key in self:
                 continue
-            if key == 'submission_state':
+            if key in ('submission_state', 'process_identity'):
                 # Older dict and object images predate submission checkpoints.
                 self[key] = sim_img.get(key)
             elif key == "timestamps":
@@ -1253,6 +1266,11 @@ class Simulation(NexusCore):
                     self.submission_state = 'waiting'
                     self.process_id = None
                     self.job.system_id = None
+                elif isinstance(self.job.get_machine(), Workstation) and not nexus_config.generate_only:
+                    workstation_recovery.bind_checkpoint(self)
+                    self.submission_state = 'waiting'
+                    self.process_id = self.job.system_id = None
+                    self.process_identity = None
                 if not self.job.local:
                     self.job.submit()
                 else:
@@ -1555,8 +1573,14 @@ class Simulation(NexusCore):
                             self.save_attempt()
                             self.reset_indicators()
 
-                    self.job.system_id = self.process_id # load process id of job
-                    self.job.reenter_queue()
+                    machine = self.job.get_machine()
+                    recovered = False
+                    if isinstance(machine, Workstation) and not nexus_config.dynamic and not nexus_config.generate_only:
+                        workstation_recovery.bind_checkpoint(self)
+                        recovered = workstation_recovery.restore(self)
+                    if not recovered:
+                        self.job.system_id = self.process_id # load process id of job
+                        self.job.reenter_queue()
                 #end if
             self.loaded = True
         #end if
@@ -1613,6 +1637,11 @@ class Simulation(NexusCore):
 
 
     def execute(self,run_command=None):
+        job = self.job
+        local_checkpoint = (job is not None and isinstance(job.get_machine(), Workstation)
+                            and not nexus_config.generate_only)
+        if local_checkpoint:
+            workstation_recovery.bind_checkpoint(self)
         pad = self.enter(self.locdir, msg=f"(Sim #{self.simid})")
         if run_command is None:
             job = self.job
@@ -1638,7 +1667,16 @@ class Simulation(NexusCore):
         else:
             self.nxs_print(pad+'Executing:\n'+command.strip("\n"))
             with open(self.outfile,'w') as fout, open(self.errfile,'w') as ferr:
-                out,err = Popen(command,env=env,stdout=fout,stderr=ferr,shell=True,close_fds=True).communicate()
+                if local_checkpoint:
+                    self.submitted = True
+                    self.record_timestamp('submitted')
+                    self.job._workstation_checkpoint('attempting')
+                process = Popen(command,env=workstation_recovery.launch_environment(job,env) if local_checkpoint else env,
+                                stdout=fout,stderr=ferr,shell=True,close_fds=True)
+                if local_checkpoint:
+                    self.job.system_id = process.pid
+                    self.job._workstation_checkpoint('accepted', process.pid)
+                out,err = process.communicate()
         #end if
         self.leave()
         self.submitted = True

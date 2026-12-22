@@ -35,7 +35,6 @@ from enum import Flag, auto
 from logging.handlers import RotatingFileHandler
 from os import PathLike
 from pathlib import Path
-from pickle import UnpicklingError
 from typing import Literal, TypeAlias
 
 from .basisset import BasisSets
@@ -337,6 +336,12 @@ class NexusUnpickler(pickle.Unpickler):
     It shouldn't touch anything but old Nexus pickles.
     """
     def find_class(self, module, name):
+        try:
+            return super().find_class(module, name)
+        except (ImportError, AttributeError):
+            # Only failed global-reference resolution uses legacy aliases.
+            # Valid current and user-defined classes keep normal pickle rules.
+            pass
         if module in nexus_modules and "nexus." not in module:
             module = "nexus." + module
         if module == "nexus.generic":
@@ -344,6 +349,10 @@ class NexusUnpickler(pickle.Unpickler):
                 module = "nexus.developer_tools"
             elif name == "DevBase":
                 module = "nexus.developer"
+        if module == 'nexus.developer' and name == 'obj_nexus':
+            # The historical subclass stored the same instance dictionary as
+            # obj; its additional methods only rejected deprecated operations.
+            return obj
 
         return super().find_class(module, name)
 
@@ -444,18 +453,10 @@ class NexusCore(DevBase):
 
         with open(fpath, 'rb') as fobj:
             try:
-                tmp = pickle.load(fobj)
-            except (ImportError, ModuleNotFoundError):
+                tmp = NexusUnpickler(fobj).load()
+            except UnicodeDecodeError:
                 fobj.seek(0)
-                try:
-                    # Old pickles from before Nexus was packaged (PR #5700, December 20 2025)
-                    # won't have the correct module path. The custom unpickler will handle this by
-                    # prepending "nexus." to the module path
-                    tmp = NexusUnpickler(fobj).load()
-                except UnpicklingError:
-                    # NumPy pickles can use latin1 encoding
-                    # They will likely still fail from an underflow since they are not pickle-compliant
-                    tmp = NexusUnpickler(fobj).load(encoding='latin1')
+                tmp = NexusUnpickler(fobj, encoding='latin1').load()
 
         d = self.__dict__
         d.clear()

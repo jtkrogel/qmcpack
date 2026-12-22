@@ -278,7 +278,18 @@ class SimulationBundle(Simulation):
         if dependency_id is not None and dependency_id in self.wait_ids:
             self.wait_ids.remove(dependency_id)
         #end if
-        if len(self.wait_ids)==0 and not self.block and not self.failed:
+        if len(self.wait_ids)==0 and not self.block:
+            if self.failed:
+                # An owner error does not invalidate completed member results.
+                # Once an accepted bundle ends, resolve remaining member status
+                # through the usual subclass checks without submitting again.
+                for sim in self.sims:
+                    if self.job.finished:
+                        sim.job.finished = True
+                    if self.job.finished or (sim.finished and not sim.failed):
+                        sim.wait_ids = set()
+                        sim.progress()
+                return
             # allow all bundled sims to progress
             for sim in self.sims:
                 if len(sim.wait_ids)>0:
@@ -314,6 +325,31 @@ class SimulationBundle(Simulation):
             Simulation.progress(self)
         #end if
     #end def progress
+
+
+    def reset_wait_ids(self):
+        Simulation.reset_wait_ids(self)
+        for sim in self.sims:
+            sim.reset_wait_ids()
+
+
+    def check_subcascade(self, inactive_simids=None):
+        finished = Simulation.check_subcascade(self, inactive_simids)
+        if (not self.block and not self.block_subcascade
+                and not submission_recovery.submission_blocked(self)
+                and (self.failed or inactive_simids is None or self.simid not in inactive_simids)):
+            # The bundle owns member progression even after its scheduler job
+            # ends. Keep it active until the members' downstream graphs finish.
+            if self.failed and self.job.system_id is not None and not self.job.finished:
+                self.subcascade_finished = False
+                return False
+            members = self.sims
+            if self.failed and not self.job.finished:
+                members = [sim for sim in members if sim.finished and not sim.failed]
+            for sim in members:
+                finished &= sim.check_subcascade(inactive_simids)
+        self.subcascade_finished = finished
+        return finished
 
 
     def create_directories(self,*args,**kwargs):

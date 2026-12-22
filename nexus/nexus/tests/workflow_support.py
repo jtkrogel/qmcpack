@@ -78,8 +78,15 @@ class WorkflowSimulation(Simulation):
             raise ValueError(result_name)
 
     def check_sim_status(self):
-        self.finished = self.job.finished
-        self.failed = self.finished and not self.result_path().is_file()
+        # The complete JSON result is independent application-completion
+        # evidence, including when its controller was absent at process exit.
+        try:
+            result = json.loads(self.result_path().read_text())
+            complete = isinstance(result, dict) and 'value' in result
+        except (FileNotFoundError, json.JSONDecodeError):
+            complete = False
+        self.finished = self.job.finished or complete
+        self.failed = self.finished and not complete
 
     def get_output_files(self):
         return [self.result_path().name] if self.result_path().exists() else []

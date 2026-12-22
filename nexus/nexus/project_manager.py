@@ -154,6 +154,11 @@ class ProjectManager(NexusCore):
 
 
     def init_cascades(self):
+        # Keep member roots for validation/traversal, but execute their bundle
+        # owner even when callers supplied only the constituent simulations.
+        for root in list(self.cascades.values()):
+            if root.bundled and not root.bundler.dependencies:
+                self.add_cascade(root.bundler)
         self.validate_cascades()
         self.screen_fake_sims()
         self.resolve_file_collisions()
@@ -164,6 +169,10 @@ class ProjectManager(NexusCore):
         else:
             self.nxs_print('Cascades',n=1)
         #end if
+        for cid, root in list(self.progressing_cascades.items()):
+            if root.bundled:
+                del self.progressing_cascades[cid]
+        #end for
         for c in self.progressing_cascades.values():
             self.nxs_print(f'Cascade {c.simid} checking in.',n=2)
         #end for
@@ -444,7 +453,7 @@ class ProjectManager(NexusCore):
             # Use error and log handlers to redirect output and prevent total crashes
             with sim_err_handler(sim=cascade), sim_log_handler(sim=cascade):
                 if (not submission_recovery.submission_blocked(cascade)
-                        and (not cascade.bundled or cascade.bundler.finished)):
+                        and not cascade.bundled):
                     cascade.progress()
 
         #end for

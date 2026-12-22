@@ -26,7 +26,7 @@ def main():
     parser.add_argument('--kill-at-boundary', choices=['input_write', 'copy', 'before_submit',
                         'after_submit', 'analysis', 'analysis_committed', 'incorporation',
                         'sim_image_write', 'input_image_write', 'analyzer_image_write',
-                        'adoption_member', 'attempt_checkpoint', 'accepted_checkpoint'])
+                        'adoption_member', 'attempt_checkpoint', 'accepted_checkpoint', 'workstation_launch'])
     arguments = parser.parse_args()
     root = arguments.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -63,7 +63,8 @@ def main():
         label = entry['label']
         simulations[label] = WorkflowSimulation(
             identifier=label, path=label,
-            job=job(machine=machine.name, cores=1, serial=True),
+            job=job(machine=machine.name, cores=entry.get('cores', 1), serial=True,
+                    local=entry.get('local', False)),
             input=WorkflowInput(label, entry['seed'], root/'events.jsonl',
                                 gate=entry.get('gate', ''), fail=entry.get('fail', False)),
             block=entry.get('block', False),
@@ -116,12 +117,19 @@ def main():
         raise AssertionError('The injected process kill did not occur')
 
     if arguments.kill_at_boundary:
-        selected = simulations['A']
+        selected = simulations[manifest.get('boundary_sim', 'A')]
         def kill_at_boundary(**evidence):
             evidence.update(boundary=arguments.kill_at_boundary, controller_pid=os.getpid())
             (root/'kill_boundary.json').write_text(json.dumps(evidence))
             os.kill(os.getpid(), signal.SIGKILL)
-        if arguments.kill_at_boundary in ('attempt_checkpoint', 'accepted_checkpoint'):
+        if arguments.kill_at_boundary == 'workstation_launch':
+            import nexus.machines as machines_module
+            original_popen = machines_module.Popen
+            def barrier_launch(*args, **kwargs):
+                child = original_popen(*args, **kwargs)
+                kill_at_boundary(system_id=child.pid)
+            machines_module.Popen = barrier_launch
+        elif arguments.kill_at_boundary in ('attempt_checkpoint', 'accepted_checkpoint'):
             original_save = selected.save_image
             state = 'attempting' if arguments.kill_at_boundary == 'attempt_checkpoint' else 'accepted'
             def barrier_checkpoint():

@@ -746,6 +746,7 @@ def test_init():
         path                 = '',
         process_id           = None,
         submission_state     = None,
+        process_identity     = None,
         restartable          = False,
         remdir               = './runs/',
         resdir               = './runs/',
@@ -2264,9 +2265,14 @@ a    = $a
     #   nothing should happen
     sbef = deepcopy(s)
     sbef.input.template = s.input.template
+    # Runtime callbacks are identity-bearing, like the template above; copying
+    # their bound simulation is not a change made by a no-op progression.
+    checkpoint = s.job._workstation_checkpoint
+    sbef.job._workstation_checkpoint = checkpoint
 
     s.progress()
 
+    assert s.job._workstation_checkpoint is checkpoint
     assert(object_eq(s,sbef))
 
     Simulation.clear_all_sims()

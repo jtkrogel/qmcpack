@@ -69,6 +69,7 @@ from .developer import DevBase, NexusError, obj, warn
 from .execute import execute
 from .nexus_base import NexusCore, nexus_config
 from .utilities import path_string
+from .workstation_recovery import launch_environment, observe_process, same_execution
 
 
 def our_load_source(modname, filename):
@@ -1322,23 +1323,31 @@ class Workstation(Machine):
         self.validate()
         done = []
         for pid,process in self.processes.items():
-            if nexus_config.generate_only or not nexus_config.monitor:
+            if nexus_config.generate_only:
                 qpid,status = pid,0
+            elif 'recovered_identity' in process:
+                alive = same_execution(process.recovered_identity, observe_process(pid))
+                qpid,status = (0,None) if alive else (pid,None)
             else:
                 qpid,status = os.waitpid(pid,os.WNOHANG)
+                if qpid and 'popen' in process:
+                    process.popen.returncode = os.waitstatus_to_exitcode(status)
             #end if
             if pid==qpid:
                 job = process.job
                 job.status = job.states.finished
                 job.finished = True
-                job.determine_end_status(status)
+                if status is not None:
+                    job.determine_end_status(status)
                 iid = job.internal_id
                 self.running.remove(iid)
                 self.finished.add(iid)
                 done.append(pid)
                 if not nexus_config.generate_only:
-                    job.out.close()
-                    job.err.close()
+                    for name in ('out', 'err'):
+                        stream = getattr(job, name, None)
+                        if stream is not None:
+                            stream.close()
                 #end if
             #end if
         #end for
@@ -1351,7 +1360,7 @@ class Workstation(Machine):
     def submit_jobs(self):
         cores_used = 0
         for process in self.processes.values():
-            cores_used += process.job.cores
+            cores_used += getattr(process, 'cores', process.job.cores)
         #end for
         cores_available = self.cores-cores_used
 
@@ -1457,19 +1466,18 @@ class Workstation(Machine):
             self.nxs_print(pad+'Would have executed:\n'+command.strip("\n"))
             job.system_id = job.internal_id
         else:
-            if nexus_config.monitor:
-                self.nxs_print(pad+'Executing:\n'+command.strip("\n"))
-                job.out = open(job.outfile,'w')
-                job.err = open(job.errfile,'w')
-                p = Popen(command,env=job.env,stdout=job.out,stderr=job.err,shell=True)
-                process.popen = p
-                job.system_id = p.pid
-            else:
-                command+=' >'+job.outfile+' 2>'+job.errfile+'&'
-                self.nxs_print(pad+'Executing:\n'+command.strip("\n"))
-                os.system(command)
-                job.system_id = job.internal_id
-            #end if
+            self.nxs_print(pad+'Executing:\n'+command.strip("\n"))
+            job.out = open(job.outfile,'w')
+            job.err = open(job.errfile,'w')
+            checkpoint = getattr(job, '_workstation_checkpoint', None)
+            if checkpoint is not None:
+                checkpoint('attempting')
+            p = Popen(command,env=launch_environment(job,job.env),stdout=job.out,stderr=job.err,shell=True,
+                      start_new_session=not nexus_config.monitor)
+            process.popen = p
+            job.system_id = p.pid
+            if checkpoint is not None:
+                checkpoint('accepted', p.pid)
         #end if
         self.processes[job.system_id] = process
         self.leave()
