@@ -1412,7 +1412,7 @@ class Workstation(Machine):
             command += job.run_command(self.app_launcher)
         #end if
         if len(job.postsub)>0:
-            command += job.postsub+'\n'
+            command += '\n'+job.postsub+'\n'
         #end if
         if pad is not None:
             command = ('\n'+command).replace('\n','\n  '+pad)

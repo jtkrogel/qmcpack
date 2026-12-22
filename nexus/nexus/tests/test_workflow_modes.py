@@ -33,8 +33,6 @@ def test_direct_local_chain_uses_environment_and_presub_commands(workflow_contex
     assert read_starts(workflow_context) == Counter(A=1, B=1)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason='WF-BUG-023: postsub is concatenated onto the application command')
 @pytest.mark.parametrize('direct', [False, True])
 def test_postsub_command_does_not_change_application_arguments(workflow_context, direct):
     a = make_sim(workflow_context, 'A', 5)

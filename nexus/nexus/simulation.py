@@ -1528,7 +1528,7 @@ class Simulation(NexusCore):
             machine = job.get_machine()
             command += job.run_command(machine.app_launcher)
             if len(job.postsub)>0:
-                command += job.postsub+'\n'
+                command += '\n'+job.postsub+'\n'
             #end if
             command = ('\n'+command).replace('\n','\n  '+pad)
             run_command = command
