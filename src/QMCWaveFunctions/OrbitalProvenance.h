@@ -229,7 +229,8 @@ inline OrbitalProvenance concatenateOrbitalProvenance(const std::vector<OrbitalP
 
 inline OrbitalProvenance makePlaneWaveProvenance(const std::string& name,
     const std::vector<orbital_provenance::Position>& wavevectors, const orbital_provenance::Cell& cell,
-    const orbital_provenance::Position& twist, bool complex, bool fully_periodic)
+    const orbital_provenance::Position& twist, bool complex, bool fully_periodic,
+                                                 double wavevector_roundoff = 0)
 {
   using namespace orbital_provenance;
   if (wavevectors.empty() || !finite(twist))
@@ -253,8 +254,14 @@ inline OrbitalProvenance makePlaneWaveProvenance(const std::string& name,
     if (fully_periodic)
       for (int d = 0; d < 3; ++d)
       {
-        const double g = (cell[3*d]*k[0] + cell[3*d+1]*k[1] + cell[3*d+2]*k[2])/two_pi - twist[d];
-        if (!finite(g) || std::abs(g - std::round(g)) > 1e-10 * std::max(1.0, std::abs(g)))
+        const double x = cell[3*d]*k[0] / two_pi;
+        const double y = cell[3*d+1]*k[1] / two_pi;
+        const double z = cell[3*d+2]*k[2] / two_pi;
+        const double g = x + y + z - twist[d];
+        const double roundoff = wavevector_roundoff * std::max(1.0, std::abs(x) + std::abs(y) + std::abs(z) +
+                                                               std::abs(twist[d]));
+        if (!finite(g) || std::abs(g - std::round(g)) >
+                std::max(roundoff, 1e-10 * std::max(1.0, std::abs(g))))
           throw std::invalid_argument("Orbital provenance: plane wave does not match the defining cell/twist");
       }
   }

@@ -228,8 +228,8 @@ private:
           spin[b]=std::complex<double>(0,1)*(up-down)*spatial;
         }
 #endif
-        for(int d=0;d<3;++d) gradients[b][d]=-1.4*r[d]*values[b];
-        laplacians[b]=(1.96*r2-4.2)*values[b];
+        for(int d=0;d<3;++d) gradients[b][d]=SPOSet::RealType(-1.4*r[d])*values[b];
+        laplacians[b]=SPOSet::RealType(1.96*r2-4.2)*values[b];
       }
       else if (kind_ == Kind::constant)
         values[b] = 1;
@@ -1901,12 +1901,13 @@ TEST_CASE("1RDM Gaussian source metric follows current rotations composites and 
     const double scale=3/std::sqrt(1-overlap*overlap);
     using Value=QMCTraits::ValueType;
 #ifdef QMC_COMPLEX
-    const Value phase=std::polar(1.,.41);
+    const Value phase(std::polar(1., .41));
 #else
     const Value phase=-1.;
 #endif
     (*measured->C)(0,0)=2.; (*measured->C)(0,1)=0.;
-    (*measured->C)(1,0)=-scale*overlap*phase; (*measured->C)(1,1)=scale*phase;
+    (*measured->C)(1,0)=QMCTraits::RealType(-scale*overlap)*phase;
+    (*measured->C)(1,1)=QMCTraits::RealType(scale)*phase;
     const auto before=obdm_source::deriveNativeNormalization(*measured,lattice);
     const double tolerance=std::is_same_v<QMCTraits::RealType,float> ? 1e-5 : 2e-11;
     REQUIRE(before.size()==2);
@@ -2085,7 +2086,7 @@ class GaussianDensityProduct : public WaveFunctionComponent
   static ValueType spinValue(double s)
   {
 #ifdef QMC_COMPLEX
-    return std::polar(1.,s)+.4*std::polar(1.,-s);
+    return QMCTraits::ValueType(std::polar(1., s) + .4 * std::polar(1., -s));
 #else
     return 1;
 #endif
@@ -2413,7 +2414,9 @@ TEST_CASE("1RDM periodic Gaussian source normalization matches native functions"
         const double alpha=a==0 ? .7 : .18;
         f[a]=std::pow(2*alpha/std::acos(-1.),.75)*std::pow(std::acos(-1.)/alpha,1.5)*std::exp(-p2/(4*alpha));
       }
-      for(int o=0;o<2;++o)reference[o]+=std::norm((*measured->C)(o,0)*f[0]+(*measured->C)(o,1)*f[1])/lattice.Volume;
+      for (int o = 0; o < 2; ++o)
+        reference[o] += std::norm(std::complex<double>((*measured->C)(o, 0)) * f[0] +
+                                  std::complex<double>((*measured->C)(o, 1)) * f[1]) / lattice.Volume;
     }
     // A separate spatial check of the actual native finite-image evaluator.
     const int grid=std::getenv("QMC_ESTIMATOR_GAUSSIAN_GRID") ? std::stoi(std::getenv("QMC_ESTIMATOR_GAUSSIAN_GRID")) : 28;

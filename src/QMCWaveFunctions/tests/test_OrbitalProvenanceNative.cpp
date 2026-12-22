@@ -35,6 +35,8 @@ TEST_CASE("Native HEG and composite clones retain exact source construction", "[
   SPOSet::ValueVector values(3), copied(3);
   functions->evaluateValue(particles,0,values);
   clone->evaluateValue(particles,0,copied);
+  // Native free orbital values and their Cartesian k vectors use base precision.
+  const double tolerance = std::max(1e-12, 8.0 * std::numeric_limits<SPOSet::RealType>::epsilon());
   for (std::size_t i = 0; i < 3; ++i)
   {
     std::complex<double> expected{};
@@ -44,8 +46,8 @@ TEST_CASE("Native HEG and composite clones retain exact source construction", "[
       const double phase = k[0]*particles.R[0][0]+k[1]*particles.R[0][1]+k[2]*particles.R[0][2];
       expected += term.coefficient * std::exp(std::complex<double>(0,phase));
     }
-    CHECK(std::abs(std::complex<double>(values[i])-expected) < 1e-12);
-    CHECK(std::abs(std::complex<double>(copied[i])-expected) < 1e-12);
+    CHECK(std::abs(std::complex<double>(values[i])-expected) < tolerance);
+    CHECK(std::abs(std::complex<double>(copied[i])-expected) < tolerance);
 #ifdef QMC_COMPLEX
     CHECK(*info->functions[i].normalization.squared_norm == Catch::Approx(64));
 #else

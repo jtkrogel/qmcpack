@@ -1651,7 +1651,7 @@ No analytic spin-integration shortcut is assumed for arbitrary wavefunction
 components. Monte Carlo comparisons must account for their statistical error.
 
 Batched one-body density matrices
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 A shared ``parameter name="basis"`` remains supported. Collinear states can
 instead specify orbital lists by the actual ParticleSet species names::
@@ -2724,7 +2724,7 @@ The following is an example use case.
 
 
 CPU batched self-healing overlaps
---------------------------------
+---------------------------------
 
 ``type="SelfHealingOverlap"`` supports a CI determinant expansion with exactly
 one multideterminant wavefunction component. Single-determinant orbital rotation,
@@ -2743,7 +2743,7 @@ using a configured name can select it with ``check_stats.py -q sh_coeff,name``.
 
 
 Batched 1RDM orbital normalization
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``OneBodyDensityMatrices`` accepts ``normalization=source|numerical`` as a
 parameter; the default is ``source``. Construction information and coefficient
@@ -2797,7 +2797,7 @@ imposes an independent scale. Periodic measurements use the full cell;
 deprecated scale cropping emits a warning and resolves to ``scale=1``.
 
 Batched 1RDM and wavefunction optimization
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The batched wavefunction optimization driver ignores global and local estimator
 input, with warnings when it is supplied. Its VMC sampling engine uses the main
@@ -2808,7 +2808,7 @@ energy estimator are retained. Use a subsequent production VMC/DMC section for
 explicitly rotated SPO remains a valid measurement basis in production.
 
 Batched 1RDM open boundaries
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 For fully open boundaries the default integrator is ``density``. It samples
 all of R^3 using the equal-orbital, equal-nonempty-species density proposal.
@@ -2819,7 +2819,10 @@ optional drift are retained. Initialization uses the configured reference
 electron positions and bounded local perturbations, rejecting zero-density
 proposals. A bookkeeping cell does not restrict these samples. Measurement
 orbitals must have an established finite all-space norm; changing boundary
-flags does not make periodic Bloch functions square-integrable.
+flags does not make periodic Bloch functions square-integrable. Local chains can
+remain in one region when orbitals are localized on well separated
+fragments. A small blocking error within a trapped chain can miss this
+bias. Compare independent measurement histories when assessing mixing.
 
 Explicit OBC ``uniform``/``uniform_grid`` integration requires a defined cell.
 ``scale``, ``center`` and ``corner`` then define a finite measurement window.
@@ -2839,7 +2842,7 @@ boundaries are rejected. PBC retains the full-cell proposal with configurable
 ``density_fraction`` (default 0.95).
 
 Batched estimator spin selection
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 For collinear wavefunctions, ``spin_resolved`` defaults to ``yes`` for
 StructureFactor, MomentumDistribution, SpinDensity, PairCorrelation,
@@ -2882,7 +2885,7 @@ weights. The name ``total`` identifies aggregate density and explicitly
 requested spin-summed matrix output.
 
 Batched 1RDM k-point blocks and readers
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``kpoint_resolved=yes/no`` defaults to ``no``. With ``no``, measure the full
 matrix of the selected basis. For example, request separate translation blocks
@@ -3002,6 +3005,49 @@ and the periodic image counts. A real Gaussian reader may supply only the
 real coefficient row. For supported scalar bases, the 1RDM evaluates a
 private imaginary contributor when the source row needs it and reports
 the complex source orbital on a single matrix axis.
+
+The default source-normalization routes depend on the selected SPO
+construction and boundary domain.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 34 36
+
+   * - Selected SPO construction
+     - Source normalization
+     - Applicability
+   * - Native free-electron orbitals
+     - Analytic cell integrals of the plane waves or real sine/cosine pairs
+     - Fully periodic cell. Real free orbitals require Gamma.
+   * - CPU ES-HDF B-splines
+     - Fourier coefficients and the cubic spline interpolation grid
+     - Fully periodic with a supported source construction. A real build
+       can report complex 1RDM values when the measured source orbitals
+       require them.
+   * - Molecular Gaussian orbitals
+     - Analytic atomic-orbital overlap contracted with the selected MO rows
+     - Localized, square-integrable orbitals in the all-space domain.
+   * - Periodized Gaussian orbitals
+     - Analytic Bloch Gaussian overlap at the native twist
+     - Fully periodic with Gaussian image sums configured. Real evaluation
+       with a nonzero Gaussian twist is rejected.
+   * - Whole spinors
+     - Sum of the supported component norms with spin measure ``ds/(2*pi)``
+     - Complex wavefunction build. All spin coordinates are integrated.
+
+If the selected construction cannot supply a norm for the measurement
+domain, source normalization reports an error. The explicit numerical
+option uses a defined integration cell and the restrictions above for
+finite windows. With periodic Gaussian inputs, use the wavefunction's
+``PBCimages`` settings to specify the native image sums. The Gaussian source
+metric describes the underlying Gaussian construction before radial
+interpolation and the native finite radial or image cutoffs. The optional
+numerical check can test the resulting evaluated functions in a cell.
+
+For a trial containing one occupied normalized orbital ``psi``, the raw
+VMC estimator approaches ``N_ab = c_a * conj(c_b)`` with
+``c_a = <phi_a|psi>`` in the normalized measurement basis. A truncated
+measurement basis need not contain the full particle number.
 
 Electron-ion Coulomb and ECP contributions, including spin-orbit terms, use
 equal electron/ion listener shares. Purely electronic one-body terms stay on

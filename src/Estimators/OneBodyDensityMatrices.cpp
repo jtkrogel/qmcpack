@@ -177,6 +177,9 @@ void OneBodyDensityMatrices::Basis::evaluate(ParticleSet& particles, const Posit
     functions.evaluateValue(particles, p, values);
   particles.rejectMove(p);
   if (construction && construction->reconstructed())
+  {
+    static auto& timer = createGlobalTimer("OneBodyDensityMatrixReconstructBasis", timer_level_fine);
+    ScopedTimer measured(timer);
     for (std::size_t b = 0; b < size(); ++b)
     {
       transformed_values[b] = construction->evaluate(b, values);
@@ -193,6 +196,7 @@ void OneBodyDensityMatrices::Basis::evaluate(ParticleSet& particles, const Posit
         }
       }
     }
+  }
 }
 
 namespace
@@ -732,6 +736,8 @@ void OneBodyDensityMatrices::validateParticles(const ParticleSet& particles) con
 
 void OneBodyDensityMatrices::applySourceNormalization(Communicate* comm)
 {
+  static auto& timer = createGlobalTimer("OneBodyDensityMatrixSourceSetup", timer_level_fine);
+  ScopedTimer measured(timer);
   std::string message;
   int failed = 0;
   try
@@ -1469,6 +1475,8 @@ void OneBodyDensityMatrices::accumulate(const RefVector<MCPWalker>& walkers, con
 { implAccumulate(walkers, psets, wfns, rng); }
 void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
 {
+  static auto& timer = createGlobalTimer("OneBodyDensityMatrixHDFRegistration", timer_level_fine);
+  ScopedTimer measured(timer);
   std::string instance_path = file.group_path_as_string();
   if (instance_path.empty() || instance_path.back() != '/')
     instance_path += '/';

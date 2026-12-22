@@ -108,7 +108,7 @@ TEST_CASE("Spline reader derives native norms and uniformly validates cached con
   builder.FullBands[0]=std::make_unique<std::vector<BandInfo>>(1);
   (*builder.FullBands[0])[0].BandIndex=0;
   (*builder.FullBands[0])[0].Energy=0;
-#ifdef QMC_MIXED_PRECISION
+#ifdef MIXED_PRECISION
   using Storage=float;
   constexpr double tolerance=2e-6;
 #else
@@ -257,7 +257,7 @@ TEST_CASE("Rotated spline provenance reconstructs native cross-k values", "[wave
     band.BandIndex = 0;
     band.Energy = i;
   }
-#ifdef QMC_MIXED_PRECISION
+#ifdef MIXED_PRECISION
   using Storage = float;
   constexpr double tolerance = 3e-6;
 #else

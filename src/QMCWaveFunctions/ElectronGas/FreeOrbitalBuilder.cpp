@@ -107,7 +107,8 @@ std::unique_ptr<SPOSet> FreeOrbitalBuilder::createSPOSetFromXML(xmlNodePtr cur)
   constexpr bool complex_orbitals = false;
 #endif
   sposet->setOrbitalProvenance(makePlaneWaveProvenance(spo_object_name, vectors, cell, reduced_twist,
-                                                     complex_orbitals, fully_periodic));
+                                                     complex_orbitals, fully_periodic,
+                                                     8 * std::numeric_limits<RealType>::epsilon()));
   sposet->report("  ");
   return sposet;
 }

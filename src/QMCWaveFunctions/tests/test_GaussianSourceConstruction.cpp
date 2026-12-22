@@ -72,13 +72,15 @@ TEST_CASE("Gaussian builders retain actual radial factors angular conventions an
       for(int d=0;d<3;++d)CHECK(function.center[d]==ions.R[0][d]);
     }
     const gaussian_metric::MolecularMetric metric(*functions);
+    // AO coefficients, center positions and radial evaluation use base precision.
+    const double arithmetic_tolerance = std::max(2e-12, 16.0 * std::numeric_limits<SPOSet::RealType>::epsilon());
     if(!normalized)
     {
-      for(int i=0;i<5;++i)CHECK(metric(i,i)==Catch::Approx(1).epsilon(2e-12));
-      CHECK(metric(0,1)==Catch::Approx(.7246009416928816).epsilon(2e-12));
+      for(int i=0;i<5;++i)CHECK(metric(i,i)==Catch::Approx(1).epsilon(arithmetic_tolerance));
+      CHECK(metric(0,1)==Catch::Approx(.7246009416928816).epsilon(arithmetic_tolerance));
     }
     else CHECK(std::abs(metric(0,0)-1)>.1);
-    const double tolerance=numerical ? 5e-8 : 2e-12;
+    const double tolerance = std::max(arithmetic_tolerance, numerical ? 5e-8 : 2e-12);
     SPOSet::ValueVector values(5);
     for(const auto& point:std::vector<ParticleSet::PosType>{{.53,.81,.23},{-.77,.31,.64},{.94,-.42,.73},{.37,.63,-.82}})
     {

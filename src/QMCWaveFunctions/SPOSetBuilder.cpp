@@ -79,7 +79,7 @@ std::unique_ptr<SPOSet> SPOSetBuilder::createSPOSet(xmlNodePtr cur)
 
   if (optimize == "rotation" || optimize == "yes")
   {
-    app_warning() << "Specifying orbital rotation via optimize tag is deprecated. Use the rotated_spo element instead"
+    app_warning() << "Specifying orbital rotation via optimize tag is deprecated. Use the rotated_sposet element instead"
                   << std::endl;
 
     sposet->storeParamsBeforeRotation();

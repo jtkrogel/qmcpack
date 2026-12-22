@@ -45,6 +45,7 @@
 #include "QMCDrivers/SimpleFixedNodeBranch.h"
 #include "QMCDrivers/WalkerProperties.h"
 #include "Utilities/IteratorUtility.h"
+#include "Utilities/TimerManager.h"
 #include "Utilities/ModernStringUtils.hpp"
 #include "hdf/hdf_archive.h"
 #include "OhmmsData/AttributeSet.h"
@@ -612,6 +613,8 @@ void EstimatorManagerNew::reduceOperatorEstimators()
 {
   if (operator_ests_.empty())
     return;
+  static auto& timer = createGlobalTimer("OperatorEstimatorReduction", timer_level_fine);
+  ScopedTimer measured(timer);
   reduced_operator_weights_.resize(operator_ests_.size());
   int status = 0; // root bits: invalid statistical weight, overflowing integral count
   for (std::size_t iop = 0; iop < operator_ests_.size(); ++iop)
@@ -681,6 +684,8 @@ void EstimatorManagerNew::reduceOperatorEstimators()
 
 void EstimatorManagerNew::writeOperatorEstimators()
 {
+  static auto& timer = createGlobalTimer("OperatorEstimatorHDFWrite", timer_level_fine);
+  ScopedTimer measured(timer);
   if (my_comm_.rank() == 0)
   {
     if (h_file)
