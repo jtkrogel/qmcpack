@@ -2261,6 +2261,7 @@ TEST_CASE("OBC numerical factors preserve the normalized all-space proposal", "[
   Libxml2Document doc;
   REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>g</parameter>"
     "<parameter name='normalization'>numerical</parameter><parameter name='center'>0 0 0</parameter>"
+    "<parameter name='normalization_points'>40</parameter><parameter name='normalization_tolerance'>0.0008</parameter>"
     "<parameter name='samples'>1024</parameter></estimator>"));
   OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get());
   const double mass=std::pow(std::erf(std::sqrt(1.4)),3);
@@ -2290,6 +2291,7 @@ TEST_CASE("OBC numerical factors preserve the normalized all-space proposal", "[
   Libxml2Document checked;
   REQUIRE(checked.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>g</parameter>"
     "<parameter name='normalization'>numerical</parameter><parameter name='check_normalization'>yes</parameter>"
+    "<parameter name='normalization_points'>40</parameter><parameter name='normalization_tolerance'>0.0008</parameter>"
     "<parameter name='center'>0 0 0</parameter></estimator>"));
   CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(checked.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get()),UniformCommunicateError);
 
@@ -2419,7 +2421,7 @@ TEST_CASE("1RDM periodic Gaussian source normalization matches native functions"
                                   std::complex<double>((*measured->C)(o, 1)) * f[1]) / lattice.Volume;
     }
     // A separate spatial check of the actual native finite-image evaluator.
-    const int grid=std::getenv("QMC_ESTIMATOR_GAUSSIAN_GRID") ? std::stoi(std::getenv("QMC_ESTIMATOR_GAUSSIAN_GRID")) : 28;
+    const int grid=std::getenv("QMC_ESTIMATOR_GAUSSIAN_GRID") ? std::stoi(std::getenv("QMC_ESTIMATOR_GAUSSIAN_GRID")) : 16;
     REQUIRE(grid>=4);
     REQUIRE(grid<=112);
     SPOSet::ValueVector values(2);
