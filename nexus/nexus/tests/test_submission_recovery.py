@@ -306,7 +306,7 @@ def test_partial_or_wrong_identity_receipts_are_not_reused(batch_context):
     assert recovery.scan_receipts(sim).problem
 
 
-def test_explicit_reset_archives_receipts_without_new_image_schema(batch_context):
+def test_explicit_reset_archives_receipts_and_clears_execution_times(batch_context):
     sim = make_sim(batch_context, 'scf', 5)
     receipt = _write_receipt(sim, 10, '2026-12-22T12:00:00Z')
     sim.timestamps.submitted = '2026-12-22T11:59:59+00:00'
@@ -421,10 +421,11 @@ def test_recorders_preserve_scheduler_native_job_ids(batch_context, backend, var
 
 
 @pytest.mark.parametrize('status', [recovery.LookupStatus.UNAVAILABLE, recovery.LookupStatus.UNSUPPORTED])
-def test_unknown_identity_cannot_be_resubmitted_after_failed_lookup(batch_context, monkeypatch, status):
+def test_recorded_attempt_cannot_be_resubmitted_after_failed_lookup(batch_context, monkeypatch, status):
     import time
     sim = make_sim(batch_context, 'scf', 5)
     sim.create_directories(); sim.submitted = True
+    sim.submission_state = 'attempting'
     sim._submission_recovery_pending = True
     sim._submission_recovery_started = time.monotonic() - 10
     machine = batch_context.machine

@@ -90,8 +90,6 @@ def make_manifest(root, gated=False):
     return manifest
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason='WF-BUG-001: interrupted image replacement loses reusable completed state')
 def test_completed_work_survives_kill_during_state_replacement(tmp_path):
     manifest = make_manifest(tmp_path)
     drivers = []

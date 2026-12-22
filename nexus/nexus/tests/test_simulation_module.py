@@ -745,6 +745,7 @@ def test_init():
         outputs              = None,
         path                 = '',
         process_id           = None,
+        submission_state     = None,
         restartable          = False,
         remdir               = './runs/',
         resdir               = './runs/',

@@ -1,4 +1,4 @@
-"""Recover external batch submissions without changing simulation image schemas.
+"""Recover external batch submissions with optional image checkpoints.
 
 Queue identity data supplements the existing ID/state queue interface. A failed
 or unsupported identity query is not an empty queue. Execution receipts are
@@ -7,8 +7,10 @@ optional, scheduler-owned evidence; application success remains subclass-owned.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from contextlib import chdir
 from datetime import datetime, timezone
 from enum import Enum, auto
+from functools import partial
 import getpass
 import json
 import os
@@ -23,6 +25,29 @@ import time
 RECORDER = 'record_job.sh'
 EXECUTION_EVENTS = ('submitted', 'exited_queue', 'timed_out', 'failed',
                     'finished', 'got_output', 'analyzed')
+
+
+def checkpoints_enabled(sim):
+    from .nexus_base import SimStage, nexus_config
+    return (sim.job.batch_mode and not sim.job.local and not sim.bundled
+            and not nexus_config.dynamic and not nexus_config.generate_only
+            and SimStage.submit in nexus_config.stages)
+
+
+def checkpoint_submission(sim, state, system_id=None, *, directory):
+    sim.submission_state = state
+    if state == 'accepted':
+        sim.process_id = system_id
+    # Save locally at the scheduler boundary. Remote image copies are not an
+    # additional prerequisite for accepting a scheduler response.
+    # Submission enters the job directory. Relative image paths retain their
+    # original controller context; restore the job cwd before the command runs.
+    with chdir(directory):
+        sim.save_image()
+
+
+def bind_checkpoint(sim):
+    sim.job._submission_checkpoint = partial(checkpoint_submission, sim, directory=os.getcwd())
 
 
 class LookupStatus(Enum):
@@ -499,6 +524,7 @@ def _replace_execution_state(sim, *, active, member=False, publish=True):
     clear_execution_times(sim.timestamps)
     sim.record_timestamp('submitted')
     if member:
+        sim.submission_state = None
         sim.process_id = None
         sim.job.system_id = None
         sim.job.submitted = True
@@ -511,6 +537,7 @@ def adopt_submission(sim, system_id, *, active, replacement):
     """Adopt an accepted job; its outputs still determine simulation outcome."""
     machine = sim.job.get_machine()
     sim.process_id = system_id
+    sim.submission_state = 'accepted'
     if replacement:
         # Publish the owner's new ID only after all member resets are saved.
         # A kill during those writes then leaves the old owner ID available
@@ -677,6 +704,19 @@ def reconcile_submissions(manager):
         if known is not None:
             # Optional metadata must not disable monitoring of an existing ID.
             proposals.append((sim, known, False, False))
+            continue
+        if sim.submission_state in (None, 'waiting') and not scan.problem:
+            # Missing optional metadata is not evidence of an external attempt.
+            # Legacy images must retain #6485's automatic waiting restoration;
+            # new images explicitly distinguish it from the acceptance window.
+            if lookup.status is not LookupStatus.COMPLETE:
+                sim.logger.warning('Optional submission identity unavailable for %s; '
+                                   'restoring internal waiting eligibility: %s',
+                                   sim.identifier, lookup.message)
+            _resolved(sim)
+            if sim.submitted and not sim.failed:
+                sim.job.system_id = None
+                sim.job.reenter_queue()
             continue
         if not sim.submitted:
             # Preparation/reset explicitly authorizes submission, subject to

@@ -26,7 +26,7 @@ def main():
     parser.add_argument('--kill-at-boundary', choices=['input_write', 'copy', 'before_submit',
                         'after_submit', 'analysis', 'analysis_committed', 'incorporation',
                         'sim_image_write', 'input_image_write', 'analyzer_image_write',
-                        'adoption_member'])
+                        'adoption_member', 'attempt_checkpoint', 'accepted_checkpoint'])
     arguments = parser.parse_args()
     root = arguments.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -41,6 +41,11 @@ def main():
         for command in ('sbatch', 'squeue', 'scancel'):
             assert Path(shutil.which(command)) == queue/'bin'/command
         machine = generic_machine()
+        identity_status = manifest.get('identity_status', 'complete')
+        if identity_status != 'complete':
+            from nexus.submission_recovery import LookupResult, LookupStatus
+            machine.lookup_submissions = lambda: LookupResult(
+                LookupStatus[identity_status.upper()], message='test optional metadata unavailable')
     else:
         machine = Workstation('workflow_script_ws2', 2, 'mpirun')
     ProjectManager.machine = machine
@@ -88,17 +93,18 @@ def main():
     if arguments.kill_during_image_save:
         sim = next(iter(simulations.values()))
         sim.load_image()
-        # Follow the current write boundary: a real wb open truncates the
-        # existing destination before serialization. The legacy serializer
-        # hook no longer exists.
+        # Interrupt the actual serialization target, including an unpublished
+        # temporary image when atomic replacement is enabled.
         image = (Path(sim.imlocdir)/sim.sim_image).resolve()
         previous_size = image.stat().st_size
         assert previous_size > 0
         original_open = builtins.open
         def kill_after_image_open(filename, mode='r', *args, **kwargs):
             stream = original_open(filename, mode, *args, **kwargs)
-            if mode == 'wb' and Path(filename).resolve() == image:
-                assert image.stat().st_size == 0
+            target = Path(filename).resolve()
+            if mode == 'wb' and (target == image or
+                    (target.parent == image.parent and target.name.startswith('.nexus-image-'))):
+                assert image.stat().st_size == (0 if target == image else previous_size)
                 (root/'kill_boundary.json').write_text(json.dumps({
                     'boundary': 'replacement_image_open', 'controller_pid': os.getpid(),
                     'path': str(image), 'previous_bytes': previous_size,
@@ -115,7 +121,15 @@ def main():
             evidence.update(boundary=arguments.kill_at_boundary, controller_pid=os.getpid())
             (root/'kill_boundary.json').write_text(json.dumps(evidence))
             os.kill(os.getpid(), signal.SIGKILL)
-        if arguments.kill_at_boundary == 'adoption_member':
+        if arguments.kill_at_boundary in ('attempt_checkpoint', 'accepted_checkpoint'):
+            original_save = selected.save_image
+            state = 'attempting' if arguments.kill_at_boundary == 'attempt_checkpoint' else 'accepted'
+            def barrier_checkpoint():
+                original_save()
+                if selected.submission_state == state:
+                    kill_at_boundary(system_id=selected.process_id, submission_state=state)
+            selected.save_image = barrier_checkpoint
+        elif arguments.kill_at_boundary == 'adoption_member':
             from nexus import submission_recovery
             original_publish = submission_recovery._publish_image
             def barrier_member_publish(sim):
@@ -168,7 +182,8 @@ def main():
                 if arguments.kill_at_boundary == 'sim_image_write':
                     is_target = (isinstance(obj, dict)
                                  and {'identifier', 'timestamps', 'submitted', 'process_id'} <= obj.keys()
-                                 and Path(stream.name).resolve() == (Path(selected.imlocdir)/selected.sim_image).resolve())
+                                 and obj['identifier'] == selected.identifier
+                                 and Path(stream.name).resolve().parent == Path(selected.imlocdir).resolve())
                 if is_target:
                     stream = PartialPickleWriter(stream)
                 return original_dump(obj, stream, *args, **kwargs)

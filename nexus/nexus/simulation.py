@@ -68,9 +68,11 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import stat
 import sys
 import tempfile
 import traceback
+import uuid
 from collections.abc import Collection, Mapping
 from copy import deepcopy
 from datetime import datetime
@@ -93,6 +95,32 @@ if TYPE_CHECKING:
     from .qmcpack_analyzer import QmcpackAnalysisRequest
 
 type StrPath = str
+
+
+def save_simulation_image(image, imagefile):
+    """Publish a complete pickle without truncating the previous checkpoint."""
+    target = Path(imagefile)
+    if target.is_symlink():
+        target = target.resolve()
+    mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else None
+    temporary = None
+    try:
+        while temporary is None:
+            candidate = target.with_name('.nexus-image-' + uuid.uuid4().hex + '.tmp')
+            try:
+                # Exclusive creation retains ordinary open() umask semantics.
+                with candidate.open('xb'):
+                    pass
+            except FileExistsError:
+                continue
+            temporary = candidate
+        save(image, temporary)
+        if mode is not None:
+            temporary.chmod(mode)
+        os.replace(temporary, target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 class SimulationInput(NexusCore):
@@ -240,6 +268,7 @@ class Simulation(NexusCore):
         'identifier',
         'path',
         'process_id',
+        'submission_state',
         # Properties of the executable
         'app_name',
         'app_props',
@@ -434,6 +463,7 @@ class Simulation(NexusCore):
         self.force_write    = force_write
         self.loaded         = False
         self.process_id     = None
+        self.submission_state = None # Legacy/unknown until registered for batch submission.
 
         if infile is None:
             self.infile  = self.identifier + self.infile_extension
@@ -605,6 +635,7 @@ class Simulation(NexusCore):
 
 
     def reset_indicators(self):
+        self.submission_state = None
         # Explicit reset starts a new execution; old receipts are history.
         if getattr(self,'job',None) is not None and self.job.batch_mode:
             for directory in {self.imlocdir,self.imremdir}:
@@ -1025,7 +1056,7 @@ class Simulation(NexusCore):
         imagefile = os.path.join(self.imlocdir, self.sim_image)
         sim_image = {k: self[k] for k in Simulation.save_fields}
         sim_image["timestamps"] = dict(sim_image["timestamps"])
-        save(sim_image, imagefile)
+        save_simulation_image(sim_image, imagefile)
     #end def save_image
 
 
@@ -1043,7 +1074,10 @@ class Simulation(NexusCore):
             # into an object that does not already define these controls.
             if key in ('block','block_subcascade') and key in self:
                 continue
-            if key == "timestamps":
+            if key == 'submission_state':
+                # Older dict and object images predate submission checkpoints.
+                self[key] = sim_img.get(key)
+            elif key == "timestamps":
                 if key in sim_img:
                     self[key] = obj(sim_img[key])
                 else:
@@ -1214,6 +1248,11 @@ class Simulation(NexusCore):
                 n=3,
             )
             if not self.skip_submit:
+                if submission_recovery.checkpoints_enabled(self):
+                    submission_recovery.bind_checkpoint(self)
+                    self.submission_state = 'waiting'
+                    self.process_id = None
+                    self.job.system_id = None
                 if not self.job.local:
                     self.job.submit()
                 else:
@@ -1499,6 +1538,8 @@ class Simulation(NexusCore):
                               and not nexus_config.dynamic and not nexus_config.generate_only
                               and SimStage.submit in nexus_config.stages)
             if batch_recovery:
+                if not self.bundled:
+                    submission_recovery.bind_checkpoint(self)
                 # A member's external execution is owned by its bundle. Only
                 # actual submission owners can be reconciled or reentered.
                 if not self.bundled and not self.completed():

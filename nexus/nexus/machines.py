@@ -2220,6 +2220,9 @@ class Supercomputer(Machine):
             job.status = job.states.running
             process = obj()
             process.job = job
+            checkpoint = getattr(job, '_submission_checkpoint', None)
+            if checkpoint is not None:
+                checkpoint('attempting')
             output = self.execute_submission(command)
             pid = self.read_process_id(output)
             if pid is None:
@@ -2234,6 +2237,8 @@ class Supercomputer(Machine):
             #pid = 'fakepid_'+str(job.internal_id)
             job.system_id = pid
             self.processes[pid] = process
+            if checkpoint is not None:
+                checkpoint('accepted', pid)
         #end if
         self.leave()
     #end def submit_job

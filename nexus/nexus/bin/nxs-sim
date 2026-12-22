@@ -70,8 +70,8 @@ def find_nexus_modules() -> None:  # pragma: no cover
 find_nexus_modules()
 
 from nexus import nexus_version
-from nexus.developer import load, save
-from nexus.simulation import SimulationImage
+from nexus.developer import load
+from nexus.simulation import SimulationImage, save_simulation_image
 from nexus.submission_recovery import archive_receipts, clear_execution_times
 
 
@@ -199,6 +199,7 @@ class SimTool:
             sim = self.sims[i]
             spacing = max(map(len, inds)) + 1
             if not val and 'submitted' in inds:
+                sim['submission_state'] = None
                 for directory in {str(path.parent), sim.get('imremdir',str(path.parent))}:
                     archive_receipts(directory)
                 clear_execution_times(sim.get('timestamps',{}))
@@ -213,7 +214,7 @@ class SimTool:
                     self.vprint(f"  {ind + ':':<{spacing}} {sim[ind]} -> {val}")
 
                 sim[ind] = val
-            save(sim, path)
+            save_simulation_image(sim, path)
         self.vprint("Changes completed.")
     #end def set_indicators
 #end class SimTool

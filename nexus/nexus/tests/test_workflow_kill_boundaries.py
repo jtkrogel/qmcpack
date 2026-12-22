@@ -43,8 +43,7 @@ def finish_and_validate(root,manifest,drivers,copy=False):
 
 @pytest.mark.parametrize('boundary',[
     'input_write', 'input_image_write', 'analyzer_image_write',
-    pytest.param('sim_image_write', marks=pytest.mark.xfail(strict=True, raises=AssertionError,
-        reason='WF-BUG-001: interrupted serialization leaves an unreadable simulation image')),
+    'sim_image_write',
     'copy',
     'before_submit','analysis','analysis_committed','incorporation',
 ])
@@ -95,6 +94,8 @@ def test_repeated_kills_across_static_workflow_boundaries(tmp_path):
 @pytest.mark.parametrize('boundary',[
     'before_submit',
     'after_submit',
+    'attempt_checkpoint',
+    'accepted_checkpoint',
 ])
 def test_generic_slurm_submission_window_resumes(tmp_path,emulated_queue,boundary):
     manifest,spec=manifest_for(tmp_path,backend='generic_slurm')
@@ -107,7 +108,7 @@ def test_generic_slurm_submission_window_resumes(tmp_path,emulated_queue,boundar
         evidence=json.loads((tmp_path/'kill_boundary.json').read_text())
         require_precondition(evidence['boundary']==boundary, 'wrong SIGKILL boundary')
         before=emulated_queue('inspect')['jobs']
-        require_precondition(len(before)==(0 if boundary=='before_submit' else 1), 'unexpected scheduler acceptance state')
+        require_precondition(len(before)==(0 if boundary in ('before_submit','attempt_checkpoint') else 1), 'unexpected scheduler acceptance state')
         if before:require_precondition(evidence['system_id']==next(iter(before.values()))['id'], 'accepted scheduler identity mismatch')
         require_precondition(starts(tmp_path)==[], 'a held scheduler job unexpectedly started')
         spec.update(monitor=False,expect_complete=False)
