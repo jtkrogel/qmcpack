@@ -93,6 +93,8 @@ def charge_density_case(tmp_path, hdf5_density):
         consumer.depends(producer, 'charge_density')
         consumer.create_directories()
         consumer.get_dependencies()
+        consumer.got_dependencies = False
+        consumer.get_dependencies()
         target = Path(consumer.locdir)/consumer.input.control.outdir/'pwscf.save'/name
         assert target.is_symlink()
         assert target.resolve() == (saved/name).resolve()
@@ -220,7 +222,6 @@ def test_analyzer_selected_jastrow_passes_to_written_consumers(tmp_path):
         for key in expected:np.testing.assert_allclose(actual[key],expected[key],rtol=1e-8,atol=1e-10)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='WF-BUG-014: unquoted charge-density link commands fail for paths with spaces')
 @isolate_nexus_core
 def test_pwscf_charge_density_paths_with_spaces(tmp_path):
     configure(tmp_path)
@@ -238,3 +239,38 @@ def test_pwscf_charge_density_paths_with_spaces(tmp_path):
     assert target.resolve()==source.resolve()
     with h5py.File(target,'r') as received:
         np.testing.assert_array_equal(received['test_density'][...],[17.0,23.0])
+
+
+@isolate_nexus_core
+def test_pwscf_binary_density_paths_with_spaces(tmp_path):
+    charge_density_case(tmp_path / 'workflow with spaces', hdf5_density=False)
+
+
+@pytest.mark.parametrize('existing', ['file', 'different_link'])
+def test_pwscf_density_destination_conflict_preserves_existing_data(tmp_path, existing):
+    @isolate_nexus_core
+    def check(tmp_path):
+        configure(tmp_path)
+        create_pseudo_files(tmp_path, ['C.BFD.upf'])
+        producer = pwscf('scf', calculation='scf')
+        source = Path(producer.locdir) / producer.input.control.outdir / 'pwscf.save/charge-density.dat'
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b'producer density')
+        consumer = pwscf('nscf', calculation='nscf', sync_from_scf=False)
+        consumer.depends(producer, 'charge_density')
+        consumer.create_directories()
+        target = Path(consumer.locdir) / consumer.input.control.outdir / 'pwscf.save/charge-density.dat'
+        target.parent.mkdir(parents=True)
+        if existing == 'file':
+            target.write_bytes(b'existing user density')
+        else:
+            unrelated = tmp_path / 'unrelated-density.dat'
+            unrelated.write_bytes(b'existing user density')
+            target.symlink_to(unrelated)
+        directory = Path.cwd()
+        with pytest.raises(FileExistsError):
+            consumer.get_dependencies()
+        assert Path.cwd() == directory
+        assert target.read_bytes() == b'existing user density'
+        assert target.is_symlink() == (existing == 'different_link')
+    check(tmp_path)
