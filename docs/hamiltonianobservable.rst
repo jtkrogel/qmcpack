@@ -2788,6 +2788,17 @@ Without a new mode, ``normalized=no`` selects numerical replacement;
 imposes an independent scale. Periodic measurements use the full cell;
 deprecated scale cropping emits a warning and resolves to ``scale=1``.
 
+Batched 1RDM and wavefunction optimization
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The batched wavefunction optimization driver ignores global and local estimator
+input, with warnings when it is supplied. Its VMC sampling engine uses the main
+LocalEnergy estimator only. In particular, it does not construct, normalize or
+accumulate a requested 1RDM. Hamiltonian component columns written by that main
+energy estimator are retained. Use a subsequent production VMC/DMC section for
+1RDM measurements. The exclusion follows the driver phase; an optimizable or
+explicitly rotated SPO remains a valid measurement basis in production.
+
 Batched 1RDM open boundaries
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

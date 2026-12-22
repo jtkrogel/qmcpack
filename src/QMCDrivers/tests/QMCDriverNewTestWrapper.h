@@ -31,6 +31,9 @@ class QMCDriverNewTestWrapper : public QMCDriverNew
 {
 public:
   using Base = QMCDriverNew;
+  static EstimatorManagerNew& estimatorManager(QMCDriverNew& driver) { return *driver.estimator_manager_; }
+  static std::size_t crowdCount(const QMCDriverNew& driver) { return driver.crowds_.size(); }
+
   QMCDriverNewTestWrapper(const ProjectData& test_project,
                           QMCDriverInput&& input,
                           WalkerConfigurations& wc,
