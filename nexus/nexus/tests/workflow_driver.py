@@ -197,15 +197,22 @@ def main():
                 return original_dump(obj, stream, *args, **kwargs)
             pickle.dump = barrier_dump
         elif arguments.kill_at_boundary == 'copy':
-            original_sendfile = os.sendfile
+            import shutil
+            original_copy2 = shutil.copy2
             asset = Path(manifest['nodes'][0]['asset']).resolve()
-            def barrier_sendfile(output_fd, input_fd, offset, count):
-                source = Path('/proc/self/fd', str(input_fd)).resolve()
+            def barrier_copy2(src, dst, *args, **kwargs):
+                source = Path(src).resolve()
                 if source == asset:
-                    written = original_sendfile(output_fd, input_fd, offset, min(count, 128))
-                    kill_at_boundary(source=str(source), destination=str(Path('/proc/self/fd', str(output_fd)).resolve()), bytes_written=written, total_bytes=asset.stat().st_size)
-                return original_sendfile(output_fd, input_fd, offset, count)
-            os.sendfile = barrier_sendfile
+                    destination = Path(dst)
+                    if destination.is_dir():
+                        destination /= source.name
+                    with source.open('rb') as incoming, destination.open('wb') as outgoing:
+                        written = outgoing.write(incoming.read(128))
+                        outgoing.flush()
+                        kill_at_boundary(source=str(source), destination=str(destination.resolve()),
+                                         bytes_written=written, total_bytes=source.stat().st_size)
+                return original_copy2(src, dst, *args, **kwargs)
+            shutil.copy2 = barrier_copy2
         elif arguments.kill_at_boundary in ('before_submit', 'after_submit'):
             original_submit = machine.submit_job
             def barrier_submit(request):
@@ -255,7 +262,7 @@ def main():
                      'analyzed': sim.analyzed, 'process_id': sim.process_id}
               for name, sim in simulations.items()}
     (root/'driver_result.json').write_text(json.dumps(report))
-    if manifest.get('expect_complete', True) and not all(item['completed'] for item in report.values()):
+    if manifest.get('expect_complete', not nexus_config.generate_only) and not all(item['completed'] for item in report.values()):
         raise SystemExit(1)
 
 

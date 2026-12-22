@@ -10,6 +10,7 @@ import sys
 import pytest
 
 from nexus.nexus_base import SimStage, nexus_config
+from . import isolate_nexus_core
 from .test_workflow_dags import make_sim, read_starts, run_project, workflow_context
 from .test_workflow_recovery import require_precondition, start_driver, starts, stop_owned_processes
 
@@ -45,12 +46,22 @@ def test_postsub_command_does_not_change_application_arguments(workflow_context,
     assert read_starts(workflow_context) == Counter(A=1)
 
 
-@pytest.mark.skip(reason='WF-BUG-024 excluded by user; outcomes remain subclass-owned')
 @pytest.mark.parametrize('direct', [False, True])
-def test_nonzero_launch_status_cannot_be_reported_success(workflow_context, monkeypatch, direct):
+@pytest.mark.parametrize('accept_result', [False, True])
+def test_nonzero_launch_status_preserves_subclass_outcome(workflow_context, monkeypatch, direct, accept_result):
+    from nexus.machines import job
+    from .workflow_support import WorkflowInput, WorkflowSimulation
+    class OutcomeSimulation(WorkflowSimulation):
+        def check_sim_status(self):
+            super().check_sim_status()
+            if self.finished and not accept_result:
+                self.failed = True
     context = workflow_context
-    a = make_sim(context, 'A', 5)
+    a = OutcomeSimulation(identifier='A', path='A',
+                          job=job(machine=context.machine.name, cores=1, serial=True),
+                          input=WorkflowInput('A', 5, context.event_log))
     a.job.local = direct
+    b = make_sim(context, 'B', 3, [(a, 'value', 'artifact')]); b.job.local = direct
     wrapper = context.root/'fails_after_valid_output.py'
     wrapper.write_text('import subprocess,sys\n'
                        'subprocess.run([sys.executable,*sys.argv[1:]],check=True)\n'
@@ -67,7 +78,8 @@ def test_nonzero_launch_status_cannot_be_reported_success(workflow_context, monk
             communicate = process.communicate
             def communicate_and_record(*args, **kwargs):
                 result = communicate(*args, **kwargs)
-                observed.append(process.returncode)
+                if str(wrapper) in process.args:
+                    observed.append(process.returncode)
                 return result
             process.communicate = communicate_and_record
             return process
@@ -78,16 +90,20 @@ def test_nonzero_launch_status_cannot_be_reported_success(workflow_context, monk
             observed.append(os.waitstatus_to_exitcode(status))
             return determine(status)
         a.job.determine_end_status = record_status
-    run_project(context, [a])
+    run_project(context, [a, b])
     require_precondition(observed == [42], 'actual child return code was not observed')
     require_precondition(json.loads(a.result_path().read_text())['value'] == 5,
                          'controlled application must leave complete-looking valid output')
-    assert a.failed, 'A nonzero application launch was reported as successful'
+    assert a.failed == (not accept_result)
+    assert a.completed() == accept_result
     assert a.finished
-    assert read_starts(context) == Counter(A=1)
+    assert read_starts(context) == (Counter(A=1, B=1) if accept_result else Counter(A=1))
+    if accept_result:
+        assert json.loads(b.result_path().read_text())['value'] == 13
+    else:
+        assert not b.result_path().exists() and not b.submitted
 
 
-@pytest.mark.skip(reason='WF-BUG-022 setup-alone contract unresolved; generate-only deferral already exists')
 def test_setup_only_chain_does_not_require_completed_producer(workflow_context):
     a = make_sim(workflow_context, 'A', 5)
     b = make_sim(workflow_context, 'B', 3, [(a, 'value', 'artifact')])
@@ -176,3 +192,93 @@ def test_public_generate_only_prepares_runtime_dependency_chain(workflow_context
     assert all((Path(sim.locdir)/sim.infile).is_file() for sim in (a, b))
     assert not context.event_log.exists()
     assert not context.machine.waiting and not context.machine.processes
+
+
+@pytest.mark.parametrize('stage_spelling', ['string', 'flag'])
+def test_public_setup_without_generation_can_execute_in_the_same_interpreter(workflow_context, monkeypatch, stage_spelling):
+    from nexus import settings, run_project as public_run_project
+    context = workflow_context
+    monkeypatch.chdir(context.root)
+    settings(machine=context.machine.name, local_directory=str(context.root),
+             remote_directory=str(context.root), command_line=False, quiet=True,
+             stages='setup' if stage_spelling == 'string' else SimStage.setup,
+             generate_only=False, sleep=0.005, timeout=5)
+    selected = nexus_config.stages
+    a = make_sim(context, 'A', 5)
+    b = make_sim(context, 'B', 3, [(a, 'value', 'artifact')])
+    get_result = a.get_result
+    def ready_result(*args, **kwargs):
+        assert a.finished and a.analyzed, 'Preparation fetched a result before its producer ran'
+        return get_result(*args, **kwargs)
+    monkeypatch.setattr(a, 'get_result', ready_result)
+    public_run_project()
+    assert nexus_config.stages == selected and not nexus_config.generate_only
+    assert all(sim.setup and not sim.failed and not sim.submitted for sim in (a, b))
+    assert not context.event_log.exists()
+    assert all(sim.sent_files == (stage_spelling == 'flag') for sim in (a, b))
+    assert getattr(b, '_dependencies_deferred', False)
+    nexus_config.stages = SimStage.all
+    public_run_project()
+    assert all(sim.completed() and not sim.failed for sim in (a, b))
+    assert read_starts(context) == Counter(A=1, B=1)
+    assert json.loads(b.result_path().read_text())['value'] == 13
+    assert not getattr(b, '_dependencies_deferred', False)
+
+
+@pytest.mark.parametrize('load_images', [False, True])
+def test_one_manager_can_prepare_then_execute_its_existing_graph(workflow_context, load_images):
+    context = workflow_context
+    a = make_sim(context, 'A', 5)
+    b = make_sim(context, 'B', 3, [(a, 'value', 'artifact')])
+    nexus_config.load_images = load_images
+    nexus_config.stages = SimStage.setup
+    manager = run_project(context, [a, b])
+    assert not manager.progressing_cascades and not context.event_log.exists()
+    nexus_config.stages = SimStage.all
+    manager.run_project()
+    assert all(sim.completed() and not sim.failed for sim in (a, b))
+    assert read_starts(context) == Counter(A=1, B=1)
+    assert json.loads(b.result_path().read_text())['value'] == 13
+
+
+@pytest.mark.parametrize('producer_complete', [False, True])
+def test_setup_real_pwscf_uses_available_structure_and_defers_unavailable_structure(workflow_context, monkeypatch, producer_complete):
+    @isolate_nexus_core
+    def check():
+        import shutil
+        import numpy as np
+        from nexus.machines import job
+        from nexus.pwscf import Pwscf
+        from nexus.pwscf_input import PwscfInput
+        from . import create_pseudo_files
+        context = workflow_context
+        fixture = Path(__file__).with_name('historical_workflow_files')/'pwscf_analyzers/pre_package'
+        shutil.copytree(fixture, context.root, dirs_exist_ok=True)
+        nexus_config.runs = ''; nexus_config.results = 'results'
+        create_pseudo_files(context.root, ['C.BFD.upf'])
+        initial = PwscfInput(context.root/'relax/relax.in')
+        system = initial.return_system(C=4)
+        a = Pwscf(identifier='relax', path='relax', input=initial, system=system,
+                  job=job(machine=context.machine.name, cores=1, serial=True))
+        b_input = PwscfInput(context.root/'relax/relax.in'); b_input.control.calculation = 'scf'
+        b = Pwscf(identifier='scf', path='scf', input=b_input, system=system.copy(),
+                  job=job(machine=context.machine.name, cores=1, serial=True), dependencies=(a, 'structure'))
+        if producer_complete:
+            a.setup = a.sent_files = a.submitted = a.finished = a.got_output = a.analyzed = True
+        else:
+            monkeypatch.setattr(a, 'get_result', lambda *args: pytest.fail('Read an unavailable structure'))
+        nexus_config.stages = SimStage.setup
+        manager = run_project(context, [a, b])
+        assert not manager.progressing_cascades
+        assert b.setup and b.sent_files and not b.submitted and not b.failed
+        written = PwscfInput(Path(b.locdir)/b.infile).return_structure(); written.change_units('B')
+        if producer_complete:
+            expected = json.loads((fixture/'provenance.json').read_text())['expected']
+            np.testing.assert_allclose(written.axes, expected['axes_bohr'], atol=1e-7)
+            difference = (written.pos-np.asarray(expected['pos_bohr'])).dot(np.linalg.inv(written.axes))
+            np.testing.assert_allclose(difference-np.rint(difference), 0, atol=1e-7)
+        else:
+            assert getattr(b, '_dependencies_deferred', False)
+        assert not context.machine.waiting and not context.machine.processes
+
+    check()

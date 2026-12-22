@@ -962,12 +962,17 @@ class Simulation(NexusCore):
 
 
     def get_dependencies(self):
-        if nexus_config.generate_only or self.finished:
+        unavailable = nexus_config.preparation_only and any(
+            name != 'other' and (not dep.sim.finished or not dep.sim.analyzed or dep.sim.failed)
+            for dep in self.dependencies.values() for name in dep.result_names)
+        if nexus_config.generate_only or self.finished or unavailable:
             for dep in self.dependencies.values():
                 for result_name in dep.result_names:
                     dep.results[result_name] = result_name
                 #end for
             #end for
+            if not self.finished:
+                self._dependencies_deferred = True
         else:
             for dep in self.dependencies.values():
                 sim = dep.sim
@@ -989,7 +994,7 @@ class Simulation(NexusCore):
                     #end if
                 #end for
             #end for
-            if not self.got_dependencies:
+            if not self.got_dependencies or getattr(self, '_dependencies_deferred', False):
                 real_results = any(name != 'other' for dep in self.ordered_dependencies
                                    for name in dep.results)
                 unstarted = not self.submitted or self.job.status == self.job.states.waiting
@@ -1017,6 +1022,7 @@ class Simulation(NexusCore):
                         #end if
                     #end for
                 #end for
+                self.__dict__.pop('_dependencies_deferred', None)
             #end if
         #end if
         if self.renew_app_command:
@@ -1251,6 +1257,8 @@ class Simulation(NexusCore):
 
 
     def submit(self):
+        if nexus_config.generate_only:
+            return
         if not self.submitted:
             if self.skip_submit and not self.bundled:
                 self.block_dependents(block_self=True)
@@ -1290,6 +1298,8 @@ class Simulation(NexusCore):
 
 
     def update_process_id(self):
+        if nexus_config.generate_only:
+            return
         if self.process_id is None and self.job.system_id is not None:
             self.process_id = self.job.system_id
             self.save_image()
@@ -1298,15 +1308,15 @@ class Simulation(NexusCore):
 
 
     def check_status(self):
+        if nexus_config.generate_only:
+            return
         self.pre_check_status()
         newly_exited_queue = False
         if self.job.finished:
             newly_exited_queue = 'exited_queue' not in self.timestamps
             self.record_timestamp('exited_queue')
         #end if
-        if nexus_config.generate_only:
-            self.finished = self.job.finished
-        elif self.job.finished:
+        if self.job.finished:
             should_check = True
             if self.outfile is not None:
                 outfile = os.path.join(self.locdir,self.outfile)
@@ -1351,6 +1361,8 @@ class Simulation(NexusCore):
 
 
     def get_output(self):
+        if nexus_config.generate_only:
+            return
         if not os.path.exists(self.resdir):
             os.makedirs(self.resdir)
         #end if
@@ -1409,6 +1421,8 @@ class Simulation(NexusCore):
 
 
     def analyze(self):
+        if nexus_config.generate_only:
+            return
         if not os.path.exists(self.imresdir):
             os.makedirs(self.imresdir)
         #end if
@@ -1452,7 +1466,12 @@ class Simulation(NexusCore):
             self.subcascade_finished = True
             return True
         #end if
-        finished = self.finished or self.block
+        stages = nexus_config.effective_stages
+        if nexus_config.preparation_only:
+            finished = ((SimStage.write_input not in stages or self.setup)
+                        and (SimStage.send_files not in stages or self.sent_files)) or self.block
+        else:
+            finished = self.finished or self.block
         if not self.block and not self.block_subcascade and not self.failed:
             for sim in self.dependents.values():
                 finished &= sim.check_subcascade(inactive_simids)
@@ -1475,6 +1494,7 @@ class Simulation(NexusCore):
 
 
     def progress(self,dependency_id=None):
+        stages = nexus_config.effective_stages
         if submission_recovery.submission_blocked(self):
             return
         if dependency_id is not None:
@@ -1485,14 +1505,14 @@ class Simulation(NexusCore):
 
         if self.block or self.failed:
             if self.force_write:
-                if not self.got_dependencies:
+                if not self.got_dependencies or getattr(self, '_dependencies_deferred', False):
                     self.get_dependencies()
 
-                if SimStage.write_input in nexus_config.stages:
+                if SimStage.write_input in stages:
                     # Wouldn't this fail if the directories haven't been created?
                     self.write_inputs()
 
-                if not self.sent_files and SimStage.send_files in nexus_config.stages:
+                if not self.sent_files and SimStage.send_files in stages:
                     self.send_files()
             return
 
@@ -1500,28 +1520,28 @@ class Simulation(NexusCore):
         if not self.created_directories:
             self.create_directories()
 
-        if not self.got_dependencies:
+        if not self.got_dependencies or getattr(self, '_dependencies_deferred', False):
             self.get_dependencies()
 
         if (
             not self.setup
-            and SimStage.write_input in nexus_config.stages
+            and SimStage.write_input in stages
             ):
             self.write_inputs()
 
         if (
             not self.sent_files
-            and SimStage.send_files in nexus_config.stages
+            and SimStage.send_files in stages
             ):
             self.send_files()
 
         if (
             not self.finished
-            and SimStage.submit in nexus_config.stages
+            and SimStage.submit in stages
             ):
             self.submit()
 
-        if nexus_config.dependent_modes in nexus_config.stages:
+        if nexus_config.dependent_modes in stages:
             progress_post = self.finished
             progress = self.finished and self.analyzed
         else:
@@ -1530,13 +1550,13 @@ class Simulation(NexusCore):
         if progress_post:
             if (
                 not self.got_output
-                and SimStage.get_output in nexus_config.stages
+                and SimStage.get_output in stages
                 ):
                 self.get_output()
 
             if (
                 not self.analyzed
-                and SimStage.analyze in nexus_config.stages
+                and SimStage.analyze in stages
                 ):
                 self.analyze()
 
@@ -1565,7 +1585,7 @@ class Simulation(NexusCore):
                     self.job.system_id = self.process_id
             else:
                 # continue from interruption
-                if self.submitted and not self.finished:
+                if self.submitted and not self.finished and not nexus_config.preparation_only:
                     if nexus_config.dynamic:
                         machine = get_machine(Job.machine)
                         if isinstance(machine,Workstation):
@@ -1679,6 +1699,8 @@ class Simulation(NexusCore):
                 out,err = process.communicate()
         #end if
         self.leave()
+        if nexus_config.generate_only:
+            return
         self.submitted = True
         self.record_timestamp('submitted')
         if self.job is not None:

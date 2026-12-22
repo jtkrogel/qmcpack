@@ -1,0 +1,11 @@
+{
+  "python": "3.14.7 (main, Sep 24 2026, 17:58:18) [Clang 22.1.3 ]",
+  "numpy": "2.3.2",
+  "files": {
+    "protocol4.p": "5ef147ba4a46110f2128af61570ef477df50804ba24a09e99300f7833fe75599",
+    "protocol5.p": "7746dcbbf3bd06ae6ee01df55fc43454a0e191589674834992bf6b7e2288c822"
+  },
+  "generator_sha256": "fdc32931fff3bd7260adcf13a8708733e26864d2902357aa7782adc7a532996d",
+  "scientific_executable_invoked": false,
+  "pickle_bytes_rewritten": false
+}

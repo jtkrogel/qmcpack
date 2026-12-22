@@ -112,7 +112,7 @@ class ProjectManager(NexusCore):
             #end if
         #end if
         self.nxs_print('\nStarting runs:\n'+30*'~',n=1)
-        if nexus_config.dependent_modes in nexus_config.stages:
+        if nexus_config.dependent_modes in nexus_config.effective_stages:
             if nexus_config.monitor:
                 ipoll = 0
                 while len(self.progressing_cascades)>0:
@@ -167,6 +167,9 @@ class ProjectManager(NexusCore):
         if nexus_config.load_images:
             self.load_cascades()
         else:
+            # Reusing a manager for another stage starts from its graph roots,
+            # just as load_cascades does, without copying simulation objects.
+            self.progressing_cascades = self.cascades.copy()
             self.nxs_print('Cascades',n=1)
         #end if
         for cid, root in list(self.progressing_cascades.items()):

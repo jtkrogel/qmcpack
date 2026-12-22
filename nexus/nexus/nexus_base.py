@@ -281,6 +281,15 @@ class NexusConfig:
     def __init__(self):
         self.restore_defaults()
 
+    @property
+    def effective_stages(self) -> SimStage:
+        """Generation prepares files without simulating execution completion."""
+        return self.stages & SimStage.setup if self.generate_only else self.stages
+
+    @property
+    def preparation_only(self) -> bool:
+        return not self.effective_stages & (SimStage.submit | SimStage.get_output | SimStage.analyze)
+
     def restore_defaults(self) -> None:
         """Restore all config variables to their default values."""
         self.status_only      = False
@@ -331,14 +340,22 @@ nexus_config = NexusConfig()
 nexus_modules = [mod.stem for mod in Path(__file__).parent.iterdir() if mod.suffix == ".py"]
 
 class NexusUnpickler(pickle.Unpickler):
-    """This class is designed for backwards compatibility with pickles generated
-    before Nexus was packaged (PR #5700, December 20, 2025).
-    It shouldn't touch anything but old Nexus pickles.
-    """
+    """Resolve known historical Nexus and NumPy pickle references."""
     def find_class(self, module, name):
         try:
             return super().find_class(module, name)
-        except (ImportError, AttributeError):
+        except (ImportError, AttributeError) as error:
+            # NumPy 2 moved these pickle constructors under numpy._core.
+            # NumPy 1.26.0 has their original locations, but no _core shim.
+            numpy_aliases = {
+                ('numpy._core.numeric', '_frombuffer'): 'numpy.core.numeric',
+                ('numpy._core.multiarray', '_reconstruct'): 'numpy.core.multiarray',
+                ('numpy._core.multiarray', 'scalar'): 'numpy.core.multiarray',
+            }
+            alias = numpy_aliases.get((module, name))
+            if (alias is not None and isinstance(error, ModuleNotFoundError)
+                    and error.name in ('numpy._core', module)):
+                return super().find_class(alias, name)
             # Only failed global-reference resolution uses legacy aliases.
             # Valid current and user-defined classes keep normal pickle rules.
             pass

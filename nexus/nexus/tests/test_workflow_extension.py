@@ -85,7 +85,6 @@ def test_extend_and_reorder_static_script(tmp_path, first_phase):
         stop_owned_processes(tmp_path, drivers)
 
 
-@pytest.mark.skip(reason='WF-BUG-005 excluded by user from this effort')
 def test_generate_only_then_execute_unchanged_script(tmp_path):
     manifest = tmp_path/'manifest.json'
     manifest.write_text(json.dumps({'generate_only': True, 'nodes': initial_nodes()}))
