@@ -39,9 +39,7 @@ def test_cycles_are_rejected_before_progress(workflow_context, shape):
 
 @pytest.mark.parametrize('call_style', [
     'no_arguments',
-    *[pytest.param(style, marks=pytest.mark.xfail(strict=True, raises=AssertionError,
-        reason='WF-BUG-007: explicit public run_project arguments must warn and include all created simulations'))
-      for style in ('subset_list', 'subset_positional', 'all_list', 'all_positional')],
+    'subset_list', 'subset_positional', 'all_list', 'all_positional', 'empty_list',
 ])
 def test_public_run_project_uses_all_created_simulations(workflow_context, call_style):
     import warnings
@@ -49,7 +47,7 @@ def test_public_run_project_uses_all_created_simulations(workflow_context, call_
     a = make_sim(workflow_context, 'A', 2)
     b = make_sim(workflow_context, 'B', 3, [(a, 'value', 'artifact')])
     independent = make_sim(workflow_context, 'independent', 11)
-    arguments = {'no_arguments': (), 'subset_list': ([b],),
+    arguments = {'no_arguments': (), 'empty_list': ([],), 'subset_list': ([b],),
                  'subset_positional': (b,), 'all_list': ([a, b, independent],),
                  'all_positional': (a, b, independent)}[call_style]
     with warnings.catch_warnings(record=True) as recorded:
