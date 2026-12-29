@@ -1,8 +1,14 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-// Copyright (c) 2026 QMCPACK developers.
+//
+// Copyright (c) 2023 QMCPACK developers.
+//
+// File developed by: Raymond Clay, rclay@sandia.gov, Sandia National Laboratories
+//
+// File created by: Raymond Clay, rclay@sandia.gov, Sandia National Laboratories
 //////////////////////////////////////////////////////////////////////////////////////
+
 #ifndef QMCPLUSPLUS_MAGNETIZATION_DENSITY_H
 #define QMCPLUSPLUS_MAGNETIZATION_DENSITY_H
 
@@ -39,7 +45,7 @@ public:
                   const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecReal>& rng) override;
   void collect(const RefVector<OperatorEstBase>& estimators) override;
-  size_t getFullDataSize() const override { return npoints_ * DIM; }
+  size_t getFullDataSize() const override { return geometry_.parameters().npoints * DIM; }
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override;
   void registerOperatorEstimator(hdf_archive& file) override;
 
@@ -77,9 +83,6 @@ private:
   Integrator integrator_;
   Lattice lattice_;
   RectilinearGrid geometry_;
-  Position rcorner_, center_;
-  TinyVector<int, DIM> grid_, gdims_;
-  size_t npoints_;
   int nsamples_;
   std::vector<Real> spin_nodes_, spin_displacements_;
   std::vector<Position> position_displacements_;

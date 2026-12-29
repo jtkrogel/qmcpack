@@ -174,6 +174,9 @@ private:
    */
   void reset();
 
+  /// Open and, on continuation, resume the scalar and operator histories on rank zero.
+  void openOutputFiles(const std::string& root_name, bool append);
+
   /** add an Estimator
    * @param[in]    estimator New Estimator
    * @return       index of newestimator
@@ -214,6 +217,8 @@ private:
    *  separately is the correct memory use vs. mpi message balance.
    */
   void reduceOperatorEstimators();
+  /// Reduce exact integral counters. Return false on rank zero when their sum overflows.
+  bool reduceOperatorCounters(OperatorEstBase& estimator);
   /** Write OperatorEstimator data to *.stat.h5
    *
    *  Note that OperatorEstimator owns its own observable_helpers

@@ -57,6 +57,7 @@ public:
    * @param band_index_map band index map
    * @param multi_bsplines the spline object being worked on
    * @param dist_comm distributed spline communicator
+   * @param construction source metrics and per-band construction status
    */
   void initialize_spline_pio_gather(const int spin,
                                     const BandInfoGroup& bandgroup,
@@ -64,7 +65,7 @@ public:
                                     const aligned_vector<int>& band_index_map,
                                     MultiBsplineBase<ST>& multi_splines,
                                     Communicate& dist_comm,
-                                    SplineConstructionData* construction = nullptr) const;
+                                    SplineConstructionData& construction) const;
 };
 
 extern template class SplineSetReader<float>;

@@ -16,7 +16,6 @@
 
 #include "SplineSetReader.h"
 #include <filesystem>
-#include <map>
 #include "OneSplineOrbData.hpp"
 #include "Utilities/FairDivide.h"
 #include <Timer.h>
@@ -238,7 +237,7 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
       multi_splines.flush_zero(dist_comm.rank());
       Timer now;
       initialize_spline_pio_gather(spin, bandgroup, half_g, bspline->BandIndexMap, multi_splines, dist_comm,
-                                   &construction);
+                                   construction);
       app_log() << "  SplineSetReader initialize_spline_pio " << now.elapsed() << " sec" << std::endl;
     }
 
@@ -341,7 +340,7 @@ void SplineSetReader<ST>::initialize_spline_pio_gather(const int spin,
                                                        const aligned_vector<int>& band_index_map,
                                                        MultiBsplineBase<ST>& multi_splines,
                                                        Communicate& dist_comm,
-                                                       SplineConstructionData* construction) const
+                                                       SplineConstructionData& construction) const
 {
   const auto& block_offsets = multi_splines.getBlockOffsets();
   const size_t iblock       = dist_comm.rank();
@@ -365,29 +364,14 @@ void SplineSetReader<ST>::initialize_spline_pio_gather(const int spin,
   const std::vector<BandInfo>& cur_bands = bandgroup.myBands;
   if (band_group_comm.isGroupLeader())
   {
-    std::vector<std::size_t> retained_indices;
-    std::vector<std::array<int,3>> retained_vectors;
-    std::map<int,std::unique_ptr<FourierOrbitalMetric>> metrics;
-    if (construction)
-    {
-      const FourierMeshBounds bounds({mybuilder->MeshSize[0],mybuilder->MeshSize[1],mybuilder->MeshSize[2]});
-      for (std::size_t i = 0; i < mybuilder->Gvecs[0].size(); ++i)
-      {
-        const auto& g = mybuilder->Gvecs[0][i];
-        if (bounds.contains(g))
-        {
-          retained_indices.push_back(i);
-          retained_vectors.push_back({g[0],g[1],g[2]});
-        }
-      }
-    }
-    struct RetainedCoefficients
-    {
-      const Vector<std::complex<double>>& coefficients;
-      const std::vector<std::size_t>& indices;
-      std::size_t size() const { return indices.size(); }
-      std::complex<double> operator[](std::size_t i) const { return coefficients[indices[i]]; }
-    };
+#ifdef QMC_COMPLEX
+    constexpr bool square_periodic = false;
+#else
+    constexpr bool square_periodic = true;
+#endif
+    const CubicSplineSpectrum interpolation{{mybuilder->MeshSize[0], mybuilder->MeshSize[1], mybuilder->MeshSize[2]},
+                                           !use_duplex_splines_};
+    SplineBandMetrics metrics(mybuilder->Gvecs[0], interpolation, square_periodic);
     auto& group_leader_comm = band_group_comm.getInterGroupComm();
     hdf_archive h5f;
     h5f.open(mybuilder->H5FileName, H5F_ACC_RDONLY);
@@ -401,47 +385,10 @@ void SplineSetReader<ST>::initialize_spline_pio_gather(const int spin,
         try
         {
           readOneOrbitalCoefs(psi_g_path(ti, spin, cur_band.BandIndex), h5f, cG);
-          FourierOrbitalNorms moments{0,std::nullopt};
-          if (construction)
-          {
-            // Periodic-part norms are independent of twist. Non-TRIM real
-            // bands also share the same zero square moment; retain one metric
-            // instead of allocating full G-vector maps for every folded k.
-            int metric_key = ti;
-#ifdef QMC_COMPLEX
-            metric_key = 0;
-#else
-            if (use_duplex_splines_)
-            {
-              bool self_conjugate = true;
-              for (int d = 0; d < 3; ++d)
-              {
-                const double k = mybuilder->primcell_kpoints[ti][d];
-                self_conjugate = self_conjugate && std::abs(2*k-std::round(2*k)) <= 1e-10;
-              }
-              if (!self_conjugate) metric_key = -1;
-            }
-#endif
-            auto found = metrics.find(metric_key);
-            if (found == metrics.end())
-            {
-              const auto& k = mybuilder->primcell_kpoints[ti];
-#ifdef QMC_COMPLEX
-              constexpr bool square_periodic = false;
-#else
-              constexpr bool square_periodic = true;
-#endif
-              found = metrics.emplace(metric_key,std::make_unique<FourierOrbitalMetric>(retained_vectors,
-                  orbital_provenance::Position{k[0],k[1],k[2]},square_periodic,
-                  CubicSplineSpectrum{{mybuilder->MeshSize[0],mybuilder->MeshSize[1],mybuilder->MeshSize[2]},
-                                      !use_duplex_splines_})).first;
-            }
-            if (cG.size() != mybuilder->Gvecs[0].size())
-              throw std::runtime_error("Spline construction: coefficient and G-vector counts differ");
-            moments = found->second->evaluate(RetainedCoefficients{cG,retained_indices},mybuilder->TargetPtcl.isSpinor());
-          }
-          oneband.fft_spline(cG, mybuilder->Gvecs[0], mybuilder->primcell_kpoints[ti], rotate);
-          if (construction) construction->record(iorb,moments,oneband.getRotatePhase());
+          const auto& k = mybuilder->primcell_kpoints[ti];
+          const auto moments = metrics.evaluate(ti, {k[0], k[1], k[2]}, cG, mybuilder->TargetPtcl.isSpinor());
+          oneband.fft_spline(cG, mybuilder->Gvecs[0], k, rotate);
+          construction.record(iorb, moments, oneband.getRotatePhase());
           if (use_duplex_splines_)
           {
             spline_setter.setOneSpline(oneband.get_spline_r(), iorb * 2);
@@ -452,9 +399,8 @@ void SplineSetReader<ST>::initialize_spline_pio_gather(const int spin,
         }
         catch (const std::exception& error)
         {
-          if (!construction) throw;
-          construction->owners[iorb] = 1;
-          construction->errors[iorb] = 1;
+          construction.owners[iorb] = 1;
+          construction.errors[iorb] = 1;
           app_error() << "Spline construction: source band " << cur_band.BandIndex << " at k-point "
                       << ti << ": " << error.what() << std::endl;
         }

@@ -156,18 +156,6 @@ public:
     file.pop();
   }
 
-  /// Called with the instance group open by each operator's registration.
-  template<class INPUT>
-  void writeMetadata(hdf_archive& file, const INPUT& input) const
-  {
-    file.write(my_type_, "type");
-    file.write(my_name_, "name");
-    file.push("input", true);
-    input.writeHDF(file);
-    writeParticleContext(file);
-    file.pop();
-  }
-
   const Data& get_data() const { return data_; }
   Data& get_data() { return data_; }
 

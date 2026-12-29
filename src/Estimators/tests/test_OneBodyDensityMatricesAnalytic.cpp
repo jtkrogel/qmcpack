@@ -1237,14 +1237,15 @@ TEST_CASE("Density and momentum ratios prepare real multideterminant spin groups
         momentum.zero();
         momentum.accumulate({walker}, {particles}, {*psi}, {}, rng);
         momentum.normalize(1 / walker.Weight);
-        const size_t nk = momentum.kPoints.size();
+        const auto& kpoints = momentum.getGrid().cartesian;
+        const size_t nk = kpoints.size();
         for (size_t k = 0; k < nk; ++k)
         {
           for (int species = 0; species < 2; ++species)
           {
             double expected = 0;
             for (int particle = 2 * species; particle < 2 * species + 2; ++particle)
-              expected += std::real(std::polar(1.0, dot(momentum.kPoints[k],
+              expected += std::real(std::polar(1.0, dot(kpoints[k],
                   EstimatorKSpaceGrid::Position(particles.R[particle] - sampled))) * expected_ratios[particle]);
             CHECK(momentum.get_data()[species * nk + k] == Approx(expected).margin(tolerance));
           }

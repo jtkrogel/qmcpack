@@ -19,6 +19,16 @@
 namespace qmcplusplus
 {
 
+namespace
+{
+using Real = OperatorEstBase::Real;
+
+Real shellVolume(Real lower, Real upper)
+{
+  return (4.0 * M_PI / 3) * (upper - lower) * (upper * upper + upper * lower + lower * lower);
+}
+} // namespace
+
 PairCorrelationEstimator::ParticleLayout PairCorrelationEstimator::layout(const ParticleSet& particles)
 {
   ParticleLayout result;
@@ -319,8 +329,7 @@ void PairCorrelationEstimator::registerOperatorEstimator(hdf_archive& file)
   file.push(hdf_path(my_name_) / "output_metadata");
   std::vector<Real> shell_volumes(num_bins_);
   for (int bin = 0; bin < num_bins_; ++bin)
-    shell_volumes[bin] = (4 * M_PI / 3) * (edges[bin + 1] - edges[bin]) *
-        (edges[bin + 1] * edges[bin + 1] + edges[bin] * edges[bin + 1] + edges[bin] * edges[bin]);
+    shell_volumes[bin] = shellVolume(edges[bin], edges[bin + 1]);
   file.write(edges, "bin_edges");
   file.write(shell_volumes, "shell_volumes");
   file.write(delta_, "bin_width");
@@ -356,8 +365,7 @@ void PairCorrelationEstimator::set_norm_factor()
   {
     const Real lower = bin * delta_;
     const Real upper = bin == num_bins_ - 1 ? rmax_ : (bin + 1) * delta_;
-    const Real shell_volume = (4.0 * M_PI / 3) * (upper - lower) *
-        (upper * upper + upper * lower + lower * lower);
+    const Real shell_volume = shellVolume(lower, upper);
     if (!qmcplusplus::isfinite(shell_volume) || shell_volume <= 0)
       throw UniformCommunicateError("PairCorrelation: shell volume is not representable");
     for (std::size_t channel = 0; channel < pair_counts_.size(); ++channel)

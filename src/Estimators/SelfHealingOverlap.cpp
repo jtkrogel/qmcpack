@@ -1,8 +1,13 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-// Copyright (c) 2026 QMCPACK developers.
+//
+// Copyright (c) 2021 QMCPACK developers.
+//
+// File developed by: Jaron T. Krogel, krogeljt@ornl.gov, Oak Ridge National Laboratory
+//
 //////////////////////////////////////////////////////////////////////////////////////
+
 #include "SelfHealingOverlap.h"
 #include "TrialWaveFunction.h"
 #include "QMCWaveFunctions/Fermion/MultiSlaterDetBase.h"
@@ -16,7 +21,7 @@ namespace qmcplusplus
 SelfHealingOverlap::SelfHealingOverlap(SelfHealingOverlapInput&& input, const TrialWaveFunction& wavefunction,
                                        DataLocality locality)
     : OperatorEstBase(locality, input.get_name(), std::string(SelfHealingOverlapInput::type_tag)),
-      input_(std::move(input)), wf_type(msd_wf), use_param_deriv(input_.get_param_deriv())
+      input_(std::move(input)), use_param_deriv(input_.get_param_deriv())
 {
   if (locality != DataLocality::crowd)
     throw UniformCommunicateError("SelfHealingOverlap: only crowd accumulation is supported");

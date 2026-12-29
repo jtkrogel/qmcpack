@@ -5,10 +5,67 @@
 //////////////////////////////////////////////////////////////////////////////////////
 #ifndef QMCPLUSPLUS_SPLINE_ORBITAL_PROVENANCE_H
 #define QMCPLUSPLUS_SPLINE_ORBITAL_PROVENANCE_H
+#include "OhmmsPETE/TinyVector.h"
 #include "QMCWaveFunctions/FourierOrbitalNorms.h"
+#include <algorithm>
+#include <map>
 
 namespace qmcplusplus
 {
+/// Cache source metrics for the Fourier coefficients retained by the spline mesh.
+class SplineBandMetrics
+{
+public:
+  SplineBandMetrics(const std::vector<TinyVector<int, 3>>& vectors,
+                    CubicSplineSpectrum interpolation,
+                    bool square_periodic)
+      : source_size_(vectors.size()), interpolation_(interpolation), square_periodic_(square_periodic)
+  {
+    const FourierMeshBounds bounds(interpolation_.mesh);
+    for (std::size_t i = 0; i < vectors.size(); ++i)
+      if (bounds.contains(vectors[i]))
+      {
+        retained_indices_.push_back(i);
+        retained_vectors_.push_back({vectors[i][0], vectors[i][1], vectors[i][2]});
+      }
+  }
+
+  template<class Coefficients>
+  FourierOrbitalNorms evaluate(int twist_index,
+                               const orbital_provenance::Position& twist,
+                               const Coefficients& coefficients,
+                               bool spinor)
+  {
+    // Complex periodic-part norms are independent of twist. In real duplex
+    // splines, non-self-conjugate twists also share the same zero square moment.
+    int metric_key = square_periodic_ ? twist_index : 0;
+    if (square_periodic_ && !interpolation_.interpolate_bloch_function &&
+        !std::all_of(twist.begin(), twist.end(),
+                     [](double k) { return std::abs(2 * k - std::round(2 * k)) <= 1e-10; }))
+      metric_key = -1;
+    const auto metric = metrics_.try_emplace(metric_key, retained_vectors_, twist, square_periodic_, interpolation_);
+    if (coefficients.size() != source_size_)
+      throw std::runtime_error("Spline construction: coefficient and G-vector counts differ");
+
+    struct RetainedCoefficients
+    {
+      const Coefficients& coefficients;
+      const std::vector<std::size_t>& indices;
+      std::size_t size() const { return indices.size(); }
+      std::complex<double> operator[](std::size_t i) const { return coefficients[indices[i]]; }
+    };
+    return metric.first->second.evaluate(RetainedCoefficients{coefficients, retained_indices_}, spinor);
+  }
+
+private:
+  const std::size_t source_size_;
+  const CubicSplineSpectrum interpolation_;
+  const bool square_periodic_;
+  std::vector<std::size_t> retained_indices_;
+  std::vector<std::array<int, 3>> retained_vectors_;
+  std::map<int, FourierOrbitalMetric> metrics_;
+};
+
 struct SplineConstructionData
 {
   static constexpr int schema_version = 2;

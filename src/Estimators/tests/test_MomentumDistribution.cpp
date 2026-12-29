@@ -55,7 +55,7 @@ public:
     CHECK(md2.twist[0] == Approx(md.twist[0]));
     CHECK(md2.twist[1] == Approx(md.twist[1]));
     CHECK(md2.twist[2] == Approx(md.twist[2]));
-    CHECK(md2.kPoints.size() == md.kPoints.size());
+    CHECK(md2.getGrid().cartesian.size() == md.getGrid().cartesian.size());
     CHECK(md.data_ != md2.data_);
 
     MomentumDistribution md3(md, DataLocality::crowd);
@@ -95,7 +95,7 @@ TEST_CASE("MomentumDistribution::MomentumDistribution", "[estimators]")
   CHECK(md.twist[0] == Approx(0.0));
   CHECK(md.twist[1] == Approx(0.0));
   CHECK(md.twist[2] == Approx(0.0));
-  CHECK(md.kPoints.size() == 27);
+  CHECK(md.getGrid().cartesian.size() == 27);
 
   // make sure there is something in mds data
   using namespace testing;
@@ -379,7 +379,7 @@ TEST_CASE("MomentumDistribution Fourier occupations and species reconstruction",
     REQUIRE(file.create("momentum_analytic.h5"));
     file.push("parent", true);
     estimator.registerOperatorEstimator(file);
-    const auto nk = estimator.kPoints.size();
+    const auto nk = estimator.getGrid().cartesian.size();
     REQUIRE(nk > 64); // Multiple tiles, including a partial final tile.
     const double tolerance = std::is_same_v<RealType, float> ? 5e-6 : 2e-12;
     for (int block = 0; block < 2; ++block)
@@ -474,7 +474,7 @@ TEST_CASE("MomentumDistribution total retains individual spinor spins", "[estima
     walker.Weight = 1;
     estimator.accumulate({walker}, {particles}, {psi}, {}, rng);
     const double tolerance = std::is_same_v<RealType, float> ? 5e-6 : 2e-12;
-    for (size_t k = 0; k < estimator.kPoints.size(); ++k)
+    for (size_t k = 0; k < estimator.getGrid().cartesian.size(); ++k)
     {
       const auto n = estimator.getGrid().integers[k];
       double expected = 0;
@@ -778,7 +778,7 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
         CHECK(md.get_data()[k] == Approx(reference[k]).margin(tolerance));
     // Known plane-wave occupations also hold after translating the walker.
     if (family != "gaussian")
-      for (size_t k = 0; k < md.kPoints.size(); ++k)
+      for (size_t k = 0; k < md.getGrid().cartesian.size(); ++k)
       {
         const auto n = md.getGrid().integers[k];
         const bool zero = n[0] == 0 && n[1] == 0 && n[2] == 0;
@@ -799,7 +799,7 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
             (paired ? ((zero || negative_half) ? particles.groups() : 0.) :
              (half_cell ? ((zero || negative_half) ? 0.5*np : 0.) : expected_single));
         for (int species = 0; species < particles.groups(); ++species)
-          CHECK(md.get_data()[species * md.kPoints.size() + k] ==
+          CHECK(md.get_data()[species * md.getGrid().cartesian.size() + k] ==
                 Approx(expected / particles.groups()).margin(tolerance));
       }
   }

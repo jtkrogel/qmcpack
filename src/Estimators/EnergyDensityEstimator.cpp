@@ -1,8 +1,17 @@
-//////////////////////////////////////////////////////////////////////////////////////
+/////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-// Copyright (c) 2026 QMCPACK developers.
+//
+// Copyright (c) 2025 QMCPACK developers.
+//
+// File developed by: Ye Luo, yeluo@anl.gov, Argonne National Laboratory
+//                    Jaron T. Krogel, krogeljt@ornl.gov, Oak Ridge National Laboratory
+//                    Mark A. Berrill, berrillma@ornl.gov, Oak Ridge National Laboratory
+//                    Peter W. Doak, doakpw@ornl.gov, Oak Ridge National Laboratory
+//
+// Some code refactored from: QMCHamiltonian/EnergyDensityEstimator.cpp
 //////////////////////////////////////////////////////////////////////////////////////
+
 #include "EnergyDensityEstimator.h"
 #include <limits>
 
@@ -272,10 +281,7 @@ void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
   const bool continuing = file.is_group(my_name_);
   if (continuing)
   {
-    requireOutputField(file, "grid", geometry_.parameters().grid);
-    requireOutputField(file, "cell", geometry_.lattice().R);
-    requireOutputField(file, "corner", geometry_.corner());
-    requireOutputField(file, "boundary_conditions", geometry_.boundaryConditions());
+    geometry_.validateMetadata(file, my_name_, my_type_);
     if (fixed_)
       validateSpeciesMetadata(file, *fixed_, true);
     else if (file.is_group(my_name_ + "/output_metadata/fixed_species"))

@@ -441,43 +441,7 @@ void EstimatorManagerNew::startDriverRun(const std::string& root_name, bool appe
   if (my_comm_.rank() == 0)
     try
     {
-      std::filesystem::path fname(root_name);
-      fname.concat(".scalar.dat");
-      const bool continuing = append && std::filesystem::exists(root_name + ".stat.h5");
-      const bool scalar_header = !continuing || !std::filesystem::exists(fname) ||
-          std::filesystem::file_size(fname) == 0;
-      Archive = std::make_unique<std::ofstream>(fname, continuing ? std::ios::app : std::ios::out);
-      if (!*Archive)
-        throw std::runtime_error("cannot open scalar output " + fname.string());
-      if (scalar_header)
-        addHeader(*Archive);
-      else
-        *Archive << std::scientific << std::right << std::setprecision(10);
-      h5desc.clear();
-      fname = root_name + ".stat.h5";
-      h_file = std::make_unique<hdf_archive>();
-      const bool opened = continuing ? h_file->open(fname, H5F_ACC_RDWR) : h_file->create(fname);
-      if (!opened)
-        throw std::runtime_error("cannot open HDF output " + fname.string());
-      main_estimator_->registerObservables(h5desc, *h_file);
-      for (auto& estimator : scalar_ests_)
-        estimator->registerObservables(h5desc, *h_file);
-      for (auto& estimator : operator_ests_)
-        estimator->registerOperatorEstimator(*h_file);
-      if (continuing)
-      {
-        if (h5desc.empty())
-          RecordCount = scalarHistoryRecords(root_name + ".scalar.dat");
-        for (auto& descriptor : h5desc)
-        {
-          const auto records = descriptor.resume(*h_file);
-          if (records > std::numeric_limits<int>::max())
-            throw std::runtime_error("existing output history exceeds supported record count");
-          RecordCount = std::max(RecordCount, static_cast<int>(records));
-        }
-        for (auto& estimator : operator_ests_)
-          estimator->resumeOutput(*h_file);
-      }
+      openOutputFiles(root_name, append);
     }
     catch (const std::exception& error)
     {
@@ -492,6 +456,47 @@ void EstimatorManagerNew::startDriverRun(const std::string& root_name, bool appe
     throw UniformCommunicateError("EstimatorManagerNew: " + io_error);
   }
   my_comm_.bcast(RecordCount);
+}
+
+void EstimatorManagerNew::openOutputFiles(const std::string& root_name, bool append)
+{
+  const std::filesystem::path scalar_path = root_name + ".scalar.dat";
+  const std::filesystem::path stat_path   = root_name + ".stat.h5";
+  const bool continuing = append && std::filesystem::exists(stat_path);
+  const bool scalar_header =
+      !continuing || !std::filesystem::exists(scalar_path) || std::filesystem::file_size(scalar_path) == 0;
+  Archive = std::make_unique<std::ofstream>(scalar_path, continuing ? std::ios::app : std::ios::out);
+  if (!*Archive)
+    throw std::runtime_error("cannot open scalar output " + scalar_path.string());
+  if (scalar_header)
+    addHeader(*Archive);
+  else
+    *Archive << std::scientific << std::right << std::setprecision(10);
+
+  h5desc.clear();
+  h_file = std::make_unique<hdf_archive>();
+  const bool opened = continuing ? h_file->open(stat_path, H5F_ACC_RDWR) : h_file->create(stat_path);
+  if (!opened)
+    throw std::runtime_error("cannot open HDF output " + stat_path.string());
+  main_estimator_->registerObservables(h5desc, *h_file);
+  for (auto& estimator : scalar_ests_)
+    estimator->registerObservables(h5desc, *h_file);
+  for (auto& estimator : operator_ests_)
+    estimator->registerOperatorEstimator(*h_file);
+
+  if (!continuing)
+    return;
+  if (h5desc.empty())
+    RecordCount = scalarHistoryRecords(scalar_path);
+  for (auto& descriptor : h5desc)
+  {
+    const auto records = descriptor.resume(*h_file);
+    if (records > std::numeric_limits<int>::max())
+      throw std::runtime_error("existing output history exceeds supported record count");
+    RecordCount = std::max(RecordCount, static_cast<int>(records));
+  }
+  for (auto& estimator : operator_ests_)
+    estimator->resumeOutput(*h_file);
 }
 
 void EstimatorManagerNew::stopDriverRun()
@@ -659,6 +664,31 @@ void EstimatorManagerNew::writeScalarH5()
   }
 }
 
+bool EstimatorManagerNew::reduceOperatorCounters(OperatorEstBase& estimator)
+{
+  const std::size_t counter_count = estimator.getCounterDataSize();
+  if (counter_count == 0)
+    return true;
+  if (counter_count > static_cast<std::size_t>(std::numeric_limits<int>::max()) / 2)
+    throw std::runtime_error("EstimatorManagerNew: counter payload exceeds MPI count capacity");
+  counter_send_buffer_.resize(counter_count);
+  counter_recv_buffer_.resize(counter_count);
+  estimator.packCounters(counter_send_buffer_);
+  if (counter_send_buffer_.size() != counter_count)
+    throw std::runtime_error("EstimatorManagerNew: counter serialized size mismatch");
+  counter_send_limbs_.resize(2 * counter_count);
+  counter_recv_limbs_.resize(2 * counter_count);
+  encodeCounters(counter_send_buffer_.data(), counter_count, counter_send_limbs_.data());
+  my_comm_.reduce(counter_send_limbs_.data(), counter_recv_limbs_.data(), 2 * counter_count, 0);
+  if (my_comm_.rank() == 0)
+  {
+    if (!decodeCounterSums(counter_recv_limbs_.data(), counter_count, counter_recv_buffer_.data()))
+      return false;
+    estimator.unpackCounters(counter_recv_buffer_);
+  }
+  return true;
+}
+
 void EstimatorManagerNew::reduceOperatorEstimators()
 {
   if (operator_ests_.empty())
@@ -670,28 +700,9 @@ void EstimatorManagerNew::reduceOperatorEstimators()
   for (std::size_t iop = 0; iop < operator_ests_.size(); ++iop)
   {
     auto& estimator = *operator_ests_[iop];
-    const std::size_t counter_count = estimator.getCounterDataSize();
-    if (counter_count > 0)
-    {
-      if (counter_count > static_cast<std::size_t>(std::numeric_limits<int>::max()) / 2)
-        throw std::runtime_error("EstimatorManagerNew: counter payload exceeds MPI count capacity");
-      counter_send_buffer_.resize(counter_count);
-      counter_recv_buffer_.resize(counter_count);
-      estimator.packCounters(counter_send_buffer_);
-      if (counter_send_buffer_.size() != counter_count)
-        throw std::runtime_error("EstimatorManagerNew: counter serialized size mismatch");
-      counter_send_limbs_.resize(2 * counter_count);
-      counter_recv_limbs_.resize(2 * counter_count);
-      encodeCounters(counter_send_buffer_.data(), counter_count, counter_send_limbs_.data());
-      my_comm_.reduce(counter_send_limbs_.data(), counter_recv_limbs_.data(), 2 * counter_count, 0);
-      if (my_comm_.rank() == 0)
-      {
-        if (decodeCounterSums(counter_recv_limbs_.data(), counter_count, counter_recv_buffer_.data()))
-          estimator.unpackCounters(counter_recv_buffer_);
-        else
-          status |= 2;
-      }
-    }
+    if (!reduceOperatorCounters(estimator))
+      status |= 2;
+
     const std::size_t payload_size = estimator.getFullDataSize();
     // Diagnostics without statistical payloads do not participate in weighted reduction.
     if (payload_size == 0)

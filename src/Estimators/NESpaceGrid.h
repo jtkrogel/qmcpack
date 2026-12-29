@@ -95,7 +95,6 @@ public:
   void registerGrid(hdf_archive& file, int grid_index);
 
   void write(hdf_archive& file) const;
-  void resumeOutput(hdf_archive& file);
   /// @}
 
   void accumulate(const ParticlePos& R, const Matrix<Real>& values, std::vector<bool>& particles_outside);

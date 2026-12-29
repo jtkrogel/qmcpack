@@ -1,8 +1,14 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-// Copyright (c) 2026 QMCPACK developers.
+//
+// Copyright (c) 2025 QMCPACK developers.
+//
+// File developed by: Peter W. Doak, doakpw@ornl.gov, Oak Ridge National Laboratory
+//
+// Some code refactored from: QMCHamiltonian/{SkEstimator.h, SkAllEstimator.h}
 //////////////////////////////////////////////////////////////////////////////////////
+
 #ifndef QMCPLUSPLUS_STRUCTUREFACTORESTIMATOR_H
 #define QMCPLUSPLUS_STRUCTUREFACTORESTIMATOR_H
 

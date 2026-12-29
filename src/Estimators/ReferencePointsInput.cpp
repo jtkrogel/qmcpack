@@ -83,7 +83,7 @@ std::any ReferencePointsInput::ReferencePointsInputSection::assignAnyEnum(const 
 std::any makeReferencePointsInput(xmlNodePtr cur, std::string& value_label)
 {
   ReferencePointsInput rpi{cur};
-  value_label = "reference_points";
+  value_label = "referencepoints";
   return rpi;
 }
 

@@ -1,8 +1,14 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-// Copyright (c) 2026 QMCPACK developers.
+//
+// Copyright (c) 2025 QMCPACK developers.
+//
+// File developed by: Jaron T. Krogel, krogeljt@ornl.gov, Oak Ridge National Laboratory
+//
+// File refactored from: MomentumEstimator.cpp
 //////////////////////////////////////////////////////////////////////////////////////
+
 #include "MomentumDistribution.h"
 #include "TrialWaveFunction.h"
 #include "CPU/BLAS.hpp"
@@ -88,17 +94,14 @@ MomentumDistribution::MomentumDistribution(MomentumDistributionInput&& input, si
     species_offsets_ = {0, np};
   }
   grid_ = makeGrid(input_, np, lattice, EstimatorKSpaceGrid::Position(twist));
-  kPoints = grid_->cartesian;
-  kWeights.assign(kPoints.size(), 1);
   allocate();
-  app_log() << "  MomentumDistribution " << my_name_ << ": " << kPoints.size() << " k points, "
+  app_log() << "  MomentumDistribution " << my_name_ << ": " << grid_->cartesian.size() << " k points, "
             << input_.get_samples() << " samples, " << populations_.size() << " species channels\n";
 }
 
 MomentumDistribution::MomentumDistribution(const MomentumDistribution& other)
     : OperatorEstBase(other), input_(other.input_), twist(other.twist), lattice(other.lattice),
-      norm_nofK(other.norm_nofK), kPoints(other.kPoints), kWeights(other.kWeights),
-      num_particles_(other.num_particles_), grid_(other.grid_),
+      norm_nofK(other.norm_nofK), num_particles_(other.num_particles_), grid_(other.grid_),
       populations_(other.populations_), species_offsets_(other.species_offsets_), kernel_(other.kernel_)
 {
   allocate();
@@ -111,11 +114,12 @@ MomentumDistribution::MomentumDistribution(const MomentumDistribution& other, Da
 void MomentumDistribution::allocate()
 {
   const size_t samples = input_.get_samples();
-  const size_t width = std::min(k_tile, kPoints.size());
-  checkProduct(kPoints.size(), populations_.size());
+  const size_t num_kpoints = grid_->cartesian.size();
+  const size_t width = std::min(k_tile, num_kpoints);
+  checkProduct(num_kpoints, populations_.size());
   checkProduct(num_particles_, width);
   checkProduct(samples, width);
-  data_.assign(kPoints.size() * (populations_.size()), 0);
+  data_.assign(num_kpoints * populations_.size(), 0);
   psi_ratios.resize(num_particles_);
   psi_ratios_all.resize(num_particles_, samples);
   vPos.resize(samples);
@@ -143,7 +147,7 @@ void MomentumDistribution::allocate()
     for (int d = 0; d < 3; ++d)
       bounded &= std::abs(static_cast<int64_t>(n[d])) <= 256;
   const size_t table_rows = 2 * static_cast<size_t>(*std::max_element(max_m_.begin(), max_m_.end())) + 1;
-  if (bounded && table_rows <= 4 * kPoints.size())
+  if (bounded && table_rows <= 4 * num_kpoints)
   {
     phase_tables_ = std::make_unique<PhaseFactors1D<3, 64, Real>>(max_m_, twist);
     position_tile_.resize(64);
@@ -201,7 +205,7 @@ void MomentumDistribution::computePhases(const PosType* positions, size_t count,
       for (size_t p = begin; p < begin + batch; ++p)
         for (size_t k = 0; k < nk; ++k)
         {
-          const auto phase = dot(kPoints[kbegin + k], EstimatorKSpaceGrid::Position(positions[p]));
+          const auto phase = dot(grid_->cartesian[kbegin + k], EstimatorKSpaceGrid::Position(positions[p]));
           cosine(p, k) = std::cos(phase);
           sine(p, k) = std::sin(phase);
         }
@@ -257,9 +261,10 @@ void MomentumDistribution::contract(size_t first, size_t last, size_t nk, Real* 
 }
 void MomentumDistribution::evaluateMomentum(const ParticleSet& particles, Real weight)
 {
-  for (size_t begin = 0; begin < kPoints.size(); begin += k_tile)
+  const size_t num_kpoints = grid_->cartesian.size();
+  for (size_t begin = 0; begin < num_kpoints; begin += k_tile)
   {
-    const size_t nk = std::min(k_tile, kPoints.size() - begin);
+    const size_t nk = std::min(k_tile, num_kpoints - begin);
     computePhases(particles.R.data(), num_particles_, begin, nk, particle_cos_, particle_sin_);
     computePhases(vPos.data(), vPos.size(), begin, nk, sample_cos_, sample_sin_);
 #ifdef QMC_COMPLEX
@@ -270,7 +275,7 @@ void MomentumDistribution::evaluateMomentum(const ParticleSet& particles, Real w
     for (size_t channel = 0; channel < populations_.size(); ++channel)
     {
       contract(species_offsets_[channel], species_offsets_[channel + 1], nk, nofK.data());
-      Real* result = data_.data() + channel * kPoints.size() + begin;
+      Real* result = data_.data() + channel * num_kpoints + begin;
       const Real scale = weight * norm_nofK;
 #pragma omp simd
       for (size_t k = 0; k < nk; ++k)
@@ -351,6 +356,7 @@ void MomentumDistribution::registerOperatorEstimator(hdf_archive& file)
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
   constexpr int schema_version = 1; // Twist metadata uses a fixed float64 storage type.
   const int output_version = validateOutputIdentity(file, schema_version, 0);
+  const auto& kPoints = grid_->cartesian;
   if (file.is_group(my_name_))
     requireOutputField(file, "kpoints", kPoints);
 
@@ -363,7 +369,7 @@ void MomentumDistribution::registerOperatorEstimator(hdf_archive& file)
   writeVersionedMetadata(file, input_, output_version, "reciprocal_vector");
   file.push(hdf_path(my_name_) / "output_metadata");
   file.write(kPoints, "kpoints");
-  file.write(kWeights, "kweights");
+  file.write(std::vector<int>(kPoints.size(), 1), "kweights");
   file.write(grid_->integers, "kpoints_integer");
   file.write(lattice.R, "kpoint_cell");
   if (input_.get_kmax() == 0 && input_.get_kmax0() == 0 && input_.get_kmax1() == 0 && input_.get_kmax2() == 0)

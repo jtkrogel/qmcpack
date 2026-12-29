@@ -1,8 +1,15 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-// Copyright (c) 2026 QMCPACK developers.
+//
+// Copyright (c) 2020 QMCPACK developers.
+//
+// File developed by: Peter Doak, doakpw@ornl.gov, Oak Ridge National Laboratory
+//
+// File refactored from: SpinDensity.cpp
 //////////////////////////////////////////////////////////////////////////////////////
+
+
 #include "SpinDensityNew.h"
 #include "Particle/SpeciesSet.h"
 #include <numeric>
@@ -181,12 +188,7 @@ void SpinDensityNew::registerOperatorEstimator(hdf_archive& file)
   const int output_version = validateOutputIdentity(file, schema_version, 0);
   const auto& parameters = grid_.parameters();
   if (file.is_group(my_name_))
-  {
-    requireOutputField(file, "grid", parameters.grid);
-    requireOutputField(file, "cell", grid_.lattice().R);
-    requireOutputField(file, "corner", grid_.corner());
-    requireOutputField(file, "boundary_conditions", grid_.boundaryConditions());
-  }
+    grid_.validateMetadata(file, my_name_, my_type_);
 
   h5desc_.clear();
   for (int species = 0; species < species_.size(); ++species)

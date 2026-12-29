@@ -1,7 +1,12 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-// Copyright (c) 2026 QMCPACK developers.
+//
+// Copyright (c) 2025 QMCPACK developers.
+//
+// File developed by: Raymond Clay, rclay@sandia.gov, Sandia National Laboratories
+//
+// File created by: Raymond Clay, rclay@sandia.gov, Sandia National Laboratories
 //////////////////////////////////////////////////////////////////////////////////////
 #include "MagnetizationDensity.h"
 #include "TrialWaveFunction.h"
@@ -11,13 +16,10 @@ namespace qmcplusplus
 MagnetizationDensity::MagnetizationDensity(MagnetizationDensityInput&& input, const Lattice& lattice)
     : OperatorEstBase(DataLocality::crowd, input.get_name(), std::string(MagnetizationDensityInput::type_tag)),
       input_(std::move(input)), integrator_(input_.get_integrator()), lattice_(lattice),
-      geometry_(input_.get_geometry(), lattice_), grid_(geometry_.parameters().grid),
-      gdims_(geometry_.parameters().gdims), npoints_(geometry_.parameters().npoints), nsamples_(input_.get_nsamples())
+      geometry_(input_.get_geometry(), lattice_), nsamples_(input_.get_nsamples())
 {
-  if (npoints_ > static_cast<size_t>(std::numeric_limits<int>::max()) / DIM)
+  if (geometry_.parameters().npoints > static_cast<size_t>(std::numeric_limits<int>::max()) / DIM)
     throw UniformCommunicateError("MagnetizationDensity: grid data exceeds supported output size");
-  rcorner_ = Position(geometry_.corner());
-  center_ = rcorner_ + Position(geometry_.lattice().Center);
   data_.assign(getFullDataSize(), 0);
   spin_nodes_.resize(nsamples_);
   spin_displacements_.resize(nsamples_);
@@ -34,7 +36,8 @@ MagnetizationDensity::MagnetizationDensity(MagnetizationDensityInput&& input, co
     prepareNodes();
   }
   if (input_.get_write_report())
-    app_log() << "MagnetizationDensity " << my_name_ << ": grid " << grid_ << ", samples " << nsamples_ << '\n';
+    app_log() << "MagnetizationDensity " << my_name_ << ": grid " << geometry_.parameters().grid
+              << ", samples " << nsamples_ << '\n';
 }
 MagnetizationDensity::MagnetizationDensity(MagnetizationDensityInput&& input, const ParticleSet& particles)
     : MagnetizationDensity(std::move(input), particles.getLattice())
@@ -50,8 +53,7 @@ MagnetizationDensity::MagnetizationDensity(MagnetizationDensityInput&& input, co
 }
 MagnetizationDensity::MagnetizationDensity(const MagnetizationDensity& other)
     : OperatorEstBase(other), input_(other.input_), integrator_(other.integrator_), lattice_(other.lattice_),
-      geometry_(other.geometry_, lattice_), rcorner_(other.rcorner_), center_(other.center_), grid_(other.grid_), gdims_(other.gdims_),
-      npoints_(other.npoints_), nsamples_(other.nsamples_), spin_nodes_(other.spin_nodes_),
+      geometry_(other.geometry_, lattice_), nsamples_(other.nsamples_), spin_nodes_(other.spin_nodes_),
       spin_displacements_(other.spin_displacements_), position_displacements_(other.position_displacements_),
       ratios_(other.ratios_), quadrature_weights_(other.quadrature_weights_), sin_nodes_(other.sin_nodes_),
       cos_nodes_(other.cos_nodes_)
@@ -188,16 +190,11 @@ void MagnetizationDensity::registerOperatorEstimator(hdf_archive& file)
   constexpr int schema_version = 1; // Twist metadata uses a fixed float64 storage type.
   const int output_version = validateOutputIdentity(file, schema_version, 0);
   if (file.is_group(my_name_))
-  {
-    requireOutputField(file, "grid", grid_);
-    requireOutputField(file, "cell", geometry_.lattice().R);
-    requireOutputField(file, "corner", geometry_.corner());
-    requireOutputField(file, "boundary_conditions", geometry_.boundaryConditions());
-  }
+    geometry_.validateMetadata(file, my_name_, my_type_);
 
   h5desc_.clear();
   h5desc_.emplace_back(hdf_path(my_name_) / "species" / "0");
-  h5desc_.back().set_dimensions({static_cast<int>(npoints_), DIM}, 0);
+  h5desc_.back().set_dimensions({static_cast<int>(geometry_.parameters().npoints), DIM}, 0);
   writeVersionedMetadata(file, input_, output_version, "cartesian_histogram");
   file.push(hdf_path(my_name_) / "output_metadata");
   geometry_.writeMetadata(file);

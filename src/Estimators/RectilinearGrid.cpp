@@ -7,6 +7,7 @@
 #include "hdf/hdf_archive.h"
 #include <boost/multiprecision/cpp_int.hpp>
 #include <stdexcept>
+#include <type_traits>
 #include <cstring>
 #include <cmath>
 #include <cfenv>
@@ -46,6 +47,21 @@ void RectilinearGrid::writeMetadata(hdf_archive& file) const
     file.write(edges, std::to_string(axis));
   }
   file.pop();
+}
+
+void RectilinearGrid::validateMetadata(hdf_archive& file, const std::string& name, const std::string& type) const
+{
+  const std::string path = name + "/output_metadata/";
+  const auto require_field = [&](const char* field, const auto& expected) {
+    std::decay_t<decltype(expected)> existing{};
+    if (!file.readEntry(existing, path + field) || !(existing == expected))
+      throw std::runtime_error(type + " " + name + ": changed output field " + field +
+                               " on continuation; use a new output series");
+  };
+  require_field("grid", parameters_.grid);
+  require_field("cell", lattice().R);
+  require_field("corner", corner());
+  require_field("boundary_conditions", boundaryConditions());
 }
 
 namespace

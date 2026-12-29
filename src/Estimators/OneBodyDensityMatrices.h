@@ -1,8 +1,14 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-// Copyright (c) 2026 QMCPACK developers.
+//
+// Copyright (c) 2021 QMCPACK developers.
+//
+// File developed by: Peter Doak, doakpw@ornl.gov, Oak Ridge National Laboratory
+//
+// Based on code from: QMCHamiltonians/DensityMatrices1B.h
 //////////////////////////////////////////////////////////////////////////////////////
+
 #ifndef QMCPLUSPLUS_ONE_BODY_DENSITY_MATRICES_H
 #define QMCPLUSPLUS_ONE_BODY_DENSITY_MATRICES_H
 
@@ -129,6 +135,13 @@ private:
   template<class T> void allocateBuffers(MeasurementBuffers<T>& buffers);
   template<class T> void evaluateMatrixImpl(ParticleSet& particles, TrialWaveFunction& psi, const MCPWalker& walker,
                                             RandomBase<FullPrecReal>& rng, MeasurementBuffers<T>& buffers);
+  template<class T>
+  void generateParticleBasis(ParticleSet& particles, std::vector<Matrix<T>>& particle_basis);
+  template<class T>
+  void generateSampleBasis(ParticleSet& particles, size_t begin, size_t count, std::vector<Matrix<T>>& sample_basis);
+  template<class T>
+  void generateSampleRatios(ParticleSet& particles, TrialWaveFunction& psi, size_t begin, size_t count,
+                            bool individual_ratios, std::vector<Matrix<T>>& ratios);
   bool preferBasisFirst(int particles) const;
   void applySourceNormalization(Communicate* comm);
   void setupKpointLayouts(Communicate* comm);
@@ -141,15 +154,9 @@ private:
   void generateUniformGrid(RandomBase<FullPrecReal>& rng);
   void generateUniformSamples(RandomBase<FullPrecReal>& rng);
   void generateDensitySamples(bool save, int steps, RandomBase<FullPrecReal>& rng, ParticleSet& particles);
-  void generateDensitySamplesWithSpin(bool save, int steps, RandomBase<FullPrecReal>& rng, ParticleSet& particles);
   void warmupSampling(ParticleSet& particles, RandomBase<FullPrecReal>& rng);
   void proposal(const Position& r, Real spin, Real& density, Position& drift, Real& spin_drift,
                 ParticleSet& particles, bool derivatives);
-  void calcDensity(const Position& r, Real& density, ParticleSet& particles);
-  void calcDensityDrift(const Position& r, Real& density, Position& drift, ParticleSet& particles);
-  void calcDensityWithSpin(const Position& r, Real spin, Real& density, ParticleSet& particles);
-  void calcDensityDriftWithSpin(const Position& r, Real spin, Real& density, Position& drift,
-                              Real& spin_drift, ParticleSet& particles);
   Position diffuse(Real sqrt_timestep, RandomBase<FullPrecReal>& rng);
   Real diffuseSpin(Real sqrt_timestep, RandomBase<FullPrecReal>& rng);
   static Real logProposalRatio(Real noise_dot_drift_sum, Real drift_sum_squared, Real inverse_timestep);

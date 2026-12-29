@@ -97,6 +97,7 @@ public:
   { validateCell(simulation); }
 
   void writeMetadata(hdf_archive& file) const;
+  void validateMetadata(hdf_archive& file, const std::string& name, const std::string& type) const;
   std::vector<std::string> boundaryConditions() const;
 
   const Parameters& parameters() const { return parameters_; }

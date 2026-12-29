@@ -491,13 +491,6 @@ void NESpaceGrid<REAL>::registerGrid(hdf_archive& file, int grid_index)
 }
 
 template<typename REAL>
-void NESpaceGrid<REAL>::resumeOutput(hdf_archive& file)
-{
-  if (observable_helper_)
-    observable_helper_->resume(file);
-}
-
-template<typename REAL>
 void NESpaceGrid<REAL>::write(hdf_archive& file) const
 {
   if (observable_helper_)

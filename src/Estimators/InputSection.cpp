@@ -11,8 +11,6 @@
 
 #include "InputSection.h"
 #include "hdf/hdf_archive.h"
-#include "ReferencePointsInput.h"
-#include "SpaceGridInput.h"
 #include "OneBodyDensityMatricesInput.h"
 #include "MagnetizationDensityInput.h"
 #include "StructureFactorInput.h"
@@ -488,20 +486,6 @@ void writeInputValue(hdf_archive& file, const std::string& key, const std::any& 
     file.write(text, key);
     return;
   }
-  if (const auto* p = std::any_cast<ReferencePointsInput::Coord>(&value))
-  {
-    auto text = InputSection::reverseLookupInputEnumMap(*p, ReferencePointsInput::lookup_input_enum_value);
-    text = text.substr(text.find('-') + 1);
-    file.write(text, key);
-    return;
-  }
-  if (const auto* p = std::any_cast<SpaceGridInput::CoordForm>(&value))
-  {
-    auto text = InputSection::reverseLookupInputEnumMap(*p, SpaceGridInput::lookup_input_enum_value);
-    text = text.substr(text.find('-') + 1);
-    file.write(text, key);
-    return;
-  }
   if (const auto* p = std::any_cast<std::vector<StructureFactorInput::IntegerVector>>(&value))
   {
     Matrix<int> points(p->size(), OHMMS_DIM);
@@ -525,37 +509,6 @@ void writeInputValue(hdf_archive& file, const std::string& key, const std::any& 
     file.write(p->second, "sposets");
   }
   else if (const auto* p = std::any_cast<SpinDensityInput>(&value)) p->writeHDF(file);
-  else if (const auto* p = std::any_cast<SpaceGridInput>(&value)) p->writeHDF(file);
-  else if (const auto* p = std::any_cast<SpaceGridInput::SpaceGridAxisInput>(&value)) p->writeHDF(file);
-  else if (const auto* p = std::any_cast<SpaceGridInput::SpaceGridOriginInput>(&value)) p->writeHDF(file);
-  else if (const auto* p = std::any_cast<ReferencePointsInput>(&value))
-  {
-    p->writeHDF(file);
-    file.push("points", true);
-    const int count = p->get_points().size();
-    file.write(count, "count");
-    int index = 0;
-    for (const auto& point : p->get_points())
-    {
-      file.push(std::to_string(index++), true);
-      file.write(point.first, "name");
-      file.write(point.second, "position");
-      file.pop();
-    }
-    file.pop();
-  }
-  else if (const auto* p = std::any_cast<AxisGrid<double>>(&value))
-  {
-    file.write(p->ndom_int, "ndom_int");
-    file.write(p->ndu_int, "ndu_int");
-    file.write(p->du_int, "du_int");
-    file.write(p->umin, "umin");
-    file.write(p->umax, "umax");
-    file.write(p->odu, "odu");
-    file.write(p->gmap, "gmap");
-    file.write(p->ndu_per_interval, "ndu_per_interval");
-    file.write(p->dimensions, "dimensions");
-  }
   else
     throw std::runtime_error("No typed input serializer for " + key + " (" + value.type().name() + ")");
   file.pop();

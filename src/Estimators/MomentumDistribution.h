@@ -1,8 +1,15 @@
 //////////////////////////////////////////////////////////////////////////////////////
 // This file is distributed under the University of Illinois/NCSA Open Source License.
 // See LICENSE file in top directory for details.
-// Copyright (c) 2026 QMCPACK developers.
+//
+// Copyright (c) 2025 QMCPACK developers.
+//
+// File developed by: Jaron T. Krogel, krogeljt@ornl.gov, Oak Ridge National Laboratory
+//                    Peter Doak, doakpw@ornl.gov, Oak Ridge National Laboratory
+//
+// File refactored from: MomentumEstimator.h
 //////////////////////////////////////////////////////////////////////////////////////
+
 #ifndef QMCPLUSPLUS_MOMENTUMDISTRIBUTION_H
 #define QMCPLUSPLUS_MOMENTUMDISTRIBUTION_H
 
@@ -33,8 +40,6 @@ public:
   const PosType twist;
   const Lattice lattice;
   const Real norm_nofK;
-  std::vector<EstimatorKSpaceGrid::Position> kPoints;
-  std::vector<int> kWeights;
 
   MomentumDistribution(MomentumDistributionInput&& input, const ParticleSet& particles,
                        DataLocality locality = DataLocality::crowd);

@@ -58,13 +58,12 @@ public:
     CHECK(magdens.nsamples_ == magdens2.nsamples_);
     CHECK(magdens.integrator_ == magdens2.integrator_);
     CHECK(magdens.data_locality_ == magdens2.data_locality_);
-    for (int idim = 0; idim < OHMMS_DIM; idim++)
-    {
-      CHECK(magdens.gdims_[idim] == magdens2.gdims_[idim]);
-      CHECK(magdens.grid_[idim] == magdens2.grid_[idim]);
-      CHECK(magdens.rcorner_[idim] == Approx(magdens2.rcorner_[idim]));
-      CHECK(magdens.center_[idim] == Approx(magdens2.center_[idim]));
-    }
+    const auto& grid = magdens.geometry_;
+    const auto& copy = magdens2.geometry_;
+    CHECK(grid.parameters().grid == copy.parameters().grid);
+    CHECK(grid.parameters().gdims == copy.parameters().gdims);
+    CHECK(grid.corner() == copy.corner());
+    CHECK(grid.lattice().R == copy.lattice().R);
   }
 
   void testData(const MagnetizationDensity& magdens, const Data& data)
