@@ -20,13 +20,6 @@ template<class T> T measurementValue(double real, double imaginary)
   else
     return T(real, imaginary);
 }
-template<class T> T measurementConjugate(T value)
-{
-  if constexpr (std::is_arithmetic_v<T>)
-    return value;
-  else
-    return std::conj(value);
-}
 template<class T> std::complex<long double> referenceValue(T value)
 {
   return {std::real(value), std::imag(value)};
@@ -51,8 +44,8 @@ TEMPLATE_TEST_CASE("1RDM measurement contractions preserve complex bra ket and r
               Matrix<T> raw_particles(particles,orbitals), raw_samples(samples,orbitals), raw_ratios(particles,samples);
               Matrix<T> particle_basis(particles,orbitals), weighted_ratios(particles,tile), sampled_basis(tile,orbitals);
               Matrix<T> integrated, projected, number(orbitals,orbitals);
-              if (basis_first) projected.resize(orbitals,tile);
-              else integrated.resize(particles,orbitals);
+              if (basis_first) projected.resize(tile,orbitals);
+              else integrated.resize(orbitals,particles);
               for (int walker=0;walker<2;++walker)
               {
                 // Reuse every buffer across independent walkers. First-tile reset,
@@ -63,7 +56,7 @@ TEMPLATE_TEST_CASE("1RDM measurement contractions preserve complex bra ket and r
                   for (int a=0;a<orbitals;++a)
                   {
                     raw_particles(n,a)=measurementValue<T>(.2+.1*n+.03*a+.07*walker,std::sin(.17*(n+1)*(a+1)));
-                    particle_basis(n,a)=measurementConjugate(raw_particles(n,a));
+                    particle_basis(n,a)=raw_particles(n,a);
                   }
                 for (int m=0;m<samples;++m)
                 {
@@ -78,8 +71,8 @@ TEMPLATE_TEST_CASE("1RDM measurement contractions preserve complex bra ket and r
                   for (int b=0;b<orbitals;++b)
                     for (int n=0;n<particles;++n)
                       for (int m=0;m<samples;++m)
-                        expected[a*orbitals+b]+=std::conj(referenceValue(raw_particles(n,a)))*
-                            std::conj(referenceValue(raw_ratios(n,m)))*referenceValue(raw_samples(m,b))/
+                        expected[a*orbitals+b]+=std::conj(referenceValue(raw_samples(m,a)))*
+                            referenceValue(raw_ratios(n,m))*referenceValue(raw_particles(n,b))/
                             static_cast<long double>(m+1);
                 for (int begin=0;begin<samples;begin+=tile)
                 {
@@ -91,7 +84,7 @@ TEMPLATE_TEST_CASE("1RDM measurement contractions preserve complex bra ket and r
                   {
                     for (int b=0;b<orbitals;++b) sampled_basis(m,b)=raw_samples(begin+m,b);
                     for (int n=0;n<particles;++n)
-                      weighted_ratios(n,m)=measurementConjugate(raw_ratios(n,begin+m))/Real(begin+m+1);
+                      weighted_ratios(n,m)=raw_ratios(n,begin+m)/Real(begin+m+1);
                   }
                   obdm::accumulateTile(basis_first,begin==0,count,particle_basis,weighted_ratios,sampled_basis,
                                        integrated,projected,number);

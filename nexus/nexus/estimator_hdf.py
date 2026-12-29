@@ -151,6 +151,8 @@ def read_density_matrices(path, *, name=None, legacy_types=None):
 
     Channels contain actual-sized blocks; dense data has one block. Values have
     shape [Monte Carlo block,row,column], using complex dtype when needed.
+    Values retain the stored orientation and each instance reports its
+    matrix_convention. Unmarked historical files use the adjoint convention.
     Axis records follow orbital_indices and are None for legacy unmanifested
     data. Construction metadata describes the basis already used in the values.
     """
@@ -167,6 +169,8 @@ def read_density_matrices(path, *, name=None, legacy_types=None):
                     raise ValueError(f'{instance!r} has no number_matrix')
                 continue
             record = dict(description)
+            record['matrix_convention'] = (decode_hdf_string(group['matrix_convention'][()])
+                                           if 'matrix_convention' in group else 'adjoint')
             record['orbital_manifest'] = (_read_manifest_tree(group['orbital_manifest'])
                                            if 'orbital_manifest' in group else None)
             record['channels'] = {}

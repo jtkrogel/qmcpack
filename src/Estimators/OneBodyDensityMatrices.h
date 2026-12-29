@@ -21,9 +21,9 @@ namespace qmcplusplus
 {
 namespace testing { template<typename T> class OneBodyDensityMatricesTests; class OneBodyDensityMatricesAnalyticAccess; }
 
-/** Adjoint 1RDM convention: F(i,b)=conj(phi_b(r_i)), R(i,m)=conj(Psi_i(x_m)/Psi).
- * N=F^T (R D B), B(m,b)=phi_b(x_m). Both matrix transposes are plain transposes;
- * finite-sample mixed-estimator matrices are not forced to be Hermitian.
+/** Direct 1RDM convention: P(i,b)=phi_b(r_i), Q(i,m)=weight_m*Psi_i(x_m)/Psi.
+ * N=B^H Q^T P with B(m,a)=phi_a(x_m). Finite-sample mixed-estimator matrices
+ * retain their independently sampled elements.
  */
 class OneBodyDensityMatrices : public OperatorEstBase
 {

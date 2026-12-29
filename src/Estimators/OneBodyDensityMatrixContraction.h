@@ -7,14 +7,15 @@
 #define QMCPLUSPLUS_ONE_BODY_DENSITY_MATRIX_CONTRACTION_H
 
 #include "Numerics/MatrixOperators.h"
+#include "type_traits/complex_help.hpp"
 #include <cassert>
 
 namespace qmcplusplus::obdm
 {
 // Measurement arithmetic is independent of the trial wavefunction value type.
-// F(n,a)=conj(phi_a(r_n)), R(n,m)=conj(Psi_n(x_m)/Psi)*weight_m,
-// B(m,b)=phi_b(x_m). The reported matrix is F^T R B, with plain transposes.
-// The caller stages real trial ratios in complex R when the measurement needs it.
+// P(n,b)=phi_b(r_n), Q(n,m)=(Psi_n(x_m)/Psi)*weight_m, B(m,a)=phi_a(x_m).
+// The direct matrix is D=B^H Q^T P. BLAS sees the row-major operands transposed
+// and computes D^T=P^T Q (B^T)^H. Real trial ratios can be staged in complex Q.
 // Storage and its ownership remain with the caller; no tile allocates memory.
 template<class T>
 void accumulateTile(bool basis_first, bool first_tile, std::size_t count,
@@ -31,24 +32,25 @@ void accumulateTile(bool basis_first, bool first_tile, std::size_t count,
   assert(number_matrix.rows() == orbitals && number_matrix.cols() == orbitals);
   if (count == 0 || particles == 0 || orbitals == 0)
     return;
+  constexpr char sample_adjoint = IsComplex_t<T>::value ? 'C' : 'T';
   if (basis_first)
   {
-    assert(projected_ratios.rows() == orbitals && projected_ratios.cols() == tile);
-    BLAS::gemm('N', 'T', static_cast<int>(count), orbitals, particles, T(1),
-               weighted_ratios.data(), tile, particle_basis.data(), orbitals,
-               T(0), projected_ratios.data(), tile);
-    BLAS::gemm('N', 'N', orbitals, orbitals, static_cast<int>(count), T(1),
-               sampled_basis.data(), orbitals, projected_ratios.data(), tile,
+    assert(projected_ratios.rows() == tile && projected_ratios.cols() == orbitals);
+    BLAS::gemm('N', 'T', orbitals, static_cast<int>(count), particles, T(1),
+               particle_basis.data(), orbitals, weighted_ratios.data(), tile,
+               T(0), projected_ratios.data(), orbitals);
+    BLAS::gemm('N', sample_adjoint, orbitals, orbitals, static_cast<int>(count), T(1),
+               projected_ratios.data(), orbitals, sampled_basis.data(), orbitals,
                T(first_tile ? 0 : 1), number_matrix.data(), orbitals);
   }
   else
   {
-    assert(integrated_basis.rows() == particles && integrated_basis.cols() == orbitals);
+    assert(integrated_basis.rows() == orbitals && integrated_basis.cols() == particles);
     if (first_tile)
       integrated_basis = T(0);
-    BLAS::gemm('N', 'N', orbitals, particles, static_cast<int>(count), T(1),
-               sampled_basis.data(), orbitals, weighted_ratios.data(), tile,
-               T(1), integrated_basis.data(), orbitals);
+    BLAS::gemm('T', sample_adjoint, particles, orbitals, static_cast<int>(count), T(1),
+               weighted_ratios.data(), tile, sampled_basis.data(), orbitals,
+               T(1), integrated_basis.data(), particles);
   }
 }
 
@@ -59,7 +61,7 @@ void finishMatrix(bool basis_first, const Matrix<T>& particle_basis,
   if (particle_basis.rows() == 0)
     number_matrix = T(0);
   else if (!basis_first)
-    MatrixOperators::product_AtB(particle_basis, integrated_basis, number_matrix);
+    MatrixOperators::product(integrated_basis, particle_basis, number_matrix);
 }
 } // namespace qmcplusplus::obdm
 #endif

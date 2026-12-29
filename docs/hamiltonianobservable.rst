@@ -1731,9 +1731,12 @@ Default dense output is ``name/number_matrix/species/value``, with shape
 when the measured basis requires complex arithmetic. A real trial build can
 therefore write complex measurement data. Requested ``spin_summed=yes`` uses
 ``total`` instead of species channels. Optional k-point blocking is described
-below. The recorded convention is the adjoint matrix
-``conj(phi(r_i))^T * conj(Psi_i(x)/Psi) * weight(x) * phi(x)``.
-No Hermiticity is imposed on finite-sample mixed-estimator data. Each species
+below. The output records ``matrix_convention = "direct"``. Its row ``a`` and
+column ``b`` accumulate ``conj(phi_a(x)) * (Psi_i(x)/Psi) * weight(x) * phi_b(r_i)``.
+Earlier files contain the adjoint of this matrix. An append requires the same
+matrix convention as the existing history. Use a new output series when
+continuing from an adjoint file. Finite-sample mixed-estimator data retain their
+measured elements. Each species
 records its SPO list and normalization factors; the root group records the
 integration measure, proposal, measurement cell and populations. Density sampling
 also records the fixed target/source reference configurations under
@@ -2933,7 +2936,11 @@ a dense channel has one entry. A block exposes actual-sized complex or real
 output, ``kpoint``. Axis records identify the selected SPO, local index,
 source expansion, construction role and normalization. The saved matrix already
 uses that basis: do not apply the manifest transformation again. Legacy files
-without a manifest expose ``axes=None``. The density-matrix analyzer keeps
+without a manifest expose ``axes=None``. This reader exposes native values and
+the instance's ``matrix_convention``. The density-matrix analyzer uses its
+established adjoint convention for statistics and reports it in
+``info.matrix_convention``. The file metadata remains available under
+``info.metadata``. The analyzer keeps
 sector units separate (for example ``u/block_0``) and preserves the retained
 source-row mapping when applying its existing occupation filtering. Eigenvector
 rows refer to those retained basis axes; occupation ordering labels eigenvector

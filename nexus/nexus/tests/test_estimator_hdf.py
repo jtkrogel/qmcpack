@@ -106,6 +106,7 @@ def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path):
             group['type'] = 'OneBodyDensityMatrices'
             group['name'] = name
             group['input/kpoint_resolved'] = blocked
+            group['matrix_convention'] = 'direct' if blocked else 'adjoint: sample formula'
             reference = _density_manifest(group, 4)
             channel = group.create_group('number_matrix/u')
             channel['basis_manifest'] = reference
@@ -131,6 +132,8 @@ def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path):
                 channel['value'] = np.stack((dense.real, dense.imag), axis=-1)
     records = read_density_matrices(path)
     assert set(records) == {'dense', 'resolved'}
+    assert records['dense']['matrix_convention'] == 'adjoint: sample formula'
+    assert records['resolved']['matrix_convention'] == 'direct'
     block = records['dense']['channels']['u']['blocks'][0]
     np.testing.assert_array_equal(block['values'], dense)  # No second basis transformation.
     assert [axis['local_index'] for axis in block['axes']] == [11, 7]
@@ -171,6 +174,7 @@ def test_density_legacy_has_no_fabricated_axis_identity(tmp_path):
         hdf['legacy/number_matrix/u/value'] = values
     record = read_density_matrices(path, name='legacy')['legacy']
     assert record['legacy'] and record['type'] is None and record['orbital_manifest'] is None
+    assert record['matrix_convention'] == 'adjoint'
     block = record['channels']['u']['blocks'][0]
     assert block['axes'] is None
     np.testing.assert_array_equal(block['values'], values)

@@ -265,8 +265,8 @@ public:
           for (size_t b = 0; b < size; ++b)
             for (size_t c = 0; c < size; ++c)
             {
-              const auto value = std::conj(at_particle[b]) * std::conj(Measurement(ratio)) *
-                  at_sample[c] * basis.norms[b] * basis.norms[c] * weight * obdm.samples_weights_[m];
+              const auto value = std::conj(at_sample[b]) * Measurement(ratio) *
+                  at_particle[c] * basis.norms[b] * basis.norms[c] * weight * obdm.samples_weights_[m];
               const size_t offset = (obdm.input_.separateSpinChannels() ? obdm.data_offsets_[s] : 0) +
                   (b * size + c) * (obdm.complex_output_ ? 2 : 1);
               result[offset] += std::real(value);

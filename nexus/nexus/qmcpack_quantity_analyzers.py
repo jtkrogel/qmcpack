@@ -1682,6 +1682,10 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
             matrices = data[name]
             del data[name]
             matrices._remove_hidden()
+            stored_convention = (decode_hdf_string(matrices.matrix_convention)
+                                 if 'matrix_convention' in matrices else 'adjoint')
+            self.info.matrix_convention = ('adjoint' if stored_convention == 'direct' or
+                                           stored_convention.startswith('adjoint:') else stored_convention)
             manifest = (_read_manifest_tree(matrices.orbital_manifest)
                         if 'orbital_manifest' in matrices else None)
             axis_cache = {}
@@ -1692,6 +1696,8 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
                 mdata = HDFgroup()
                 mdata._remove_hidden()
                 loc_data[mname] = mdata
+                # Keep matrix statistics and combined histories in the analysis convention.
+                use_adjoint = mname == 'number_matrix' and stored_convention == 'direct'
                 for species,channel in matrix.items():
                     if not hasattr(channel, 'items'):
                         continue
@@ -1730,11 +1736,15 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
                                         if values.ndim==4 and values.shape[-1]==2 else values)
                         if output.value.ndim != 3 or output.value.shape[1] != output.value.shape[2]:
                             raise ValueError('Invalid density-matrix history shape')
+                        if use_adjoint:
+                            output.value = output.value.swapaxes(-1, -2).conjugate()
                         self.info.complex |= np.iscomplexobj(output.value)
                         if 'value_squared' in unit:
                             squared = np.asarray(unit.value_squared)
                             output.value_squared = (squared[:,:,:,0]+1j*squared[:,:,:,1]
                                                     if squared.ndim==4 and squared.shape[-1]==2 else squared)
+                            if use_adjoint:
+                                output.value_squared = output.value_squared.swapaxes(-1, -2).conjugate()
                         mdata[unit_name] = output
                         if common or axes is not None or block_name is not None:
                             metadata = obj()

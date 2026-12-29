@@ -20,6 +20,7 @@
 #endif
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "EstimatorBenchmark.h"
 #include "Concurrency/OpenMP.h"
 #include "Utilities/TimerManager.h"
@@ -38,6 +39,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include <fstream>
+#include <numeric>
 #include <sstream>
 #include "MomentumDistribution.h"
 #include "Particle/ParticleSetPool.h"
@@ -351,7 +353,7 @@ void densityParticles(ParticleSet& particles, const std::vector<int>& counts, co
 using Access = testing::OneBodyDensityMatricesAnalyticAccess;
 }
 
-TEST_CASE("1RDM separate bases preserve adjoint Fourier moments and output shapes", "[estimators][obdm_analytic]")
+TEST_CASE("1RDM separate bases preserve direct Fourier moments and output shapes", "[estimators][obdm_analytic]")
 {
   for (const bool swapped : {false, true})
   for (const bool empty : {false, true})
@@ -407,16 +409,18 @@ TEST_CASE("1RDM separate bases preserve adjoint Fourier moments and output shape
           for (int c = 0; c < size; ++c)
           {
             std::complex<double> expected = 0;
-            if (c == 0)
+            if (b == 0)
               for (int p = particles.first(s); p < particles.last(s); ++p)
 #ifdef QMC_COMPLEX
-                expected += std::polar(1.0, -b * double(particles.R[p][axis]));
+                expected += std::polar(1.0, c * double(particles.R[p][axis]));
 #else
-                expected += b == 0 ? 1 : (b == 1 ? std::sqrt(2.0) * std::cos(particles.R[p][axis]) :
+                expected += c == 0 ? 1 : (c == 1 ? std::sqrt(2.0) * std::cos(particles.R[p][axis]) :
                                                                    std::sqrt(2.0) * std::sin(particles.R[p][axis]));
 #endif
             CHECK(estimator.get_data()[offset++] == Approx(expected.real()).margin(tolerance));
 #ifdef QMC_COMPLEX
+            if (b == 0 && c == 1)
+              CHECK(std::abs(expected.imag()) > 1e-3);
             CHECK(estimator.get_data()[offset++] == Approx(expected.imag()).margin(tolerance));
 #endif
           }
@@ -427,6 +431,10 @@ TEST_CASE("1RDM separate bases preserve adjoint Fourier moments and output shape
     CHECK(file.group_path_as_string() == "parent");
     file.close();
     REQUIRE(file.open(("rdm_separate_bases_rank" + std::to_string(OHMMS::Controller->rank()) + ".h5")));
+    std::string convention;
+    file.read(convention, "parent/rdm/matrix_convention");
+    CHECK(convention == "direct");
+    std::size_t data_offset = 0;
     for (int s = 0; s < 2; ++s)
       if (counts[s])
       {
@@ -438,6 +446,10 @@ TEST_CASE("1RDM separate bases preserve adjoint Fourier moments and output shape
         const std::array<size_t, 3> shape{{3, size, size}};
 #endif
         REQUIRE_NOTHROW(file.readSlabReshaped(data, shape, "parent/rdm/number_matrix/" + names[s] + "/value"));
+        const std::size_t block_size = size * size * (IsComplex_t<QMCTraits::ValueType>::value ? 2 : 1);
+        for (std::size_t element = 0; element < block_size; ++element)
+          CHECK(data[2 * block_size + element] == estimator.get_data()[data_offset + element]);
+        data_offset += block_size;
       }
     file.close();
     REQUIRE(file.create(("rdm_separate_bases_second_rank" + std::to_string(OHMMS::Controller->rank()) + ".h5")));
@@ -1116,12 +1128,13 @@ TEST_CASE("Ordinary localized orbital bases safely share species sampling", "[es
           prototype->evaluateValue(particles, p, row);
           particles.rejectMove(p);
           for (int b = 0; b < 2; ++b)
-            sum[b] += std::conj(std::complex<double>(row[b])) * norms[b];
+            sum[b] += std::complex<double>(row[b]) * norms[b];
         }
         for (int a = 0; a < 2; ++a)
         for (int b = 0; b < 2; ++b)
         {
-          const auto expected = walker.Weight * lattice.Volume * sum[a] * std::complex<double>(sample[b]) * norms[b];
+          const auto expected = walker.Weight * lattice.Volume * std::conj(std::complex<double>(sample[a])) *
+              norms[a] * sum[b];
           const int index = species * 4 + 2 * a + b;
 #ifdef QMC_COMPLEX
           const std::complex<double> measured(fast.get_data()[2 * index], fast.get_data()[2 * index + 1]);
@@ -1265,7 +1278,7 @@ TEST_CASE("Density and momentum ratios prepare real multideterminant spin groups
         rdm.normalize(1 / walker.Weight);
         for (int species = 0; species < 2; ++species)
         {
-          const auto expected = std::conj(expected_ratios[2 * species] + expected_ratios[2 * species + 1]);
+          const auto expected = expected_ratios[2 * species] + expected_ratios[2 * species + 1];
   #ifdef QMC_COMPLEX
           CHECK(Complex(rdm.get_data()[2 * species], rdm.get_data()[2 * species + 1]) ==
                 ComplexApprox(expected).epsilon(tolerance));
@@ -1567,7 +1580,7 @@ TEST_CASE("1RDM contraction orders preserve weighted species entries and partial
                 for (int particle = state.first(s); particle < state.last(s); ++particle)
                   for (std::size_t m = 0; m < positions.size(); ++m)
                     value += walker.Weight * weights[m] * norms[row] * norms[col] *
-                        std::conj(orbital(s, row, state.R[particle])) * orbital(s, col, positions[m]);
+                        std::conj(orbital(s, row, positions[m])) * orbital(s, col, state.R[particle]);
                 expected[offset++] += value.real();
 #ifdef QMC_COMPLEX
                 expected[offset++] += value.imag();
@@ -2560,6 +2573,9 @@ TEST_CASE("1RDM contracts and appends actual noncontiguous ragged sectors", "[es
     std::string manifest;
     REQUIRE(file.readEntry(manifest, "ragged/number_matrix/u/basis_manifest"));
     CHECK(manifest == "/parent/ragged/orbital_manifest/basis_0");
+    std::string convention;
+    file.read(convention, "ragged/matrix_convention");
+    CHECK(convention == "direct");
     testing::checkCustomOutputAppend(blocked, file,
         {"ragged/number_matrix/u/block_0/value", "ragged/number_matrix/u/block_1/value"});
     CHECK(file.group_path_as_string() == "parent");
@@ -2590,5 +2606,77 @@ TEST_CASE("1RDM kpoint output rejects unavailable and single-sector bases", "[es
     CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(xml.getRoot()), lattice,
         particles.getSpeciesSet(), spos, particles), UniformCommunicateError);
   }
+}
+
+TEST_CASE("1RDM rejects appending to earlier adjoint output before changing its metadata",
+          "[estimators][obdm_analytic][obdm_kpoint]")
+{
+  const auto lattice = densityCell(2 * M_PI);
+  SimulationCell cell(lattice);
+  ParticleSet particles(cell);
+  densityParticles(particles, {1}, {"u"});
+  SPOSet::SPOMap spos;
+  auto orbitals = std::make_unique<DensityAnalyticSPO>(lattice, "fourier", 3, 0, -1, DensityAnalyticSPO::Kind::fourier);
+  auto info = *orbitals->getOrbitalProvenance();
+  auto primitive = info.functions.front().normalization.cell;
+  primitive[0] = M_PI;
+  constexpr std::size_t width = IsComplex_t<QMCTraits::ValueType>::value ? 2 : 1;
+  for (int b = 0; b < 3; ++b)
+  {
+    const int frequency = width == 2 ? b : (b + 1) / 2;
+    info.functions[b].sector = {orbital_provenance::Position{{0.5 * (frequency % 2), 0, 0}}, primitive};
+    info.functions[b].complex_valued = width == 2;
+  }
+  orbitals->setOrbitalProvenance(std::move(info));
+  spos.emplace("fourier", std::move(orbitals));
+
+  const std::string legacy = "adjoint: conj(phi(r_i))^T conj(Psi_i(x)/Psi) weight(x) phi(x)";
+  const std::string filename = "rdm_previous_convention_rank" + std::to_string(OHMMS::Controller->rank()) + ".h5";
+  for (bool split : {false, true})
+    for (bool labelled : {false, true})
+    {
+      CAPTURE(split, labelled);
+      Libxml2Document xml;
+      REQUIRE(xml.parseFromString(std::string("<estimator type='OneBodyDensityMatrices' name='rdm'>"
+            "<parameter name='basis'>fourier</parameter>") +
+          (split ? "<parameter name='kpoint_resolved'>yes</parameter>" : "") + "</estimator>"));
+      OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(xml.getRoot()), lattice, particles.getSpeciesSet(),
+                                       spos, particles);
+      hdf_archive file;
+      REQUIRE(file.create(filename));
+      file.push("parent", true);
+      file.push("rdm", true);
+      if (labelled)
+        file.write(legacy, "matrix_convention");
+      auto history_path = hdf_path("number_matrix") / "u";
+      if (split)
+        history_path /= "block_0";
+      file.push(history_path, true);
+      const std::size_t size = split ? (width == 2 ? 2 : 1) : 3;
+      std::vector<double> previous_values(size * size * width);
+      std::iota(previous_values.begin(), previous_values.end(), 1.0);
+      if constexpr (width == 2)
+        file.writeSlabReshaped(previous_values, std::array<std::size_t, 4>{1, size, size, 2}, "value");
+      else
+        file.writeSlabReshaped(previous_values, std::array<std::size_t, 3>{1, size, size}, "value");
+      file.pop();
+      file.pop();
+      file.close();
+      REQUIRE(file.open(filename));
+      file.push("parent", false);
+      CHECK_THROWS_WITH(estimator.registerOperatorEstimator(file),
+                        Catch::Matchers::ContainsSubstring("cannot append direct 1RDM data"));
+      CHECK(file.group_path_as_string() == "parent");
+      CHECK(file.is_dataset("rdm/matrix_convention") == labelled);
+      if (labelled)
+      {
+        std::string recorded;
+        file.read(recorded, "rdm/matrix_convention");
+        CHECK(recorded == legacy);
+      }
+      const auto history = testing::readAppendHistory(file, (hdf_path("rdm") / history_path / "value").string());
+      CHECK(history.first.front() == 1);
+      CHECK(history.second == previous_values);
+    }
 }
 } // namespace qmcplusplus

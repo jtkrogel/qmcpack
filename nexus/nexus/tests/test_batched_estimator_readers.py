@@ -101,6 +101,20 @@ def test_separate_density_matrix_sizes_and_metadata():
     np.testing.assert_array_equal(analyzer.info.basis_metadata.u.basis_factors,np.ones(2))
 
 
+def test_direct_density_matrix_uses_adjoint_analysis_convention():
+    native = np.array([[[.7 + .02j, .2 + .3j], [.4 - .15j, .5 - .03j]]])
+    packed = np.stack((native.real, native.imag), axis=-1)
+    payload = group(matrix_convention=np.array([b'direct']),
+                    number_matrix=group(u=group(value=packed),
+                                        d=group(kpoints=np.zeros((1, 3)), block_0=group(value=native.real.copy()))))
+    analyzer = DensityMatricesAnalyzer('rdm')
+    analyzer.load_data_local(obj(rdm=payload))
+    assert analyzer.info.matrix_convention == 'adjoint'
+    np.testing.assert_array_equal(analyzer.info.metadata.matrix_convention, [b'direct'])
+    np.testing.assert_array_equal(analyzer.data.number_matrix.u.value, native.swapaxes(-1, -2).conjugate())
+    np.testing.assert_array_equal(analyzer.data.number_matrix['d/block_0'].value, native.real.swapaxes(-1, -2))
+
+
 def test_density_matrix_analysis_handles_empty_and_truncated_species(monkeypatch):
     partial = np.repeat(np.diag([0.2,0.1])[None,...],4,axis=0)
     empty = np.zeros((4,3,3))

@@ -2312,6 +2312,11 @@ def process_stat_file(options):
         vlog(f"search paths:\n{str(qpaths).rstrip()}", n=2)
         qdata = obj()
         dfull = None
+        direct_density = (
+            options.quantity in ("1rdm", "obdm")
+            and "matrix_convention" in qstat
+            and array(qstat.matrix_convention).reshape(-1).tolist() in ([b"direct"], ["direct"])
+        )
         for dname, dpath in qpaths.items():
             packed = isinstance(dpath, tuple)
             if packed:
@@ -2324,6 +2329,11 @@ def process_stat_file(options):
             # end if
             if not packed:
                 d = array(qstat.get_path(dpath), dtype=float)
+                if direct_density:
+                    # The established partial-sum reference files use the adjoint convention.
+                    d = d.swapaxes(1, 2).copy()
+                    if d.ndim == 4:
+                        d[..., 1] *= -1
             else:
                 if dfull is None:
                     dfull = array(qstat.get_path(dpath), dtype=float)

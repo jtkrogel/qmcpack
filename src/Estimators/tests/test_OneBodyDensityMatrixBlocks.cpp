@@ -92,8 +92,8 @@ TEST_CASE("1RDM ragged contractions compute only the specified matrix blocks", "
       const int size=block.orbital_indices.size();
       Matrix<T> f(particles,size),r(particles,tile),b(tile,size),number(size,size),integrated,projected;
       allocated_matrix_elements+=number.size();
-      if(basis_first)projected.resize(size,tile);else integrated.resize(particles,size);
-      for(int n=0;n<particles;++n)for(int a=0;a<size;++a)f(n,a)=std::conj(phi_particle(n,block.orbital_indices[a]));
+      if(basis_first)projected.resize(tile,size);else integrated.resize(size,particles);
+      for(int n=0;n<particles;++n)for(int a=0;a<size;++a)f(n,a)=phi_particle(n,block.orbital_indices[a]);
       for(int begin=0;begin<samples;begin+=tile)
       {
         const int count=std::min(tile,samples-begin);
@@ -109,7 +109,7 @@ TEST_CASE("1RDM ragged contractions compute only the specified matrix blocks", "
       {
         T expected{};
         for(int n=0;n<particles;++n)for(int m=0;m<samples;++m)
-          expected+=std::conj(phi_particle(n,block.orbital_indices[a]))*ratio(n,m)*phi_sample(m,block.orbital_indices[b])/double(m+1);
+          expected+=std::conj(phi_sample(m,block.orbital_indices[a]))*ratio(n,m)*phi_particle(n,block.orbital_indices[b])/double(m+1);
         CHECK(std::abs(number(a,b)-expected)<2e-13);
       }
     }

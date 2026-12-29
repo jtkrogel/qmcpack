@@ -616,11 +616,11 @@ void OneBodyDensityMatrices::allocateBuffers(MeasurementBuffers<T>& buffers)
     {
       checkedProduct(size, tile_);
       buffers.integrated_basis.emplace_back();
-      buffers.projected_ratios.emplace_back(size, tile_);
+      buffers.projected_ratios.emplace_back(tile_, size);
     }
     else
     {
-      buffers.integrated_basis.emplace_back(particles, size);
+      buffers.integrated_basis.emplace_back(size, particles);
       buffers.projected_ratios.emplace_back();
     }
     buffers.number_matrix.emplace_back(size, size);
@@ -1339,8 +1339,7 @@ void OneBodyDensityMatrices::evaluateMatrixImpl(ParticleSet& particles, TrialWav
           for (std::size_t b = 0; b < basis.blockSize(block.block); ++b)
           {
             const auto orbital = basis.orbitalIndex(block.block, b);
-            buffers.particle_basis[slot](n, b) =
-                qmcplusplus::conj(basis.value<T>(orbital)) * basis.norms[orbital];
+            buffers.particle_basis[slot](n, b) = basis.value<T>(orbital) * basis.norms[orbital];
           }
         }
       }
@@ -1393,8 +1392,7 @@ void OneBodyDensityMatrices::evaluateMatrixImpl(ParticleSet& particles, TrialWav
               const int particle = species_firsts_[species] + n;
               const Real spin = is_spinor_ ? ssamples_[begin + m] : particles.spins[particle];
               particles.makeMoveWithSpin(particle, r - particles.R[particle], spin - particles.spins[particle]);
-              buffers.ratios[species](n, m) = qmcplusplus::conj(T(psi.calcRatio(particles, particle))) *
-                  samples_weights_[begin + m];
+              buffers.ratios[species](n, m) = T(psi.calcRatio(particles, particle)) * samples_weights_[begin + m];
               psi.rejectMove(particle);
               particles.rejectMove(particle);
             }
@@ -1408,7 +1406,7 @@ void OneBodyDensityMatrices::evaluateMatrixImpl(ParticleSet& particles, TrialWav
           psi.evaluateRatiosAlltoOne(particles, psi_ratios_);
           for (size_t species = 0; species < species_sizes_.size(); ++species)
             for (int n = 0; n < species_sizes_[species]; ++n)
-              buffers.ratios[species](n, m) = qmcplusplus::conj(T(psi_ratios_[species_firsts_[species] + n])) *
+              buffers.ratios[species](n, m) = T(psi_ratios_[species_firsts_[species] + n]) *
                   samples_weights_[begin + m];
         }
     }
@@ -1483,12 +1481,24 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
   if (instance_path.front() != '/')
     instance_path.insert(instance_path.begin(), '/');
   instance_path += my_name_;
+  const std::string convention = "direct";
+  if (file.is_group(my_name_))
+  {
+    const std::string convention_path = my_name_ + "/matrix_convention";
+    const bool has_convention = file.is_dataset(convention_path);
+    std::string previous_convention;
+    if (has_convention)
+      file.read(previous_convention, convention_path);
+    if ((has_convention && previous_convention != convention) ||
+        (!has_convention && file.is_group(my_name_ + "/number_matrix")))
+      throw std::runtime_error("OneBodyDensityMatrices: cannot append direct 1RDM data to the existing history at " +
+                               instance_path + " with a different matrix convention");
+  }
   h5desc_.clear();
   file.push(my_name_, true);
   writeMetadata(file, input_);
   auto spin_treatment = input_.get_spin_treatment();
   file.write(spin_treatment, "spin_treatment");
-  std::string convention = "adjoint: conj(phi(r_i))^T conj(Psi_i(x)/Psi) weight(x) phi(x)";
   std::string domain=all_space_density_ ? "all_space" : "finite_cell";
   std::string measure = is_spinor_ ? "d^3r ds/(2*pi)" : "d^3r";
   file.write(domain,"integration_domain");
