@@ -10,7 +10,7 @@ if a.periodic_boundary:
  sysnode.find("particleset[@name='ion']/group/attrib[@name='position']").text='0 0 0'
  sysnode.find("particleset[@name='e']/group/attrib[@name='position']").text='.2 .1 7.9 7.8 7.9 .3'
 es=sysnode.find('estimators');sf=E.SubElement(es,'estimator',type='StructureFactor',name='sf',target='e',writerho='yes');E.SubElement(sf,'parameter',name='kpoints').text='0 0 0 1 0 0 -1 0 0 0 1 0 0 0 1';E.SubElement(es,'estimator',type='MomentumDistribution',name='momentum',samples='64',kmax='1.0');rdm=E.SubElement(es,'estimator',type='OneBodyDensityMatrices',name='rdm')
-for k,v in dict(basis='myspo',integrator='density',samples=32,warmup=32,normalized='yes',volume_normed='no').items():E.SubElement(rdm,'parameter',name=k).text=str(v)
+for k,v in dict(basis='myspo',integrator='density',samples=32,warmup=32,normalization='numerical',normalization_points=32).items():E.SubElement(rdm,'parameter',name=k).text=str(v)
 E.indent(r);E.ElementTree(r).write(a.directory/'input.xml')
 ref=json.loads((a.directory/'reference.json').read_text());ref.update(periodic_cell=8,rdm=[[1,0],[0,1]],momentum_formula='2/V * (2*pi/alpha)**1.5 * exp(-k**2/(2*alpha))',structure_formula='1 + exp(-k**2/(4*alpha))');(a.directory/'reference.json').write_text(json.dumps(ref,indent=2))
 if a.periodic_boundary:

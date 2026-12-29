@@ -362,17 +362,25 @@ def test_momentum_named_species_and_legacy_reader(tmp_path,type_layout):
     with h5py.File(path,'w') as f:
         for name in ('custom','another'):
             g = f.create_group(name)
-            if type_layout=='scalar':
+            if type_layout=='variable_array':
+                metadata = g.create_group('output_metadata')
+                metadata['type'] = np.array(['MomentumDistribution'], dtype=h5py.string_dtype())
+                metadata['name'] = name
+                metadata['schema_version'] = 0
+                metadata['representation'] = 'reciprocal_vector'
+                metadata['kpoints'] = kpoints
+                metadata['species/0/name'] = 'u'
+                metadata['species/1/name'] = 'd'
+            elif type_layout=='scalar':
                 g['type'] = 'MomentumDistribution'
             elif type_layout=='fixed_array':
                 # Actual C++ hdf_archive string output is a length-one array.
                 g['type'] = np.array([b'MomentumDistribution'])
-            else:
-                g['type'] = np.array(['MomentumDistribution'],dtype=h5py.string_dtype())
             #end if
-            g['kpoints'] = kpoints
-            g['value'] = up+down
-            g['species_names'] = np.array(['u','d'],dtype='S')
+            if type_layout != 'variable_array':
+                g['kpoints'] = kpoints
+                g['value'] = up+down
+                g['species_names'] = np.array(['u','d'],dtype='S')
             g['species/0/value'] = up
             g['species/1/value'] = down
         #end for

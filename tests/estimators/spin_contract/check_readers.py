@@ -10,28 +10,35 @@ from nexus.qmcpack_quantity_analyzers import EnergyDensityAnalyzer,StructureFact
 from nexus.observables import MomentumDistributionQMC
 p=argparse.ArgumentParser();p.add_argument('file',type=Path);p.add_argument('--energy',default='energy');p.add_argument('--structure',default='sf');p.add_argument('--rdm',default='rdm');p.add_argument('--density',default='density');p.add_argument('--momentum',default='momentum');p.add_argument('--all-selections',action='store_true');a=p.parse_args()
 
-def check_selection(suffix):
- names={key:getattr(a,key)+suffix for key in ['energy','structure','rdm','density','momentum']}
- reader=HDFreader(str(a.file));source=reader.obj;QAanalyzer.method_info=obj(nblocks_exclude=0);results={}
- try:
-  if a.all_selections:
-   missing=[name for name in names.values() if name not in source]
-   if missing:raise AssertionError('Missing named collinear reader instances: '+str(missing))
-  if names['energy'] in source:
-   analyzer=EnergyDensityAnalyzer(names['energy']);analyzer.load_data_local(source);analyzer.analyze_local()
-   results['energy_fields']=list(analyzer.grids.grid.integral.keys())
-  if names['structure'] in source:
-   analyzer=StructureFactorAnalyzer(names['structure']);analyzer.load_data_local(source);analyzer.analyze_local();results['structure_channels']=list(analyzer.data.keys())
-  if names['rdm'] in source:
-   analyzer=DensityMatricesAnalyzer(names['rdm']);analyzer.load_data_local(source);results['rdm_channels']={name:list(channels.keys()) for name,channels in analyzer.data.items()}
-  if names['density'] in source:
-   QAanalyzer.run_info=obj(system=obj(structure=obj(axes=np.asarray(source[names['density']].cell))),file_prefix=a.file.stem,source_path=str(a.file.parent),input=obj())
-   QAanalyzer.method_info.series=0
-   analyzer=SpinDensityAnalyzer(names['density']);analyzer.load_data_local(source);results['density_channels']=list(analyzer.data.keys())
-  if names['momentum'] in source:
-   momentum=MomentumDistributionQMC();momentum.read_stat_h5(str(a.file),name=names['momentum']);results['momentum_reader']='passed'
-  return results
- finally:reader.hdf.close()
-
-results={name:check_selection(suffix) for name,suffix in [('default',''),('yes','_yes'),('no','_no')]} if a.all_selections else check_selection('')
+reader=HDFreader(str(a.file))
+QAanalyzer.method_info=obj(nblocks_exclude=0,series=0)
+results={}
+try:
+ source=reader.obj
+ suffixes=['','_second'] if a.all_selections else ['']
+ for suffix in suffixes:
+  ed=getattr(a,'energy')+suffix
+  if ed in source:
+   analyzer=EnergyDensityAnalyzer(ed);analyzer.load_data_local(source);analyzer.analyze_local()
+   results[ed]=list(analyzer.species.keys())
+  sf=getattr(a,'structure')+suffix
+  if sf in source:
+   analyzer=StructureFactorAnalyzer(sf);analyzer.load_data_local(source);analyzer.analyze_local()
+   results[sf]=list(analyzer.data.keys())
+  sd=getattr(a,'density')+suffix
+  if sd in source:
+   geometry=source[sd].output_metadata
+   QAanalyzer.run_info=obj(system=obj(structure=obj(axes=np.asarray(geometry.cell))),
+                           file_prefix=a.file.stem,source_path=str(a.file.parent),input=obj())
+   analyzer=SpinDensityAnalyzer(sd);analyzer.load_data_local(source)
+   results[sd]=list(analyzer.data.keys())
+ for name in [a.rdm,a.rdm+'_sum'] if a.all_selections else [a.rdm]:
+  if name in source:
+   analyzer=DensityMatricesAnalyzer(name);analyzer.load_data_local(source)
+   results[name]={kind:list(channels.keys()) for kind,channels in analyzer.data.items()}
+ if a.momentum in source:
+  momentum=MomentumDistributionQMC();momentum.read_stat_h5(str(a.file),name=a.momentum)
+  results[a.momentum]=list(momentum.raw.keys())
+finally:
+ reader.hdf.close()
 print(json.dumps(results,indent=2))

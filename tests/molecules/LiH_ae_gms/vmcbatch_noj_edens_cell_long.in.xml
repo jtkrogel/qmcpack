@@ -23,7 +23,7 @@ PROPERTY VALUES FOR THE ROHF  SELF-CONSISTENT FIELD WAVEFUNCTION
 
 -->
 <simulation>
-  <project id="vmc_noj_edens_vor_short" series="0">
+  <project id="vmcbatch_noj_edens_cell_long" series="0">
       <application name="qmcapp" role="molecu" class="serial" version="1.0"/>
     <parameter name="driver_version">batched</parameter>
    </project>
@@ -12045,11 +12045,13 @@ PROPERTY VALUES FOR THE ROHF  SELF-CONSISTENT FIELD WAVEFUNCTION
    <traces array="yes" write="no"/>
    <qmc method="vmc" move="pbyp">
     <estimators>
-           <estimator type="EnergyDensity" name="EDvoronoi" dynamic="e" static="ion0">
-             <spacegrid coord="voronoi"/>
+           <estimator type="EnergyDensity" name="EDcell" dynamic="e" static="ion0">
+             <parameter name="grid">8 8 8</parameter>
+             <parameter name="cell">12 0 0 0 12 0 0 0 12</parameter>
+             <parameter name="center">0 0 0</parameter>
            </estimator>
     </estimators>
-      <parameter name="blocks"              >    200             </parameter>
+      <parameter name="blocks"              >    2000            </parameter>
       <parameter name="steps"               >    3000            </parameter>
       <parameter name="subSteps"            >    3               </parameter>
       <parameter name="timestep"            >    0.4             </parameter>

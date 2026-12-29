@@ -15,7 +15,6 @@
 #include "Utilities/for_testing/Catch2Approx.h"
 
 #include "EnergyDensityEstimator.h"
-#include "NESpaceGrid.h"
 #include <iostream>
 #include "EstimatorTesting.h"
 #include "EnergyDensityTest.h"
@@ -143,14 +142,7 @@ TEST_CASE("NEEnergyDensityEstimator::AccumulateIntegration", "[estimators]")
   rng.init(101);
 
   e_den_est.accumulate(eden_test.getWalkerList(), pset_list, twf_list, ham_list, rng);
-  auto spacegrids = e_den_est.getSpaceGrids();
-
-  decltype(spacegrids)::value_type::type& grid = spacegrids[0];
-
-  double summed_grid = 0;
-  // grid memory layout is (W)eight (T) Kinetic (V) potential
-  for (int i = 0; i < 16000; i++)
-    summed_grid += *(grid.getDataVector().begin() + i * 3 + 2) + *(grid.getDataVector().begin() + i * 3 + 1);
+  const double summed_grid = testing::sumEnergyDensity(e_den_est, eden_test.getGoldElements().pset_ions.getTotalNum());
 
   using namespace std::string_literals;
   auto expected_sum = pph_logger.sumOverSome({"local_potential"s, "kinetic_energy"s, "ion_potential"s});
@@ -218,14 +210,7 @@ TEST_CASE("NEEnergyDensityEstimator::Collect", "[estimators]")
   rng.init(101);
 
   e_den_est.accumulate(eden_test.getWalkerList(), pset_list, twf_list, ham_list, rng);
-  auto spacegrids = e_den_est.getSpaceGrids();
-
-  decltype(spacegrids)::value_type::type& grid = spacegrids[0];
-
-  double summed_grid = 0;
-  // grid memory layout is (W)eight (T) Kinetic (V) potential
-  for (int i = 0; i < 16000; i++)
-    summed_grid += *(grid.getDataVector().begin() + i * 3 + 2) + *(grid.getDataVector().begin() + i * 3 + 1);
+  const double summed_grid = testing::sumEnergyDensity(e_den_est, eden_test.getGoldElements().pset_ions.getTotalNum());
 
   using namespace std::string_literals;
   auto expected_sum = pph_logger.sumOverSome({"local_potential"s, "kinetic_energy"s, "ion_potential"s});

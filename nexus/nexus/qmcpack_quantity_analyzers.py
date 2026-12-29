@@ -80,6 +80,7 @@ from numpy.linalg import LinAlgError, det, eig, inv
 
 from . import numpy_extensions as npe
 from .developer import FileFormatError, NexusError, obj, sorted_generic
+from .estimator_hdf import decode_hdf_string
 from .fileio import XsfFile
 from .hdfreader import HDFgroup, HDFreader
 from .numerics import equilibration_length, ndgrid, simplestats, simstats
@@ -471,14 +472,13 @@ class EnergyDensityAnalyzer(HDFAnalyzer):
         if name in data:
             hdfg = data[name]
             hdfg._remove_hidden(deep=False)
-            if 'backend' in hdfg:
-                backend = np.asarray(hdfg.backend).reshape(-1)[0]
-                if isinstance(backend,bytes):
-                    backend = backend.decode()
-                if backend == 'rectilinear':
-                    self._load_rectilinear(hdfg)
-                    del data[name]
-                    return
+            from .estimator_hdf import versioned_metadata, decode_hdf_string
+            if versioned_metadata(hdfg, 'EnergyDensity') is not None:
+                self._load_rectilinear(hdfg)
+                del data[name]
+                return
+            if ('type' in hdfg and decode_hdf_string(hdfg.type) == 'EnergyDensity') or 'backend' in hdfg:
+                raise ValueError('Batched EnergyDensity requires versioned Cartesian output')
             self.data.update(**hdfg)
             del data[name]
         else:
@@ -487,70 +487,78 @@ class EnergyDensityAnalyzer(HDFAnalyzer):
     #end def load_data_local
 
 
-    def _load_rectilinear(self,hdfg):
+    def _load_rectilinear(self, hdfg):
+        from .estimator_hdf import cartesian_density_geometry, indexed_species
         hdfg._remove_hidden()
         self.info.direct_rectilinear = True
-        self.metadata = obj()
-        for name,value in hdfg.items():
-            if name not in {'grids','outside','ions'}:
-                self.metadata[name] = value
-        self.metadata.grids = obj()
-        self.data.grids = HDFgroup()
-        for name,grid in hdfg.grids.items():
-            metadata = obj()
-            for key,value in grid.items():
-                if key not in {'value','outside'}:
-                    metadata[key] = value
-            self.metadata.grids[name] = metadata
-            channel = HDFgroup()
-            channel.value = grid.value
-            channel.outside = HDFgroup()
-            channel.outside.value = grid.outside
-            self.data.grids[name] = channel
-        for name in ('outside','ions'):
-            if name in hdfg:
-                self.data[name] = hdfg[name]
-        for group in self.data.values():
-            group._remove_hidden()
+        self.metadata = hdfg.output_metadata
+        grid, _, _, _ = cartesian_density_geometry(self.metadata)
+        self.info.grid = tuple(grid)
+        lengths = set()
+        for key, _ in indexed_species(self.metadata.species):
+            inside = hdfg.species[key]
+            outside = hdfg.outside.species[key]
+            if inside.value.ndim != 3 or inside.value.shape[1:] != (np.prod(grid), 3):
+                raise ValueError('Invalid EnergyDensity voxel history')
+            if outside.value.shape != (len(inside.value), 3):
+                raise ValueError('Invalid EnergyDensity outside history')
+            lengths.add(len(inside.value))
+            self.data['species/' + key] = inside
+            self.data['outside/species/' + key] = outside
+        if 'fixed_species' in self.metadata:
+            for key, _ in indexed_species(self.metadata.fixed_species):
+                population = int(np.asarray(self.metadata.fixed_species[key].population).item())
+                if population:
+                    sites = hdfg.fixed_species[key]
+                    if sites.value.ndim != 2 or sites.value.shape[1] != population:
+                        raise ValueError('Invalid EnergyDensity fixed-site history')
+                    lengths.add(len(sites.value))
+                    self.data['fixed_species/' + key] = sites
+        if len(lengths) != 1:
+            raise ValueError('Inconsistent EnergyDensity history lengths')
     #end def _load_rectilinear
 
 
     def _analyze_rectilinear(self):
+        from .estimator_hdf import indexed_species
         nbe = QAanalyzer.method_info.nblocks_exclude
         self.info.nblocks_exclude = nbe
-        def summarize(values,shape=None):
-            values = np.asarray(values)
-            if values.ndim < 2 or values.shape[-1] < 3 or values.shape[-1] % 3 or len(values) <= nbe:
-                raise ValueError('invalid or empty rectilinear energy-density blocks')
-            result = obj()
-            fields = obj(W=values[...,0],T=values[...,1],V=values[...,2],
-                         E=values[...,1]+values[...,2])
-            labels = self.metadata.fields if 'fields' in self.metadata else None
-            fields.update(_energy_density_species_blocks(values,labels))
-            for name,blocks in fields.items():
-                mean,variance,error,kappa = simstats(blocks[nbe:,...],dim=0)
-                if shape is not None:
-                    mean = np.asarray(mean).reshape(shape)
-                    variance = np.asarray(variance).reshape(shape)
-                    error = np.asarray(error).reshape(shape)
-                result[name] = obj(mean=mean,variance=variance,error=error,kappa=kappa)
-            return result
-        self.grids = obj()
-        for name,channel in self.data.grids.items():
-            metadata = self.metadata.grids[name]
-            shape = tuple(np.asarray(metadata.grid,dtype=int))
-            if len(shape) != 3 or np.prod(shape) != channel.value.shape[1]:
-                raise ValueError('energy-density measurement shape mismatch: '+name)
-            grid = summarize(channel.value,shape)
-            grid.metadata = metadata
-            # Sum each block before estimating errors, preserving voxel covariance.
-            grid.integral = summarize(channel.value.sum(axis=1))
-            grid.outside = summarize(channel.outside.value)
-            self.grids[name] = grid
-        self.outside = summarize(self.data.outside.value)
-        if 'ions' in self.data:
-            self.ions = summarize(self.data.ions.value)
-            self.ions.integral = summarize(self.data.ions.value.sum(axis=1))
+
+        def summarize(blocks, shape=None):
+            mean, variance, error, kappa = simstats(blocks[nbe:], dim=0)
+            if shape is not None:
+                mean = np.asarray(mean).reshape(shape)
+                variance = np.asarray(variance).reshape(shape)
+                error = np.asarray(error).reshape(shape)
+            return obj(mean=mean, variance=variance, error=error, kappa=kappa)
+
+        def fields(values, shape=None):
+            return obj(W=summarize(values[..., 0], shape), T=summarize(values[..., 1], shape),
+                       V=summarize(values[..., 2], shape), E=summarize(values[..., 1] + values[..., 2], shape))
+
+        self.species = obj()
+        total_energy = None
+        for key, name in indexed_species(self.metadata.species):
+            inside = self.data['species/' + key].value
+            outside = self.data['outside/species/' + key].value
+            channel = fields(inside, self.info.grid)
+            channel.name = name
+            channel.integral = fields(inside.sum(axis=1))
+            channel.outside = fields(outside)
+            channel.including_outside = fields(inside.sum(axis=1) + outside)
+            energy = inside[..., 1:].sum(axis=(1, 2)) + outside[..., 1:].sum(axis=1)
+            total_energy = energy if total_energy is None else total_energy + energy
+            self.species[key] = channel
+        self.fixed_species = obj()
+        if 'fixed_species' in self.metadata:
+            for key, name in indexed_species(self.metadata.fixed_species):
+                path = 'fixed_species/' + key
+                if path in self.data:
+                    values = self.data[path].value
+                    integrated = values.sum(axis=1)
+                    self.fixed_species[key] = obj(name=name, V=summarize(values), integral=summarize(integrated))
+                    total_energy += integrated
+        self.integral = summarize(total_energy)
     #end def _analyze_rectilinear
 
 
@@ -1669,10 +1677,42 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
     #end def __init__
 
 
+    @staticmethod
+    def _versioned_channels(measured, metadata):
+        from .estimator_hdf import indexed_species
+        result = HDFgroup()
+        result._remove_hidden()
+        if 'sum' in metadata:
+            channels = [('sum', metadata['sum'], measured['sum'] if 'sum' in measured else None)]
+        else:
+            channels = [(name, metadata.species[key], measured.species[key] if key in measured.species else None)
+                        for key, name in indexed_species(metadata.species)
+                        if 'matrix_layout' in metadata.species[key] and 'species' in measured]
+        for name, channel_metadata, history in channels:
+            if history is None:
+                continue
+            channel = HDFgroup()
+            channel._remove_hidden()
+            for key, value in channel_metadata.items():
+                if not key.startswith('block_'):
+                    channel[key] = value
+            if 'value' in history:
+                channel.value = history.value
+            for key, value in history.items():
+                if key.startswith('block_'):
+                    block = HDFgroup()
+                    block._remove_hidden()
+                    block.update(channel_metadata[key])
+                    block.value = value.value
+                    channel[key] = block
+            result[name] = channel
+        return result
+
+
     def load_data_local(self,data=None):
         if data is None:
             raise ValueError('attempted load without data')
-        from .estimator_hdf import _read_manifest_tree, _density_manifest_axes, decode_hdf_string
+        from .estimator_hdf import _read_manifest_tree, _density_manifest_axes, decode_hdf_string, versioned_metadata
         loc_data = QAHDFdata()
         name = self.info.name
         self.info.complex = False
@@ -1682,6 +1722,16 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
             matrices = data[name]
             del data[name]
             matrices._remove_hidden()
+            identity = versioned_metadata(matrices, 'OneBodyDensityMatrices')
+            modern = identity is not None
+            if modern:
+                metadata = matrices.output_metadata
+                channels = self._versioned_channels(matrices, metadata)
+                matrices = obj()
+                for key, value in metadata.items():
+                    if key not in ('species', 'sum'):
+                        matrices[key] = value
+                matrices.number_matrix = channels
             stored_convention = (decode_hdf_string(matrices.matrix_convention)
                                  if 'matrix_convention' in matrices else 'adjoint')
             self.info.matrix_convention = ('adjoint' if stored_convention == 'direct' or
@@ -1714,7 +1764,8 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
                     if 'basis_manifest' in channel:
                         reference = decode_hdf_string(channel.basis_manifest)
                         prefix,separator,basis_name = reference.partition('/orbital_manifest/')
-                        if (not separator or prefix.rstrip('/').rsplit('/',1)[-1] != name or
+                        parent = prefix.removesuffix('/output_metadata') if modern else prefix
+                        if (not separator or parent.rstrip('/').rsplit('/',1)[-1] != name or
                             manifest is None or basis_name not in manifest):
                             raise ValueError('Invalid density-matrix basis manifest reference')
                         if basis_name not in axis_cache:
@@ -1749,13 +1800,16 @@ class DensityMatricesAnalyzer(HDFAnalyzer):
                         if common or axes is not None or block_name is not None:
                             metadata = obj()
                             metadata.update(common)
-                            selected = np.asarray(unit.orbital_indices,dtype=int) if 'orbital_indices' in unit else \
-                                np.arange(output.value.shape[1],dtype=int)
+                            indices = 'matrix_axis_indices' if modern else 'orbital_indices'
+                            selected = (np.asarray(unit[indices], dtype=int) if indices in unit else
+                                        np.arange(output.value.shape[1], dtype=int))
                             if selected.shape != (output.value.shape[1],) or np.any(selected<0):
                                 raise ValueError('Invalid density-matrix orbital indices')
                             if axes is not None and np.any(selected>=len(axes)):
                                 raise ValueError('Density-matrix indices exceed its manifest')
-                            metadata.orbital_indices = selected
+                            metadata.matrix_axis_indices = selected
+                            metadata.orbital_indices = (np.asarray(unit.orbital_indices, dtype=np.int64)
+                                                        if modern else selected)
                             metadata.orbital_axes = [axes[int(i)] for i in selected] if axes is not None else None
                             metadata.channel = species
                             if block_name is not None:
@@ -2133,11 +2187,18 @@ class DensityAnalyzerBase(HDFAnalyzer):
 
         s = deepcopy(self.info.structure)
         p = s.pos.ravel()
-        if p.min()>0 and p.max()<1.0:
+        if p.size and p.min()>0 and p.max()<1.0:
             s.pos_to_cartesian()
         #end if
         s.change_units('A')
-        cell   = s.axes
+        cell = s.axes
+        corner, bconds = None, None
+        if 'histogram_geometry' in self.info:
+            from .unit_converter import convert
+            _, cell, corner, periodic = self.info.histogram_geometry
+            cell = convert(cell, 'B', 'A')
+            corner = convert(corner, 'B', 'A')
+            bconds = tuple('p' if p else 'o' for p in periodic)
 
         f = XsfFile()
         f.incorporate_structure(s)
@@ -2151,15 +2212,15 @@ class DensityAnalyzerBase(HDFAnalyzer):
         print('writing to ',self.info.source_path,prefix)
 
         # mean
-        f.add_density(cell,density,centered=c,add_ghost=g)
+        f.add_density(cell,density,corner=corner,centered=c,add_ghost=g,grid_bconds=bconds)
         f.write(os.path.join(self.info.source_path,prefix+'.xsf'))
 
         # mean + errorbar
-        f.add_density(cell,density+density_err,centered=c,add_ghost=g)
+        f.add_density(cell,density+density_err,corner=corner,centered=c,add_ghost=g,grid_bconds=bconds)
         f.write(os.path.join(self.info.source_path,prefix+'+err.xsf'))
 
         # mean - errorbar
-        f.add_density(cell,density-density_err,centered=c,add_ghost=g)
+        f.add_density(cell,density-density_err,corner=corner,centered=c,add_ghost=g,grid_bconds=bconds)
         f.write(os.path.join(self.info.source_path,prefix+'-err.xsf'))
     #end def write_single_density
 
@@ -2181,18 +2242,25 @@ class SpinDensityAnalyzer(DensityAnalyzerBase):
             return
         hdata = data[name]
         hdata._remove_hidden()
+        from .estimator_hdf import versioned_metadata, cartesian_density_geometry, indexed_species
         self.data = QAHDFdata()
         metadata = obj()
-        for key,value in hdata.items():
-            if isinstance(value,HDFgroup) and 'value' in value:
-                self.data[key] = value
-            else:
-                metadata[key] = value
+        if versioned_metadata(hdata, 'SpinDensity') is not None:
+            metadata = hdata.output_metadata
+            self.info.histogram_geometry = cartesian_density_geometry(metadata)
+            for key, label in indexed_species(metadata.species):
+                self.data[label] = hdata.species[key]
+        else:
+            for key, value in hdata.items():
+                if isinstance(value, HDFgroup) and 'value' in value:
+                    self.data[key] = value
+                else:
+                    metadata[key] = value
         del data[name]
         if metadata:
             self.metadata = metadata
         if 'grid' in metadata:
-            g = np.asarray(metadata.grid, dtype=int)
+            g = np.asarray(metadata.grid, dtype=int).reshape(-1)
         elif 'grid' in self.info.xml:
             g = self.info.xml.grid
         else:
@@ -2238,21 +2306,20 @@ class SpinDensityAnalyzer(DensityAnalyzerBase):
 
     def write_density(self,format='xsf'):
         nbe = self.info.nblocks_exclude
-        umean = self.u.mean
-        uerr  = self.u.error
-        dmean = self.d.mean
-        derr  = self.d.error
-
-        upd_data = self.data.u.value + self.data.d.value
-        umd_data = self.data.u.value - self.data.d.value
-
-        upd_mean,upd_err = simplestats(upd_data[nbe:,...],dim=0)
-        umd_mean,umd_err = simplestats(umd_data[nbe:,...],dim=0)
-
-        self.write_single_density('spindensity_u'  ,umean   ,uerr   ,format)
-        self.write_single_density('spindensity_d'  ,dmean   ,derr   ,format)
-        self.write_single_density('spindensity_u+d',upd_mean,upd_err,format)
-        self.write_single_density('spindensity_u-d',umd_mean,umd_err,format)
+        channels = {key: data.value for key, data in self.data.items() if key != 'total'}
+        if not channels:
+            channels = {'total': self.data.total.value}
+        for name, blocks in channels.items():
+            mean, error = simplestats(blocks[nbe:], dim=0)
+            self.write_single_density('spindensity_' + name, mean, error, format)
+        if len(channels) > 1:
+            if set(channels) == {'u', 'd'}:
+                combinations = {'u+d': channels['u'] + channels['d'], 'u-d': channels['u'] - channels['d']}
+            else:
+                combinations = {'total': np.sum(list(channels.values()), axis=0)}
+            for name, blocks in combinations.items():
+                mean, error = simplestats(blocks[nbe:], dim=0)
+                self.write_single_density('spindensity_' + name, mean, error, format)
     #end def write_density
 #end class SpinDensityAnalyzer
 
@@ -2277,6 +2344,22 @@ class StructureFactorAnalyzer(HDFAnalyzer):
         hdata._remove_hidden()
         self.data = QAHDFdata()
         self.metadata = obj()
+        if 'output_metadata' in hdata:
+            self.metadata.update(hdata.output_metadata)
+            for key, value in self.unpack_pair_histories(hdata).items():
+                group = HDFgroup()
+                group.value = value
+                group._remove_hidden()
+                self.data[key] = group
+            if 'fixed_species' in hdata:
+                fixed = hdata.fixed_species
+                self.metadata.rhok_ion = np.stack(
+                    [np.asarray(fixed[str(i)].rho.value) for i in range(len(fixed))])
+                ion_rho = self.metadata.rhok_ion.sum(axis=0)
+                self.metadata.sfk_ion_ion = np.square(ion_rho).sum(axis=-1)
+            del data[name]
+            return
+
         observables = {'sfk_e_e', 'rhok_e', 'rhok_e_e', 'total',
                        'species_pair', 'species_rho'}
         for key,value in hdata.items():
@@ -2290,18 +2373,111 @@ class StructureFactorAnalyzer(HDFAnalyzer):
                 if 'value' not in group or np.asarray(group.value).ndim < 2:
                     raise ValueError('invalid structure-factor block data: '+key)
                 self.data[key] = group
+            elif key in {'sofk', 'rho'}:
+                self.metadata[key] = obj(value_components=value.value_components)
             elif key != 'value':
                 self.metadata[key] = value
-        # Legacy total-only estimators store value directly in the named group.
-        if 'value' in hdata:
+        if 'sofk' in hdata or ('value' in hdata and 'value_components' in hdata):
+            for key, value in self.unpack_block_components(hdata).items():
+                group = HDFgroup()
+                group.value = value
+                group._remove_hidden()
+                self.data[key] = group
+        elif 'value' in hdata:
+            # Legacy total-only estimators store value directly in the named group.
             group = HDFgroup()
             group.value = hdata.value
             if 'value_squared' in hdata:
                 group.value_squared = hdata.value_squared
             group._remove_hidden()
             self.data.total = group
+        if 'rhok_ion' in self.metadata and 'sfk_ion_ion' not in self.metadata:
+            ion_rho = np.asarray(self.metadata.rhok_ion).sum(axis=0)
+            self.metadata.sfk_ion_ion = np.square(ion_rho).sum(axis=-1)
         del data[name]
     #end def load_data_local
+
+
+    @staticmethod
+    def unpack_pair_histories(hdata):
+        metadata = hdata.output_metadata
+        if np.asarray(metadata.schema_version).item() != 0:
+            raise ValueError('unsupported StructureFactor schema version')
+        species = metadata.species
+        count = len(species)
+        populations = [int(np.asarray(species[str(i)].population).item()) for i in range(count)]
+        diagonal, cross, pairs = [], [], []
+        for i in range(count):
+            for j in range(i, count):
+                values = np.asarray(hdata.species[str(i)][str(j)].value)
+                if i == j and values.ndim == 2:
+                    diagonal.append(values)
+                    pairs.append(np.stack((values, np.zeros_like(values)), axis=-1))
+                elif i < j and values.ndim == 3 and values.shape[-1] == 2:
+                    cross.append(values[..., 0])
+                    pairs.append(values)
+                else:
+                    raise ValueError(f'invalid StructureFactor species pair ({i}, {j})')
+        raw = np.sum(diagonal, axis=0)
+        if cross:
+            raw += 2 * np.sum(cross, axis=0)
+        blocks = dict(sfk_e_e=raw, total=raw / sum(populations), species_pair=np.stack(pairs, axis=1))
+        if 'rho' in hdata:
+            means = [np.asarray(hdata.rho.species[str(i)].value) for i in range(count)]
+            if any(mean.shape != raw.shape + (2,) for mean in means):
+                raise ValueError('inconsistent StructureFactor Fourier density history')
+            blocks['species_rho'] = np.stack(means, axis=1)
+            blocks['rhok_e'] = blocks['species_rho'].sum(axis=1)
+        return blocks
+
+
+    @staticmethod
+    def component_rows(group):
+        values = np.asarray(group.value)
+        labels = [decode_hdf_string(label) for label in group.value_components]
+        if values.ndim != 3 or values.shape[1] != len(labels) or len(set(labels)) != len(labels):
+            raise ValueError('invalid StructureFactor value component layout')
+        return {label: values[:, i, :] for i, label in enumerate(labels)}
+
+
+    @staticmethod
+    def unpack_block_components(hdata):
+        sofk = hdata.sofk if 'sofk' in hdata else hdata
+        rows = StructureFactorAnalyzer.component_rows(sofk)
+        if 'rho' in hdata:
+            density = StructureFactorAnalyzer.component_rows(hdata.rho)
+            sofk_blocks, _, sofk_kpoints = sofk.value.shape
+            rho_blocks, _, rho_kpoints = hdata.rho.value.shape
+            if (sofk_blocks, sofk_kpoints) != (rho_blocks, rho_kpoints) or rows.keys() & density.keys():
+                raise ValueError('inconsistent StructureFactor sofk and rho histories')
+            rows.update(density)
+        populations = np.asarray(hdata.species_populations)
+        blocks = {}
+        if 'species_pair_indices' in hdata:
+            pairs = []
+            for a, b in hdata.species_pair_indices:
+                label = f'pair_{a}_{b}'
+                real = rows[label + '_real']
+                imag = rows[label + '_imag'] if a != b else np.zeros_like(real)
+                pairs.append(np.stack((real, imag), axis=-1))
+            blocks['species_pair'] = np.stack(pairs, axis=1)
+            pair_indices = np.asarray(hdata.species_pair_indices)
+            diagonal = pair_indices[:, 0] == pair_indices[:, 1]
+            power = blocks['species_pair'][..., 0]
+            blocks['sfk_e_e'] = power[:, diagonal, :].sum(axis=1) + 2 * power[:, ~diagonal, :].sum(axis=1)
+            if 'density_0_real' in rows:
+                densities = []
+                for i in range(len(populations)):
+                    densities.append(np.stack((rows[f'density_{i}_real'], rows[f'density_{i}_imag']), axis=-1))
+                blocks['species_rho'] = np.stack(densities, axis=1)
+                blocks['rhok_e'] = blocks['species_rho'].sum(axis=1)
+        else:
+            # Own this buffer because ensemble operations modify observables in place.
+            blocks['sfk_e_e'] = rows['total_power'].copy()
+            if 'density_total_real' in rows:
+                blocks['rhok_e'] = np.stack((rows['density_total_real'], rows['density_total_imag']), axis=-1)
+        blocks['total'] = blocks['sfk_e_e'] / populations.sum()
+        return blocks
 
 
     def analyze_local(self):

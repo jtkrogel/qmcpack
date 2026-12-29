@@ -50,12 +50,11 @@ TEST_CASE("StructureFactorInput::parseXML::invalid", "[estimators]")
 TEST_CASE("StructureFactor input independent grids and channel controls", "[estimators][sfgrid]")
 {
   Libxml2Document doc;
-  REQUIRE(doc.parseFromString(R"(<estimator type="StructureFactor" spin_resolved="yes" writerho="yes">
+  REQUIRE(doc.parseFromString(R"(<estimator type="StructureFactor" writerho="yes">
     <parameter name="kmax">3.5</parameter><parameter name="include_k0">yes</parameter></estimator>)"));
   StructureFactorInput input(doc.getRoot());
   CHECK(input.get_target() == "e");
   CHECK(input.get_write_hdf5());
-  CHECK(input.get_spin_resolved());
   CHECK(input.get_include_k0());
   CHECK(input.has_kmax());
   CHECK(input.get_kmax() == Approx(3.5));

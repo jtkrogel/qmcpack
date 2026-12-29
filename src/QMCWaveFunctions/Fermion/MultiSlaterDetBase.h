@@ -57,6 +57,14 @@ public:
   const std::vector<std::vector<size_t>>& get_C2node() const { return *C2node; }
   const std::vector<ValueType>& getLinearExpansionCoefs() const;
 
+  struct DeterminantSource
+  {
+    std::string file;
+    std::vector<int> indices;
+  };
+  void setDeterminantSource(std::shared_ptr<const DeterminantSource> source) { determinant_source_ = std::move(source); }
+  const std::shared_ptr<const DeterminantSource>& getDeterminantSource() const { return determinant_source_; }
+
   void checkInVariablesExclusive(OptVariables& active) override;
   void resetParametersExclusive(const OptVariables& active) override;
 
@@ -83,6 +91,7 @@ protected:
   std::shared_ptr<CSFData> csf_data_;
   /// True if CI/CSF coefficients are optimized
   bool CI_Optimizable = false;
+  std::shared_ptr<const DeterminantSource> determinant_source_;
 };
 } // namespace qmcplusplus
 #endif

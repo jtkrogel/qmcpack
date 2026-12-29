@@ -48,7 +48,7 @@ public:
                             const RefVector<ParticleSet>& particles)
   {
     estimator.validateWeights(walkers);
-    if (walkers.size() != particles.size() || !estimator.other_ids_.empty())
+    if (walkers.size() != particles.size() || estimator.fixed_ != nullptr)
       throw std::runtime_error("AA-only PairCorrelation benchmark received incompatible inputs");
     for (const ParticleSet& particle : particles) estimator.validateParticles(particle);
     DistanceTable::DistRow distances(estimator.n_e_);
@@ -344,10 +344,10 @@ TEST_CASE("PairCorrelation appends radial blocks to HDF", "[estimators][pair_con
   }
   file.close();
   REQUIRE(file.open("pair_blocks.h5"));
-  testing::checkCustomOutputAppend(estimator, file, {"gofr/gofr_e_0_0/values", "gofr/gofr_e_total/values"});
+  testing::checkCustomOutputAppend(estimator, file, {"gofr/species/0/0/value"});
   std::vector<double> values;
   std::array<std::size_t, 2> shape{{3, 4}};
-  REQUIRE_NOTHROW(file.readSlabReshaped(values, shape, "gofr/gofr_e_0_0/values"));
+  REQUIRE_NOTHROW(file.readSlabReshaped(values, shape, "gofr/species/0/0/value"));
   REQUIRE(values.size() == 12);
   CHECK(values[0] > 0);
   CHECK(values[3] == 0);
@@ -356,16 +356,16 @@ TEST_CASE("PairCorrelation appends radial blocks to HDF", "[estimators][pair_con
   double pairs = -1, normalization_volume = -1;
   int population = -1;
   std::string species;
-  REQUIRE(file.readEntry(pairs, "gofr/gofr_e_0_0/pair_population"));
-  REQUIRE(file.readEntry(population, "gofr/gofr_e_0_0/first_population"));
-  REQUIRE(file.readEntry(species, "gofr/gofr_e_0_0/first_species"));
-  REQUIRE(file.readEntry(normalization_volume, "gofr/gofr_e_0_0/normalization_volume"));
+  REQUIRE(file.readEntry(pairs, "gofr/output_metadata/species/0/0/pair_population"));
+  REQUIRE(file.readEntry(population, "gofr/output_metadata/species/0/population"));
+  REQUIRE(file.readEntry(species, "gofr/output_metadata/species/0/name"));
+  REQUIRE(file.readEntry(normalization_volume, "gofr/output_metadata/normalization_volume"));
   CHECK(pairs == 1);
   CHECK(population == 2);
   CHECK(species == "u");
   CHECK(normalization_volume == 1);
   std::vector<double> shells;
-  REQUIRE(file.readEntry(shells, "gofr/gofr_e_0_0/shell_volumes"));
+  REQUIRE(file.readEntry(shells, "gofr/output_metadata/shell_volumes"));
   REQUIRE(shells.size() == 4);
   CHECK(shells[0] == Approx(4 * M_PI / 3 * 0.25 * 0.25 * 0.25));
 }
@@ -546,7 +546,7 @@ TEST_CASE("PairCorrelation diagnoses unrepresentable histogram requests", "[esti
   CHECK_THROWS_AS(PairCorrelationEstimator(PairCorrelationInput(doc.getRoot()), {}, particles), UniformCommunicateError);
 }
 
-TEST_CASE("PairCorrelation records finite-pair and aggregated source channel definitions", "[estimators][pair_contract]")
+TEST_CASE("PairCorrelation resolves both species axes for fixed and dynamic pairs", "[estimators][pair_contract]")
 {
   const SimulationCell cell;
   ParticleSet particles(cell), ions(cell);
@@ -570,34 +570,28 @@ TEST_CASE("PairCorrelation records finite-pair and aggregated source channel def
   walker.Weight = 1.25;
   FakeRandom<double> rng;
   estimator.accumulate({walker}, {particles}, {}, {}, rng);
-  const std::array<double, 5> populations{1, 2, 0, 6, 3};
-  const std::array<int, 5> first_counts{2, 2, 1, 3, 3}, second_counts{2, 1, 1, 2, 1};
-  const std::array<std::string, 5> first_species{"up", "up", "down", "all", "all"};
-  const std::array<std::string, 5> second_species{"up", "down", "down", "A", "B"};
-  const std::array<std::string, 5> paths{"gofr_e_0_0", "gofr_e_0_1", "gofr_e_1_1", "gofr_ion_e_A", "gofr_ion_e_B"};
+  const std::array<double, 7> populations{1, 2, 0, 4, 2, 2, 1};
+  const std::array<std::string, 7> paths{"species/0/0", "species/0/1", "species/1/1",
+                                         "fixed_species/0/0", "fixed_species/0/1",
+                                         "fixed_species/1/0", "fixed_species/1/1"};
   hdf_archive file;
   REQUIRE(file.create("pair_physical_channels.h5"));
   estimator.registerOperatorEstimator(file);
-  for (int channel = 0; channel < 5; ++channel)
+  for (std::size_t channel = 0; channel < paths.size(); ++channel)
   {
     CAPTURE(channel);
     CHECK(estimator.get_data()[2 * channel] == Approx(populations[channel] > 0 ? walker.Weight / (4 * M_PI / 3) : 0));
     CHECK(estimator.get_data()[2 * channel + 1] == 0);
-    const auto path = "physical_channels/" + paths[channel] + "/";
+    const auto path = "physical_channels/output_metadata/" + paths[channel] + "/";
     double pairs = -1;
-    int first = -1, second = -1;
-    std::string first_name, second_name;
     REQUIRE(file.readEntry(pairs, path + "pair_population"));
-    REQUIRE(file.readEntry(first, path + "first_population"));
-    REQUIRE(file.readEntry(second, path + "second_population"));
-    REQUIRE(file.readEntry(first_name, path + "first_species"));
-    REQUIRE(file.readEntry(second_name, path + "second_species"));
     CHECK(pairs == populations[channel]);
-    CHECK(first == first_counts[channel]);
-    CHECK(second == second_counts[channel]);
-    CHECK(first_name == first_species[channel]);
-    CHECK(second_name == second_species[channel]);
   }
+  std::string species;
+  REQUIRE(file.readEntry(species, "physical_channels/output_metadata/species/1/name"));
+  CHECK(species == "down");
+  REQUIRE(file.readEntry(species, "physical_channels/output_metadata/fixed_species/0/name"));
+  CHECK(species == "A");
 }
 
 
@@ -653,7 +647,7 @@ TEST_CASE("PairCorrelation corrected row allocation and pair-map benchmark", "[.
 
 namespace qmcplusplus
 {
-TEST_CASE("Unresolved pair counts use total population and spinors select spatial pairs", "[estimators][spin_contract]")
+TEST_CASE("PairCorrelation preserves spatial pair counts for spinors", "[estimators][spin_contract]")
 {
   const SimulationCell cell;
   for (const bool spinor : {false, true})
@@ -661,36 +655,28 @@ TEST_CASE("Unresolved pair counts use total population and spinors select spatia
     ParticleSet electrons(cell);
     electrons.setName("e");
     electrons.getSpeciesSet().addSpecies("u");
-    electrons.getSpeciesSet().addSpecies("d");
-    electrons.create({1, 2});
+    if (!spinor)
+      electrons.getSpeciesSet().addSpecies("d");
+    if (spinor)
+      electrons.create({3});
+    else
+      electrons.create({1, 2});
     electrons.setSpinor(spinor);
     electrons.R = {{.1, 0, 0}, {.4, 0, 0}, {.85, 0, 0}};
     Libxml2Document doc;
-    REQUIRE(doc.parseFromString(std::string("<estimator type='PairCorrelation' num_bin='2' rmax='1'") +
-        (spinor ? "" : " spin_resolved='no'") + "/>"));
+    REQUIRE(doc.parseFromString("<estimator type='PairCorrelation' num_bin='2' rmax='1'/>"));
     PairCorrelationEstimator estimator(PairCorrelationInput(doc.getRoot()), {}, electrons);
     electrons.update();
-    OperatorEstBase::MCPWalker walker(3); walker.Weight = 2;
+    OperatorEstBase::MCPWalker walker(3);
+    walker.Weight = 2;
     FakeRandom<QMCTraits::FullPrecRealType> rng;
     estimator.accumulate({walker}, {electrons}, {}, {}, rng);
     estimator.normalize(.5);
-    REQUIRE(estimator.get_data().size() == 2);
-    CHECK(estimator.get_data()[0] * (4 * M_PI / 3) * .125 == Approx(2.0/3));
-    CHECK(estimator.get_data()[1] * (4 * M_PI / 3) * .875 == Approx(1.0/3));
-    if (!spinor)
-    {
-      REQUIRE(doc.parseFromString("<estimator type='PairCorrelation' num_bin='2' rmax='1'/>"));
-      PairCorrelationEstimator resolved(PairCorrelationInput(doc.getRoot()),{},electrons);
-      electrons.update(); resolved.accumulate({walker},{electrons},{},{},rng); resolved.normalize(.5);
-      hdf_archive file;
-      const auto filename="pair_spin_contract_rank"+std::to_string(OHMMS::Controller->rank())+".h5";
-      REQUIRE(file.create(filename)); resolved.registerOperatorEstimator(file); resolved.write(file); file.close();
-      REQUIRE(file.open(filename)); std::vector<double> total;
-      const std::array<size_t,2> shape{{1,2}};
-      REQUIRE_NOTHROW(file.readSlabReshaped(total,shape,"PairCorrelation/gofr_e_total/values"));
-      REQUIRE(total.size()==2);
-      for (int bin=0;bin<2;++bin) CHECK(total[bin]==Approx(estimator.get_data()[bin]));
-    }
+    const auto& values = estimator.get_data();
+    REQUIRE(values.size() == (spinor ? 2 : 6));
+    const auto aggregate = [&](int bin) { return spinor ? values[bin] : (2 * values[2 + bin] + values[4 + bin]) / 3; };
+    CHECK(aggregate(0) * (4 * M_PI / 3) * .125 == Approx(2.0 / 3));
+    CHECK(aggregate(1) * (4 * M_PI / 3) * .875 == Approx(1.0 / 3));
   }
 }
 }

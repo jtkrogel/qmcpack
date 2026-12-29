@@ -86,6 +86,7 @@ void MultiSlaterDetBase::copyCIStateFrom(const MultiSlaterDetBase& other)
   myVars         = other.myVars;
   csf_data_      = other.csf_data_;
   CI_Optimizable = other.CI_Optimizable;
+  determinant_source_ = other.determinant_source_;
 }
 
 void MultiSlaterDetBase::checkOutCIVariables(const OptVariables& active)

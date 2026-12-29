@@ -98,7 +98,8 @@ private:
                      std::vector<std::string>& CItags,
                      std::vector<ValueType>& coeff,
                      bool& optimizeCI,
-                     const std::vector<int>& nptcls) const;
+                     const std::vector<int>& nptcls,
+                     std::vector<int>& source_indices) const;
 
   template<typename VT,
            std::enable_if_t<(std::is_same<VT, ValueType>::value) && (std::is_floating_point<VT>::value), int> = 0>

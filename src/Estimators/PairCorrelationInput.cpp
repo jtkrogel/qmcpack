@@ -19,7 +19,6 @@ namespace qmcplusplus
 PairCorrelationInput::PairCorrelationInput(xmlNodePtr cur)
 {
   input_section_.readXML(cur);
-  readSpinResolved(input_section_);
   auto setIfInInput = LAMBDA_setIfInInput;
   setIfInInput(name_, "name");
   explicit_set_nbins_ = setIfInInput(nbins_, "num_bin");

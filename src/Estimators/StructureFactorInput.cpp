@@ -21,7 +21,6 @@ StructureFactorInput::StructureFactorInput(xmlNodePtr cur)
 {
   // This results in checkParticularValidity being called on StructureFactorInput
   input_section_.readXML(cur);
-  readSpinResolved(input_section_);
 
   auto setIfInInput = [&](auto& var, const std::string& tag) -> bool { return input_section_.setIfInInput(var, tag); };
   setIfInInput(name_, "name");

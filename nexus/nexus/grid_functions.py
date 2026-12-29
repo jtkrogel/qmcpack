@@ -2276,18 +2276,18 @@ class ParallelotopeGrid(StructuredGridWithAxes):
         d = xsf.get_density()
 
         cells = d.grid-1
-        c = d.cell.sum(axis=0)/cells/2
-
-        centered = False
-        corner   = None
-        if np.abs(c-d.corner).max()<1e-6:
+        shift = (0.5 / cells) @ d.cell
+        bconds = tuple('ppp')
+        if 'grid_bconds' in xsf:
+            bconds = xsf.grid_bconds
             centered = True
+            corner = d.corner - shift
         else:
-            corner = d.corner
-        #end if
+            centered = np.abs(shift - d.corner).max() < 1e-6
+            corner = None if centered else d.corner
 
         self.initialize(
-            bconds   = tuple('ppp'),
+            bconds   = bconds,
             axes     = d.cell.copy(),
             cells    = cells,
             centered = centered,

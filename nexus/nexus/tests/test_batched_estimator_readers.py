@@ -37,6 +37,77 @@ def test_structure_factor_blocks_exclude_static_metadata(monkeypatch, legacy_gro
     np.testing.assert_allclose(analyzer.data.sfk_e_e.value, blocks / 2)
 
 
+@pytest.mark.parametrize('resolved', [False, True])
+@pytest.mark.parametrize('grouped,writerho', [(True, True), (True, False), (False, True)])
+def test_structure_factor_reconstructs_independent_blocks(resolved, grouped, writerho):
+    scale = np.array([[1., 2.], [3., 4.]])
+    if resolved:
+        power_labels = ['pair_0_0_real', 'pair_0_1_real', 'pair_0_1_imag', 'pair_1_1_real']
+        power = [4, -1, 2, 5]
+        density_labels = ['density_0_real', 'density_0_imag', 'density_1_real', 'density_1_imag']
+        density = [2, -1, 3, 4]
+    else:
+        power_labels = ['total_power']
+        power = [7]
+        density_labels = ['density_total_real', 'density_total_imag']
+        density = [5, 3]
+
+    def history(rows, labels):
+        return group(value=scale[:, None, :] * np.array(rows)[None, :, None],
+                     value_components=np.array(labels, dtype='S'))
+
+    payload = group(species_populations=np.array([2, 1]),
+                    rhok_ion=np.array([[[1., 2.]], [[2., 1.]]]))
+    if grouped:
+        payload.sofk = history(power, power_labels)
+        if writerho:
+            payload.rho = history(density, density_labels)
+    else:
+        payload.update(**history(power + density, power_labels + density_labels))
+    if resolved:
+        payload.species_pair_indices = np.array([[0, 0], [0, 1], [1, 1]])
+    analyzer = StructureFactorAnalyzer('measured')
+    analyzer.load_data_local(obj(measured=payload))
+    np.testing.assert_array_equal(analyzer.data.sfk_e_e.value, 7 * scale)
+    np.testing.assert_allclose(analyzer.data.total.value, 7 * scale / 3)
+    np.testing.assert_array_equal(analyzer.metadata.sfk_ion_ion, [18.])
+    assert ('rhok_e' in analyzer.data) == writerho
+    assert ('species_rho' in analyzer.data) == (writerho and resolved)
+    if writerho:
+        np.testing.assert_array_equal(analyzer.data.rhok_e.value, scale[..., None] * [5., 3.])
+    if resolved:
+        np.testing.assert_array_equal(analyzer.data.species_pair.value[:, 0, ...],
+                                      scale[..., None] * [4., 0.])
+        np.testing.assert_array_equal(analyzer.data.species_pair.value[:, 1, ...],
+                                      scale[..., None] * [-1., 2.])
+        if writerho:
+            np.testing.assert_array_equal(analyzer.data.species_rho.value[:, 1, ...],
+                                          scale[..., None] * [3., 4.])
+
+
+def test_versioned_structure_factor_species_pairs(monkeypatch):
+    scale = np.array([[1., 2.], [3., 4.]])
+    payload = group(
+        output_metadata=group(schema_version=0, species=group(**{
+            '0': group(name='u', population=2), '1': group(name='d', population=1)})),
+        species=group(**{
+            '0': group(**{'0': group(value=4 * scale), '1': group(value=scale[..., None] * [-1., 2.])}),
+            '1': group(**{'1': group(value=5 * scale)})}),
+        rho=group(species=group(**{
+            '0': group(value=scale[..., None] * [2., -1.]),
+            '1': group(value=scale[..., None] * [3., 4.])})),
+        fixed_species=group(**{'0': group(rho=group(value=np.array([[3., 3.], [1., 0.]])))}))
+    analyzer = StructureFactorAnalyzer('measured')
+    monkeypatch.setattr(QAanalyzer, 'method_info', obj(nblocks_exclude=0))
+    analyzer.load_data_local(obj(measured=payload))
+    analyzer.analyze_local()
+    np.testing.assert_array_equal(analyzer.data.sfk_e_e.value, 7 * scale)
+    np.testing.assert_allclose(analyzer.data.total.value, 7 * scale / 3)
+    np.testing.assert_array_equal(analyzer.data.rhok_e.value, scale[..., None] * [5., 3.])
+    np.testing.assert_array_equal(analyzer.data.species_pair.value[:, 1, ...], scale[..., None] * [-1., 2.])
+    np.testing.assert_array_equal(analyzer.metadata.sfk_ion_ion, [18., 1.])
+
+
 def test_structure_factor_legacy_total_only():
     source = obj(measured=group(value=np.ones((3, 2)), value_squared=np.ones((3, 2))))
     analyzer = StructureFactorAnalyzer('measured')
@@ -45,33 +116,40 @@ def test_structure_factor_legacy_total_only():
     np.testing.assert_array_equal(analyzer.data.total.value, np.ones((3, 2)))
 
 
+def energy_metadata(grid, **species):
+    return group(type='EnergyDensity', name='energy', schema_version=np.array(0),
+                 representation='cartesian_histogram', grid=np.asarray(grid), cell=np.eye(3),
+                 corner=np.zeros(3), boundary_conditions=np.array(['open'] * 3),
+                 length_units='Bohr', voxel_order='c_order', reference_voxel_volume=1. / np.prod(grid),
+                 species=group(**species))
+
+
 def test_direct_energy_density_uses_plain_grid_fields_and_covariant_integrals(monkeypatch):
     blocks = np.array([[[1.,2.,3.],[1.,4.,5.]],
                        [[1.,3.,4.],[1.,5.,6.]],
                        [[1.,4.,5.],[1.,6.,7.]]])
-    measured = group(value=blocks.copy(),outside=np.zeros((3,3)),
-                     grid=np.array([2,1,1]),cell=np.eye(3),corner=np.zeros(3),
-                     coordinate_frame='fixed Cartesian',reference_voxel_volume=0.5)
-    payload = group(backend='rectilinear',fields=np.array(['W','T','V']),
-                    grids=group(measured=measured),outside=group(value=np.zeros((3,3))),
-                    ions=group(value=np.array([[[1.,0.,10.]]]*3)),
-                    variables=group(nsamples=np.array([[2],[2],[2]],dtype=np.uint64)))
+    metadata = energy_metadata([2,1,1], **{'0': group(name='u', population=np.array(2))})
+    metadata.fixed_species = group(**{'0': group(name='C', population=np.array(1))})
+    payload = group(output_metadata=metadata,
+                    species=group(**{'0': group(value=blocks.copy())}),
+                    outside=group(species=group(**{'0': group(value=np.zeros((3,3)))})),
+                    fixed_species=group(**{'0': group(value=np.full((3,1), 10.))}))
     source = obj(energy=payload)
     analyzer = EnergyDensityAnalyzer('energy')
     monkeypatch.setattr(QAanalyzer, 'method_info', obj(nblocks_exclude=1))
     analyzer.load_data_local(source)
     assert not source
     analyzer.analyze_local()
-    assert set(analyzer.grids.keys()) == {'measured'}
-    result = analyzer.grids.measured
+    result = analyzer.species['0']
     np.testing.assert_allclose(result.W.mean, np.ones((2,1,1)))
     np.testing.assert_allclose(result.E.mean.ravel(), [8.,12.])
     assert result.integral.E.mean == 20.
     assert result.integral.T.mean == 9.
-    assert analyzer.ions.integral.E.mean == 10.
-    assert result.metadata.reference_voxel_volume == 0.5
+    assert analyzer.fixed_species['0'].integral.mean == 10.
+    assert analyzer.integral.mean == 30.
+    assert analyzer.metadata.reference_voxel_volume == 0.5
     analyzer.data.normalize(2)
-    np.testing.assert_allclose(analyzer.data.grids.measured.value,blocks/2)
+    np.testing.assert_allclose(analyzer.data['species/0'].value,blocks/2)
 
 
 def test_separate_density_matrix_sizes_and_metadata():
@@ -134,22 +212,22 @@ def test_density_matrix_analysis_handles_empty_and_truncated_species(monkeypatch
 
 
 def test_direct_energy_species_fields_remain_labeled_and_exclude_ions(monkeypatch):
-    blocks = np.array([[[3.,5.,23.,2.,5.,12.]], [[3.,7.,27.,2.,7.,16.]],
-                       [[3.,9.,31.,2.,9.,20.]]])
-    measured = group(value=blocks,outside=np.zeros((3,6)),grid=np.array([1,1,1]),
-                     cell=np.eye(3),corner=np.zeros(3))
-    payload = group(backend='rectilinear',fields=np.array(['W','T','V','u_W','u_T','u_V']),
-                    grids=group(all=measured),outside=group(value=np.zeros((3,6))))
+    u = np.array([[[2.,5.,12.]], [[2.,7.,16.]], [[2.,9.,20.]]])
+    d = np.array([[[1.,0.,1.]], [[1.,0.,2.]], [[1.,0.,3.]]])
+    metadata = energy_metadata([1,1,1], **{'0': group(name='u'), '1': group(name='d')})
+    payload = group(output_metadata=metadata, species=group(**{'0': group(value=u), '1': group(value=d)}),
+                    outside=group(species=group(**{i: group(value=np.zeros((3,3))) for i in ('0','1')})))
     analyzer = EnergyDensityAnalyzer('energy')
-    monkeypatch.setattr(QAanalyzer,'method_info',obj(nblocks_exclude=0))
+    monkeypatch.setattr(QAanalyzer, 'method_info', obj(nblocks_exclude=0))
     analyzer.load_data_local(obj(energy=payload))
     analyzer.analyze_local()
-    result=analyzer.grids.all.integral
-    assert result.W.mean == 3.
-    assert result.u_W.mean == 2.
-    assert result.T.mean == result.u_T.mean
-    assert result.V.mean == result.u_V.mean+11.
-    assert result.u_E.mean == result.u_T.mean+result.u_V.mean
+    result = analyzer.species['0'].integral
+    assert analyzer.species['0'].name == 'u'
+    assert result.W.mean == 2.
+    assert result.T.mean == 7.
+    assert result.V.mean == 16.
+    assert result.E.mean == result.T.mean + result.V.mean
+    assert analyzer.integral.mean == 25.
 
 
 def legacy_energy_payload(scalar_coordinate=True,nvalues_name='nvalues_per_domain_'):
@@ -170,8 +248,7 @@ def legacy_energy_payload(scalar_coordinate=True,nvalues_name='nvalues_per_domai
                  gmap1=np.array([[0],[1]]),gmap2=np.array([[0]]),
                  gmap3=np.array([[0]]),value=values.reshape(8,-1))
     grid[nvalues_name] = np.array(9)
-    payload = group(backend='spacegrid_compatibility',
-                    fields=np.array(['W','T','V','u_W','u_T','u_V','d_W','d_T','d_V']),
+    payload = group(fields=np.array(['W','T','V','u_W','u_T','u_V','d_W','d_T','d_V']),
                     reference_points=group(zero=np.zeros(3)),spacegrid1=grid,
                     outside=group(value=blocks/2),
                     ions=group(value=np.repeat(np.array([[[1.,0.,11.]]]),8,axis=0)))

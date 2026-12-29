@@ -11,7 +11,8 @@
 
 #include "InputSection.h"
 #include "hdf/hdf_archive.h"
-#include "EnergyDensityInput.h"
+#include "ReferencePointsInput.h"
+#include "SpaceGridInput.h"
 #include "OneBodyDensityMatricesInput.h"
 #include "MagnetizationDensityInput.h"
 #include "StructureFactorInput.h"
@@ -561,11 +562,13 @@ void writeInputValue(hdf_archive& file, const std::string& key, const std::any& 
 }
 }
 
-void InputSection::writeHDF(hdf_archive& file) const
+void InputSection::writeHDF(hdf_archive& file, bool include_name) const
 {
   auto snapshot = values_;
   for (const auto& entry : effective_values_)
     snapshot[entry.first] = entry.second;
+  if (!include_name)
+    snapshot.erase("name");
   file.push("_provenance", true);
   int schema = 1;
   file.write(schema, "schema_version");

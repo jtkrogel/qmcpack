@@ -56,12 +56,12 @@ if __name__ == '__main__':
                                     energy_block_guard=EXACT_ENERGY_TOLERANCE,
                                     energy_blocks_pass=error_energy<=EXACT_ENERGY_TOLERANCE)
              if ref.get('particles',1)==1:
-                 pair=f['pairs/gofr_e_total/values'][()]
+                 pair=f['pairs/species/0/0/value'][()]
                  if np.any(pair):raise AssertionError('one-electron self-pair contribution')
              entry=dict(path=str(filename),blocks=len(x),mean=mean.tolist(),error=error.tolist(),tau_blocks=tau.tolist(),reference=expected.tolist(),z=z.tolist(),pass_6sigma=bool(np.all(abs(z)<6)))
              entry.update(energy_info)
              if 'pair' in ref:
-                 pair=f['pairs/gofr_e_total/values'][()]
+                 pair=f['pairs/species/0/0/value'][()]
                  pm,pe,pt=statistics(pair);pz=(pm-np.array(ref['pair']))/np.maximum(pe,1e-10)
                  entry.update(pair_mean=pm.tolist(),pair_error=pe.tolist(),pair_tau_blocks=pt.tolist(),pair_z=pz.tolist())
                  entry['pass_6sigma']=entry['pass_6sigma'] and bool(np.all(abs(pz)<6))

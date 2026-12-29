@@ -49,30 +49,6 @@ TEST_CASE("EnergyDensityInput::parseXML::invalid", "[estimators]")
   }
 }
 
-TEST_CASE("EnergyDensityInput::parseXML::axes", "[estimators]")
-{
-  Libxml2Document doc;
-  REQUIRE(doc.parseFromString(Input::getXml(Input::valid::ION)));
-  xmlNodePtr node = doc.getRoot();
-  EnergyDensityInput edi(node);
-  auto sgis = edi.get_space_grid_inputs();
-  auto rpts = edi.get_ref_points_input();
-  CHECK(sgis.size() == 2);
-  CHECK(rpts.get_coord_form() == ReferencePointsInput::Coord::CARTESIAN);
-}
-
-TEST_CASE("EnergyDensityInput::default_reference_points", "[estimators]")
-{
-  Libxml2Document doc;
-  REQUIRE(doc.parseFromString(Input::getXml(Input::valid::CELL)));
-  xmlNodePtr node = doc.getRoot();
-  EnergyDensityInput edi(node);
-  auto sgis = edi.get_space_grid_inputs();
-  auto rpts = edi.get_ref_points_input();
-  CHECK(sgis.size() == 1);
-  CHECK(rpts.get_coord_form() == ReferencePointsInput::Coord::CELL);
-}
-
 TEST_CASE("EnergyDensityInput::copy_construction", "[estimators]")
 {
   Libxml2Document doc;
@@ -91,14 +67,10 @@ TEST_CASE("EnergyDensity direct input is distinct from legacy geometry", "[estim
   Libxml2Document doc;
   REQUIRE(doc.parseFromString("<estimator type='EnergyDensity'><parameter name='grid'>2 3 4</parameter></estimator>"));
   EnergyDensityInput top(doc.getRoot());
-  CHECK(top.usesDirectGrids());
-  CHECK(top.get_measurement_grids().size() == 1);
-  CHECK(top.get_space_grid_inputs().empty());
+  CHECK(top.get_geometry().get_grid() == TinyVector<int, 3>{2, 3, 4});
   for (const auto children : {
       "<measurement_grid><parameter name='grid'>2 2 2</parameter></measurement_grid>",
-      "<measurement_grid name='.'><parameter name='grid'>2 2 2</parameter></measurement_grid>",
-      "<measurement_grid name='..'><parameter name='grid'>2 2 2</parameter></measurement_grid>",
-      "<measurement_grid name='a'><parameter name='grid'>2 2 2</parameter></measurement_grid><measurement_grid name='a'><parameter name='grid'>2 2 2</parameter></measurement_grid>",
+      "<spacegrid coord='cartesian'/>",
       "<parameter name='grid'>2 2 2</parameter><measurement_grid name='a'><parameter name='grid'>2 2 2</parameter></measurement_grid>",
       "<parameter name='dr'>0 1 1</parameter>"})
   {

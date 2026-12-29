@@ -19,8 +19,6 @@ namespace testing
 {
 class StructureFactorAccess
 {
-  using Real = StructureFactorEstimator::Real;
-
 public:
   static auto makeStructureFactorEstimator(const StructureFactorInput& sfi,
                                            const ParticleSet& pset_ions,
@@ -36,8 +34,6 @@ public:
     estimator.phases_.reset();
   }
 
-  const Vector<Real>& getSKElecElec(const StructureFactorEstimator& sfe) const { return sfe.getSKElecElec(); }
-  const Vector<std::complex<Real>>& getRhoKElec(const StructureFactorEstimator& sfe) const { return sfe.getRhoKElec(); }
 };
 } // namespace testing
 

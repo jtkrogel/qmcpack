@@ -24,6 +24,19 @@ class EstimatorManagerCrowd;
 
 namespace testing
 {
+/// Sum W/T/V records and the fixed-site energy tail, including the outside bin.
+inline double sumEnergyDensity(const NEEnergyDensityEstimator& estimator, int ions)
+{
+  const auto& values = estimator.get_data();
+  const auto dynamic_size = values.size() - ions;
+  double energy = 0;
+  for (std::size_t offset = 0; offset < dynamic_size; offset += 3)
+    energy += values[offset + 1] + values[offset + 2];
+  for (std::size_t offset = dynamic_size; offset < values.size(); ++offset)
+    energy += values[offset];
+  return energy;
+}
+
 
 /** This class is here to allow sharing of the code to stand up an evironment to test
  *  the energy density estimator.

@@ -96,6 +96,9 @@ public:
         parameters_(other.parameters_), corner_u_(other.corner_u_), folded_u_(other.folded_u_)
   { validateCell(simulation); }
 
+  void writeMetadata(hdf_archive& file) const;
+  std::vector<std::string> boundaryConditions() const;
+
   const Parameters& parameters() const { return parameters_; }
   bool isFolded() const { return folding_; }
   bool hasCustomCell() const { return bool(custom_); }

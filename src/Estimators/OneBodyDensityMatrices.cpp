@@ -211,7 +211,7 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
     : OperatorEstBase(DataLocality::crowd, input.get_name(), std::string(OneBodyDensityMatricesInput::type_tag)),
       input_(std::move(input)), lattice_(lattice), species_(species), is_spinor_(particles.isSpinor())
 {
-  setParticleContext(particles.isSpinor());
+  setOutputParticles(particles);
   // Check rank-varying configuration before any local validation can throw
   // while another rank is entering a reference broadcast.
   validateReferenceDefinition(particles, comm);
@@ -546,10 +546,9 @@ void OneBodyDensityMatrices::writeProposalReference(hdf_archive& file) const
         positions(p, d) = particles.R[p][d];
     std::vector<Real> spins(particles.spins.begin(), particles.spins.end());
     std::vector<int> groups(particles.GroupID.begin(), particles.GroupID.end());
-    auto species = particles.getSpeciesSet().speciesName;
     auto cell = particles.getLattice().R;
     auto name = particles.getName();
-    int spinor = particles.isSpinor(), boundary = particles.getLattice().SuperCellEnum;
+    int boundary = particles.getLattice().SuperCellEnum;
     std::vector<int> boundary_axes(OHMMS_DIM);
     for (int d = 0; d < OHMMS_DIM; ++d)
       boundary_axes[d] = particles.getLattice().BoxBConds[d];
@@ -558,12 +557,12 @@ void OneBodyDensityMatrices::writeProposalReference(hdf_archive& file) const
     file.write(positions, "positions");
     file.write(spins, "spins");
     file.write(groups, "group_ids");
-    file.write(species, "species_names");
+    writeSpeciesMetadata(file, particles);
     file.write(cell, "simulation_cell");
     file.write(boundary, "boundary_kind");
     file.write(boundary_axes, "boundary_conditions");
     file.write(twist, "twist");
-    file.write(spinor, "spinor");
+    writeInputBoolean(file, "spinor", particles.isSpinor());
     file.push("species_attributes", true);
     const auto& species_set = particles.getSpeciesSet();
     for (size_t a = 0; a < species_set.attribName.size(); ++a)
@@ -659,7 +658,7 @@ void OneBodyDensityMatrices::allocate()
         const std::size_t block_entries = checkedProduct(checkedProduct(size, size), width);
         if (entries > limit - block_entries)
           throw UniformCommunicateError("OneBodyDensityMatrices: block output extent exceeds supported integer range");
-        const std::size_t offset = (input_.separateSpinChannels() ? data_offsets_.back() : 0) + entries;
+        const std::size_t offset = (input_.separateSpeciesChannels() ? data_offsets_.back() : 0) + entries;
         matrix_blocks_.push_back({s, basis_index, b, basis.sample_block_start + b, offset});
         entries += block_entries;
       }
@@ -670,7 +669,7 @@ void OneBodyDensityMatrices::allocate()
     species_block_offsets_.push_back(matrix_blocks_.size());
   }
   std::size_t output_entries = data_offsets_.back();
-  if (!input_.separateSpinChannels())
+  if (!input_.separateSpeciesChannels())
   {
     const auto& basis = bases_.front();
     output_entries = 0;
@@ -1475,63 +1474,109 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
 {
   static auto& timer = createGlobalTimer("OneBodyDensityMatrixHDFRegistration", timer_level_fine);
   ScopedTimer measured(timer);
-  std::string instance_path = file.group_path_as_string();
-  if (instance_path.empty() || instance_path.back() != '/')
-    instance_path += '/';
-  if (instance_path.front() != '/')
-    instance_path.insert(instance_path.begin(), '/');
-  instance_path += my_name_;
+  // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
+  constexpr int schema_version = 0;
   const std::string convention = "direct";
-  if (file.is_group(my_name_))
+  const bool species_summed = input_.get_species_summed();
+  using Integrator = OneBodyDensityMatricesInput::Integrator;
+  const auto integrator = input_.get_integrator();
+  const std::string sampling = integrator == Integrator::DENSITY ? "density" :
+      integrator == Integrator::UNIFORM ? "uniform" : "uniform_grid";
+  const std::string domain = all_space_density_ ? "all_space" : "finite_cell";
+  validateOutputIdentity(file, schema_version);
+  const bool continuing = file.is_group(my_name_);
+  std::vector<std::size_t> channels;
+  for (std::size_t species = 0; species < species_sizes_.size(); ++species)
+    if (species_basis_[species] >= 0)
+    {
+      channels.push_back(species);
+      if (species_summed)
+        break;
+    }
+  const auto channel_path = [&](std::size_t species) {
+    return species_summed ? hdf_path("sum") : hdf_path("species") / std::to_string(species);
+  };
+  if (continuing)
   {
-    const std::string convention_path = my_name_ + "/matrix_convention";
-    const bool has_convention = file.is_dataset(convention_path);
-    std::string previous_convention;
-    if (has_convention)
-      file.read(previous_convention, convention_path);
-    if ((has_convention && previous_convention != convention) ||
-        (!has_convention && file.is_group(my_name_ + "/number_matrix")))
-      throw std::runtime_error("OneBodyDensityMatrices: cannot append direct 1RDM data to the existing history at " +
-                               instance_path + " with a different matrix convention");
+    requireOutputField(file, "matrix_convention", convention);
+    requireOutputField(file, "integrator", sampling);
+    requireOutputField(file, "integration_domain", domain);
+    requireOutputField(file, "sample_count", samples_);
+    if (integrator == Integrator::DENSITY)
+      requireOutputField(file, "density_fraction", density_fraction_);
+    if (file.is_group(my_name_ + "/output_metadata/sum") != species_summed)
+      throw std::runtime_error("OneBodyDensityMatrices: species summation changed on continuation");
   }
   h5desc_.clear();
-  file.push(my_name_, true);
-  writeMetadata(file, input_);
-  auto spin_treatment = input_.get_spin_treatment();
-  file.write(spin_treatment, "spin_treatment");
-  std::string domain=all_space_density_ ? "all_space" : "finite_cell";
-  std::string measure = is_spinor_ ? "d^3r ds/(2*pi)" : "d^3r";
-  file.write(domain,"integration_domain");
-  std::string proposal = all_space_density_ ?
-      "q=sum_nonempty_species average_basis(abs(phi_source_normalized)^2)/number_nonempty_species over all space" :
-      "q=(1-density_fraction)/V+density_fraction*sum_nonempty_species average_basis(abs(phi)^2)/number_nonempty_species";
-  std::string normalization = input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::SOURCE ? "source/construction-derived normalization" : "converged finite-cell numerical normalization; OBC omitted tails are not certified";
+  for (const std::size_t species : channels)
+  {
+    const auto& basis = bases_[species_basis_[species]];
+    const auto channel = channel_path(species);
+    if (continuing)
+    {
+      requireOutputField(file, channel.string() + "/block_count", static_cast<int>(basis.blockCount()));
+      requireOutputField(file, channel.string() + "/matrix_layout",
+                         std::string(basis.kpoint_layout ? "kpoint_blocks" : "dense"));
+    }
+    for (std::size_t block = 0; block < basis.blockCount(); ++block)
+    {
+      auto path = hdf_path(my_name_) / channel;
+      if (basis.kpoint_layout)
+        path /= "block_" + std::to_string(block);
+      h5desc_.emplace_back(path);
+      std::vector<int> shape(2, basis.blockSize(block));
+      if (complex_output_)
+        shape.push_back(2);
+      h5desc_.back().set_dimensions(shape, matrix_blocks_[species_block_offsets_[species] + block].data_offset);
+    }
+  }
+
+  auto instance_path = std::string("/") + file.group_path_as_string();
+  if (instance_path.back() != '/')
+    instance_path += '/';
+  instance_path += my_name_;
+  writeVersionedMetadata(file, input_, schema_version, "orbital_basis");
+  file.push(hdf_path(my_name_) / "output_metadata");
+  const std::string measure = is_spinor_ ? "dr^3*ds/(2*pi)" : "dr^3";
+  const std::string normalization = input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::SOURCE ?
+      "source" : "numerical";
+  writeInputBoolean(file, "species_summed", species_summed);
+  file.write(sampling, "integrator");
+  file.write(domain, "integration_domain");
   file.write(samples_, "sample_count");
   file.write(convention, "matrix_convention");
+  file.write(std::string("conj(phi_a(x))*Psi_i(x)/Psi*weight(x)*phi_b(r_i)"), "matrix_element");
   file.write(measure, "integration_measure");
-  file.write(proposal, "density_proposal");
   file.write(normalization, "basis_normalization");
-  file.write(species_names_, "species_names");
-  file.write(species_sizes_, "species_populations");
-  auto cell = lattice_.R * input_.get_scale();
+  file.write(std::string("1"), "value_units");
+  const auto cell = lattice_.R * input_.get_scale();
   if (!all_space_density_)
   {
     file.write(cell, "measurement_cell");
     file.write(rcorner_, "measurement_corner");
+    file.write(std::string("Bohr"), "measurement_length_units");
   }
-  if (input_.get_normalization()==OneBodyDensityMatricesInput::Normalization::NUMERICAL || input_.get_check_normalization())
+  if (input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::NUMERICAL || input_.get_check_normalization())
   {
-    file.write(cell,"normalization_cell");
-    file.write(rcorner_,"normalization_corner");
+    file.write(cell, "normalization_cell");
+    file.write(rcorner_, "normalization_corner");
+    file.write(std::string("Bohr"), "normalization_length_units");
   }
-  writeProposalReference(file);
+  if (integrator == Integrator::DENSITY)
+  {
+    const std::string proposal = all_space_density_ ? "q=mean_species(mean_basis(abs(phi)^2))" :
+        "q=(1-density_fraction)/V+density_fraction*mean_species(mean_basis(abs(phi)^2))";
+    file.write(proposal, "density_proposal");
+    file.write(density_fraction_, "density_fraction");
+    writeProposalReference(file);
+  }
+
   file.push("orbital_manifest", true);
-  const int manifest_schema = 1;
+  // This version describes the manifest paths, encoding, axes and provenance conventions.
+  constexpr int manifest_schema = 2;
   file.write(manifest_schema, "schema_version");
-  const bool construction_applied = true;
-  file.write(construction_applied, "construction_already_applied");
-  const std::string cell_convention = "lattice vectors are rows; length in Bohr; reduced k in reciprocal coordinates including 2*pi";
-  file.write(cell_convention, "cell_convention");
+  writeInputBoolean(file, "transformation_applied", true);
+  file.write(std::string("lattice_vectors_as_rows"), "cell_convention");
   for (std::size_t index = 0; index < bases_.size(); ++index)
   {
     file.push("basis_" + std::to_string(index), true);
@@ -1557,24 +1602,22 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
     file.pop();
   }
   file.pop();
-  file.pop();
-  for (std::size_t s = 0; s < species_sizes_.size(); ++s)
+
+  obdm::OrbitalFileOrder file_order;
+  for (const std::size_t species : channels)
   {
-    if (species_basis_[s] < 0 || (!input_.separateSpinChannels() && !h5desc_.empty()))
-      continue;
-    const auto& basis = bases_[species_basis_[s]];
-    const auto channel_path = hdf_path(my_name_) / "number_matrix" /
-        (input_.separateSpinChannels() ? species_names_[s] : "total");
-    file.push(channel_path, true);
-    const std::string manifest_path = instance_path + "/orbital_manifest/basis_" +
-        std::to_string(species_basis_[s]);
+    const int index = species_basis_[species];
+    const auto& basis = bases_[index];
+    const auto channel = channel_path(species);
+    file.push(channel, true);
+    const std::string manifest_path = instance_path + "/output_metadata/orbital_manifest/basis_" + std::to_string(index);
     file.write(manifest_path, "basis_manifest");
     file.write(basis.names, "basis_sposets");
     file.write(basis.norms, "basis_factors");
-    file.write(basis.proposal_norms, "proposal_basis_factors");
+    if (integrator == Integrator::DENSITY)
+      file.write(basis.proposal_norms, "proposal_basis_factors");
     file.write(basis.normalization_grid, "normalization_grid");
     file.write(basis.normalization_error, "normalization_error");
-    file.write(complex_output_, "complex_output");
     if (all_space_density_)
     {
       file.write(basis.effective_all_space_squared_norms, "effective_all_space_squared_norms");
@@ -1582,8 +1625,9 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
     }
     if (!basis.numerical_squared_norms.empty())
       file.write(basis.numerical_squared_norms, "numerical_squared_norms");
-    const std::string layout = basis.kpoint_layout ? "kpoint_blocks" : "dense";
-    file.write(layout, "matrix_layout");
+    file.write(std::string(basis.kpoint_layout ? "kpoint_blocks" : "dense"), "matrix_layout");
+    file.write(static_cast<int>(basis.blockCount()), "block_count");
+    file.write(std::string("source_file_order"), "orbital_index_convention");
     if (basis.kpoint_layout)
     {
       Matrix<Real> kpoints(basis.blockCount(), OHMMS_DIM), defining_cell(OHMMS_DIM, OHMMS_DIM);
@@ -1592,33 +1636,34 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
           kpoints(block, d) = basis.kpoint_layout->blocks()[block].kpoint[d];
       std::copy(basis.kpoint_layout->definingCell().begin(),
                 basis.kpoint_layout->definingCell().end(), defining_cell.data());
-      const std::string units = "fractional reciprocal coordinates including 2*pi; kpoint_cell lattice vectors are rows in Bohr";
-      const std::string phase = "translation by primitive integer n multiplies phi by exp(+i*2*pi*dot(kpoint,n))";
-      const std::string symmetry = "kpoint_resolved=yes asserts state translation symmetry in kpoint_cell";
       file.write(kpoints, "kpoints");
       file.write(defining_cell, "kpoint_cell");
-      file.write(units, "kpoint_units");
-      file.write(phase, "translation_phase");
-      file.write(symmetry, "symmetry_assumption");
+      file.write(std::string("cell"), "kpoint_units");
+      file.write(std::string("Bohr"), "kpoint_cell_units");
+      file.write(std::string("exp(+i*2*pi*dot(kpoint,n))"), "translation_phase");
+      file.write(std::string("primitive_translation"), "symmetry_assumption");
     }
-    file.pop();
+    const auto& logical = basis.construction->logical();
     for (std::size_t block = 0; block < basis.blockCount(); ++block)
     {
-      auto path = channel_path;
       if (basis.kpoint_layout)
-        path /= "block_" + std::to_string(block);
-      h5desc_.emplace_back(path);
-      std::vector<int> shape(2, basis.blockSize(block));
-      if (complex_output_)
-        shape.push_back(2);
-      const auto& descriptor = matrix_blocks_[species_block_offsets_[s] + block];
-      h5desc_.back().set_dimensions(shape, descriptor.data_offset);
-      std::vector<int> indices(basis.blockSize(block));
-      for (std::size_t i = 0; i < indices.size(); ++i)
-        indices[i] = basis.orbitalIndex(block, i);
-      h5desc_.back().addProperty(indices, "orbital_indices", file);
+        file.push("block_" + std::to_string(block), true);
+      std::vector<int> axes(basis.blockSize(block));
+      std::vector<std::int64_t> ordinals(axes.size(), -1);
+      for (std::size_t axis = 0; axis < axes.size(); ++axis)
+      {
+        axes[axis] = basis.orbitalIndex(block, axis);
+        const auto& terms = logical.functions[axes[axis]].expansion;
+        if (terms.size() == 1)
+          ordinals[axis] = file_order(logical.sources.at(terms.front().source));
+      }
+      file.write(axes, "matrix_axis_indices");
+      file.write(ordinals, "orbital_indices");
+      if (basis.kpoint_layout)
+        file.pop();
     }
+    file.pop();
   }
-
+  file.pop();
 }
 } // namespace qmcplusplus

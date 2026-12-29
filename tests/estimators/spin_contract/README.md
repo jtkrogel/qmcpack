@@ -1,38 +1,14 @@
-The six batched estimators StructureFactor, MomentumDistribution, SpinDensity,
-PairCorrelation, OneBodyDensityMatrices and EnergyDensity accept spin_resolved
-as an attribute or boolean parameter. Collinear inputs default to yes. Explicit
-no requests an unresolved observable. Generators leave omitted input absent.
+Batched estimator validation uses versioned `output_metadata` identity and
+indexed species histories. A whole-spinor calculation uses `species/0` for
+momentum, density matrices, and dynamic energy, and `species/0/0` for
+spatial pair correlations. SpinDensity requires collinear species.
+MagnetizationDensity measures the Pauli components for a spinor state.
 
-Spinor inputs must omit the option, including explicit no. The supported total
-observable is selected automatically. SpinDensity rejects spinors entirely.
-MagnetizationDensity and SelfHealingOverlap have no spin_resolved option.
-
-SpinDensity writes total occupancy, and species occupancy when resolved.
-PairCorrelation unresolved AA pairs use N*(N-1)/2, not a sum of normalized
-species histograms; source sets retain physical chemical species separately.
-1RDM unresolved output is number_matrix/total in the shared input basis.
-Species-specific bases remain supported in resolved mode. Unresolved output
-requires identical ordered SPO lists for all species, either shared input or
-identical species-basis entries; differing lists require a common representation.
-
-EnergyDensity preserves W,T,V as the first three columns. In resolved mode,
-subsequent triples are electron species W,T,V in ParticleSet species order.
-The fields dataset labels every column. Electron contributions inherit the
-Hamiltonian listener allocation: pair interactions split equally between their
-particles and one-body interactions reside on their electron. Ionic listener
-shares are excluded from electron species fields, but retained in total grid
-fields (ion_points=no) or separate ion values (ion_points=yes). Outside arrays
-use the same columns and accounting. Spinors require one electron species and
-write only total W,T,V, including listener contributions from spin-orbit terms.
-
-Resolved PairCorrelation also writes the total AA distribution using pair-population
-weights. Resolved 1RDM writes an additional total matrix when all species use
-the same basis; unequal species bases retain their independent matrices. The
-name ``total`` is reserved for aggregate density and shared-basis matrix output.
-
-Electron-ion Coulomb and ECP contributions, including spin-orbit terms, use
-equal electron/ion listener shares. Purely electronic one-body terms stay on
-their electron. Adding electron and ion fields counts each interaction once.
+The collinear fixtures verify independently named estimators, particle
+conservation, and shared-basis `species_summed=yes` 1RDM measurements.
+The EnergyDensity fixtures compare inside and outside dynamic W/T/V and
+fixed-site potential energies against the same run's scalar Hamiltonian
+terms, including the spin-orbit ECP when present.
 
 Reproduction
 ------------
@@ -78,22 +54,10 @@ three algorithms and two independent seeds. The spin-zero failure and fix have
 native analytic and actual-driver regressions. The p-shell scalar eigenvalues
 are 12.5 and 25 Ha; all scalar histories are checked for finiteness.
 
-The Nexus compatibility-grid EnergyDensity reader accepts scalar or one-element
-coordinate metadata and both spellings of `nvalues_per_domain`. It retains the
-legacy total `D/T/V/E/P` quantities and exposes the labeled electron-species
-`W/T/V` fields plus their derived `E`. Separate ion arrays retain their original
-three native columns. Grid means and standard errors both divide by the domain
-volume. Use `integrate_data` when summing cells so block covariance is retained;
-`integrate` combines cell errors under its independence approximation.
-
-The matrix now runs `make_legacy_collinear.py`, `analyze_legacy_energy.py` and
-`check_legacy_energy_reader.py` for both seeds in every configuration. This is
-an actual open Coulomb calculation with two collinear electron species, eight
-spherical cells, separate ions and nonzero outside contributions. The direct
-collinear reader check covers all omitted/yes/no instances. Setup negatives use
-the same rank and thread configuration as that profile's positive runs.
-MPI application and mode-test ranks explicitly receive the inherited CPU mask
-through `taskset`; the launch records retain that command and the build flags.
+The older spherical-grid analysis scripts remain available for archived
+compatibility-grid results. The batched CPU matrix uses versioned Cartesian
+energy densities and verifies named instances through Nexus. Setup negatives
+use the same rank and thread configuration as the positive runs.
 
 The 0.01 Ha exact harmonic-shell **block** guard remains strict. The CI analyzer
 records every block history, mean/error, arithmetic precision and guard result

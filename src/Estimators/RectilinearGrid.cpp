@@ -4,6 +4,7 @@
 // Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
 #include "RectilinearGrid.h"
+#include "hdf/hdf_archive.h"
 #include <boost/multiprecision/cpp_int.hpp>
 #include <stdexcept>
 #include <cstring>
@@ -12,6 +13,41 @@
 
 namespace qmcplusplus
 {
+std::vector<std::string> RectilinearGrid::boundaryConditions() const
+{
+  std::vector<std::string> boundaries;
+  for (bool periodic : makeBounds().wrap_axes)
+    boundaries.emplace_back(periodic ? "periodic" : "open");
+  return boundaries;
+}
+
+void RectilinearGrid::writeMetadata(hdf_archive& file) const
+{
+  const auto cell = lattice();
+  file.write(cell.R, "cell");
+  file.write(corner(), "corner");
+  file.write(parameters_.grid, "grid");
+  file.write(std::string("Bohr"), "length_units");
+  file.write(std::string("cell"), "bin_edge_frame");
+  file.write(std::string("c_order"), "voxel_order");
+  file.write(boundaryConditions(), "boundary_conditions");
+  file.write(std::string(hasCustomCell() && !isFolded() ? "cartesian" : "cell"), "coordinate_frame");
+  file.write(std::string("reference"), "geometry_role");
+  file.write(std::abs(det(cell.R)) / parameters_.npoints, "reference_voxel_volume");
+  file.write(std::string("Bohr^3"), "voxel_volume_units");
+  writeInputBoolean(file, "folding", isFolded());
+  file.push("bin_edges", true);
+  for (int axis = 0; axis < 3; ++axis)
+  {
+    const int bins = parameters_.grid[axis];
+    std::vector<Real> edges(static_cast<std::size_t>(bins) + 1);
+    for (std::size_t edge = 0; edge < edges.size(); ++edge)
+      edges[edge] = static_cast<Real>(edge) / bins;
+    file.write(edges, std::to_string(axis));
+  }
+  file.pop();
+}
+
 namespace
 {
 // Error-free expansions resolve ordinary diagonal-cell faces without allocating

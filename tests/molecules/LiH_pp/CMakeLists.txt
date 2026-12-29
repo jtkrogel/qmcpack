@@ -380,13 +380,13 @@ if(NOT QMC_COMPLEX)
       CHECK_ARGS -s 0 -q 'energydensity,EDvoronoi' -e 2 -c 2 -p vmc_hf_sdj_edens_vor_short -r qmc_ref/vmc_hf_sdj_edens_vor_short.s000.stat_ref_energydensity.dat)
 
     qmc_run_and_check(
-      BASE_NAME short-LiH_pp-sd_lcao_hf_jas-vmcbatch-energydensity_voronoi
+      BASE_NAME short-LiH_pp-sd_lcao_hf_jas-vmcbatch-energydensity_cell
       BASE_DIR "${qmcpack_SOURCE_DIR}/tests/molecules/LiH_pp"
-      INPUT_FILE vmcbatch_hf_sdj_edens_vor_short.in.xml
+      INPUT_FILE vmcbatch_hf_sdj_edens_cell_short.in.xml
       PROCS 4
       THREADS 4
       CHECK_SCRIPT check_stats.py
-      CHECK_ARGS -s 0 -q 'energydensity,EDvoronoi' -e 2 -c 2 -p vmc_hf_sdj_edens_vor_short -r qmc_ref/vmc_hf_sdj_edens_vor_short.s000.stat_ref_energydensity.dat)
+      CHECK_ARGS -s 0 -q 'energydensity,EDcell' -p vmcbatch_hf_sdj_edens_cell_short --conservation)
 
     qmc_run_and_check(
       BASE_NAME long-LiH_pp-sd_lcao_hf_jas-vmc-energydensity_voronoi
@@ -398,13 +398,13 @@ if(NOT QMC_COMPLEX)
       CHECK_ARGS -s 0 -q 'energydensity,EDvoronoi' -e 2 -c 2 -p vmc_hf_sdj_edens_vor_long -r qmc_ref/vmc_hf_sdj_edens_vor_long.s000.stat_ref_energydensity.dat)
 
     qmc_run_and_check(
-      BASE_NAME long-LiH_pp-sd_lcao_hf_jas-vmcbatch-energydensity_voronoi
+      BASE_NAME long-LiH_pp-sd_lcao_hf_jas-vmcbatch-energydensity_cell
       BASE_DIR "${qmcpack_SOURCE_DIR}/tests/molecules/LiH_pp"
-      INPUT_FILE vmcbatch_hf_sdj_edens_vor_long.in.xml
+      INPUT_FILE vmcbatch_hf_sdj_edens_cell_long.in.xml
       PROCS 4
       THREADS 4
       CHECK_SCRIPT check_stats.py
-      CHECK_ARGS -s 0 -q 'energydensity,EDvoronoi' -e 2 -c 2 -p vmc_hf_sdj_edens_vor_long -r qmc_ref/vmc_hf_sdj_edens_vor_long.s000.stat_ref_energydensity.dat)
+      CHECK_ARGS -s 0 -q 'energydensity,EDcell' -p vmcbatch_hf_sdj_edens_cell_long --conservation)
   endif()
 
 else()

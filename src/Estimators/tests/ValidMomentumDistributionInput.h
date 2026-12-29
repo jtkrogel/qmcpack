@@ -20,10 +20,10 @@ namespace testing
 {
 constexpr std::array<std::string_view, 2> valid_momentum_distribution_input_sections{
     R"(
-<estimator spin_resolved="no" type="MomentumDistribution" name="nofk" samples="5" kmax="3"/>
+<estimator type="MomentumDistribution" name="nofk" samples="5" kmax="3"/>
 )",
     R"(
-<estimator spin_resolved="no" type="MomentumDistribution" name="nofk" samples="5" kmax0="3" kmax1="2" kmax2="1.5"/>
+<estimator type="MomentumDistribution" name="nofk" samples="5" kmax0="3" kmax1="2" kmax2="1.5"/>
 )"};
 
 } // namespace testing

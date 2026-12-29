@@ -12,9 +12,12 @@ for node in r.iter():
  if node.get('href'):node.set('href',str(fixture/node.get('href')))
 for node in r.findall('.//pseudo'):node.set('href',str(source/'tests/pseudopotentials_for_tests/Mo.ccECP.SOREP.xml'))
 es=E.SubElement(system,'estimators')
-for ion_points in ['yes','no']:
- ed=E.SubElement(es,'estimator',type='EnergyDensity',name='energy_'+ion_points,dynamic='e',static='i',ion_points=ion_points)
+for name in ('energy', 'energy_window'):
+ ed=E.SubElement(es,'estimator',type='EnergyDensity',name=name,dynamic='e',static='i')
  E.SubElement(ed,'parameter',name='grid').text='2 2 2'
+ if name == 'energy_window':
+  E.SubElement(ed,'parameter',name='cell').text='3 0 0 0 3 0 0 0 3'
+  E.SubElement(ed,'parameter',name='corner').text='0 0 0'
 for q in list(r.findall('qmc')):r.remove(q)
 for method,blocks,steps in [('vmc',a.blocks,8),('dmc',32,4)]:
  q=E.SubElement(r,'qmc',method=method,move='pbyp',checkpoint='1')

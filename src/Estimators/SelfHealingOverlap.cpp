@@ -44,6 +44,9 @@ SelfHealingOverlap::SelfHealingOverlap(SelfHealingOverlapInput&& input, const Tr
   constexpr std::size_t components_per_value = IsComplex_t<ValueType>::value ? 2 : 1;
   if (count == 0 || count > static_cast<std::size_t>(std::numeric_limits<int>::max()) / components_per_value)
     throw UniformCommunicateError("SelfHealingOverlap: invalid coefficient count");
+  determinant_source_ = msd.getDeterminantSource();
+  if (determinant_source_ && determinant_source_->indices.size() != count)
+    throw UniformCommunicateError("SelfHealingOverlap: determinant source index count differs from CI expansion");
   det_ratios.resize(count);
   data_.resize(count * components_per_value, 0);
   contributions_.resize(data_.size());
@@ -132,18 +135,40 @@ void SelfHealingOverlap::collect(const RefVector<OperatorEstBase>& estimators)
 }
 void SelfHealingOverlap::registerOperatorEstimator(hdf_archive& file)
 {
+  // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
+  constexpr int schema_version = 0;
+  validateOutputIdentity(file, schema_version);
+  const std::string source_kind = determinant_source_ ? "hdf5" : "inline";
+  if (file.is_group(my_name_))
+  {
+    requireOutputField(file, "source_kind", source_kind);
+    if (determinant_source_)
+    {
+      requireOutputField(file, "source_file", determinant_source_->file);
+      requireOutputField(file, "source_indices", determinant_source_->indices);
+    }
+  }
+
   h5desc_.clear();
-  file.push(my_name_, true);
-  writeMetadata(file, input_);
-  std::string normalization = "<conj(D_i/Phi) / abs(J)^2> with walker weights; Psi=J*Phi";
-  std::string layout = IsComplex_t<ValueType>::value ? "interleaved real,imaginary per coefficient" : "real per coefficient";
+  h5desc_.emplace_back(hdf_path(my_name_));
+  std::vector<int> shape{static_cast<int>(det_ratios.size())};
+  if constexpr (IsComplex_t<ValueType>::value)
+    shape.push_back(2);
+  h5desc_.back().set_dimensions(shape, 0);
+  writeVersionedMetadata(file, input_, schema_version, "determinant_basis");
+  file.push(hdf_path(my_name_) / "output_metadata");
   std::vector<int> indices(det_ratios.size());
   std::iota(indices.begin(), indices.end(), 0);
-  file.write(normalization, "normalization");
-  file.write(layout, "layout");
   file.write(indices, "coefficient_indices");
+  file.write(std::string("1"), "value_units");
+  file.write(std::string("mean(conj(D_i/Phi)/abs(J)^2), Psi=J*Phi"), "normalization");
+  file.write(source_kind, "source_kind");
+  if (determinant_source_)
+  {
+    file.write(determinant_source_->file, "source_file");
+    file.write(std::string("/MultiDet"), "source_group");
+    file.write(determinant_source_->indices, "source_indices");
+  }
   file.pop();
-  h5desc_.emplace_back(hdf_path(my_name_));
-  h5desc_.back().set_dimensions({static_cast<int>(data_.size())}, 0);
 }
 } // namespace qmcplusplus

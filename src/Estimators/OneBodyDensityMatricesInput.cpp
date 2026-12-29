@@ -64,7 +64,7 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
   input_section_.readXML(cur);
   auto setIfInInput = LAMBDA_setIfInInput;
   setIfInInput(name_, "name");
-  explicit_spin_summed_ = setIfInInput(spin_summed_, "spin_summed");
+  explicit_species_summed_ = setIfInInput(species_summed_, "species_summed");
   setIfInInput(kpoint_resolved_, "kpoint_resolved");
   setIfInInput(use_drift_, "use_drift");
   const bool legacy_normalized = setIfInInput(normalized_, "normalized");
@@ -97,6 +97,19 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
   setIfInInput(samples_, "samples");
   setIfInInput(warmup_samples_, "warmup");
   setIfInInput(normalization_points_, "normalization_points");
+  input_section_.recordEffective("integrator", integrator_);
+  input_section_.recordEffective("points", points_);
+  input_section_.recordEffective("samples", samples_);
+  input_section_.recordEffective("scale", scale_);
+  input_section_.recordEffective("warmup", warmup_samples_);
+  input_section_.recordEffective("timestep", timestep_);
+  input_section_.recordEffective("use_drift", use_drift_);
+  input_section_.recordEffective("density_fraction", density_fraction_);
+  input_section_.recordEffective("check_normalization", check_normalization_);
+  input_section_.recordEffective("normalization_points", normalization_points_);
+  input_section_.recordEffective("normalization_tolerance", normalization_tolerance_);
+  input_section_.recordEffective("rstats", rstats_);
+  input_section_.recordEffective("acceptance_ratio", write_acceptance_ratio_);
   setIfInInput(basis_sets_, "basis");
   if (input_section_.has("species_basis"))
     for (const auto& boxed : input_section_.get<std::vector<std::any>>("species_basis"))
@@ -178,8 +191,8 @@ void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::checkParti
   const Integrator integrator = has("integrator") ? get<Integrator>("integrator") : Integrator::UNIFORM_GRID;
   if (has("basis") == has("species_basis"))
     throw UniformCommunicateError(error_tag + "supply a shared basis or species basis children");
-  if (has("spin_summed") && get<bool>("spin_summed") && !has("basis"))
-    throw UniformCommunicateError(error_tag + "spin_summed=yes requires an explicitly shared basis parameter");
+  if (has("species_summed") && get<bool>("species_summed") && !has("basis"))
+    throw UniformCommunicateError(error_tag + "species_summed=yes requires an explicitly shared basis parameter");
   if (has("basis") && get<std::vector<std::string>>("basis").empty())
     throw UniformCommunicateError(error_tag + "basis must have at least one sposet");
   // An example of how to do specific validation of input.

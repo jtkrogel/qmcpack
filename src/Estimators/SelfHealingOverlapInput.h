@@ -22,7 +22,7 @@ class SelfHealingOverlap;
 class SelfHealingOverlapInput
 {
 public:
-  void writeHDF(hdf_archive& file) const { input_section_.writeHDF(file); }
+  void writeHDF(hdf_archive& file, bool include_name = true) const { input_section_.writeHDF(file, include_name); }
 
   static constexpr std::string_view type_tag{"SelfHealingOverlap"};
 

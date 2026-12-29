@@ -53,7 +53,7 @@ EnergyDensityTest::EnergyDensityTest(Communicate& comm,
 
   UPtr<EnergyDensityInput> edein;
   edein = std::make_unique<EnergyDensityInput>(node);
-  NEEnergyDensityEstimator e_den_est(*edein, gold_elem_.particle_pool.getPool());
+  NEEnergyDensityEstimator e_den_est(*edein, gold_elem_.particle_pool.getPool(), gold_elem_.ham);
 
   for (int iw = 0; iw < num_walkers; ++iw)
   {
@@ -80,7 +80,7 @@ NEEnergyDensityEstimator& EnergyDensityTest::getEnergyDensityEstimator()
       throw std::runtime_error("EnergyDensityTest::getEnergyDensityEstimator failed in parsing xml input");
     xmlNodePtr node = doc.getRoot();
     edein_          = std::make_unique<EnergyDensityInput>(node);
-    eden_est_       = std::make_unique<NEEnergyDensityEstimator>(*edein_, gold_elem_.particle_pool.getPool());
+    eden_est_       = std::make_unique<NEEnergyDensityEstimator>(*edein_, gold_elem_.particle_pool.getPool(), gold_elem_.ham);
   }
   return *eden_est_;
 }

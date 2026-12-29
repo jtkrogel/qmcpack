@@ -114,7 +114,7 @@ def generate(source, out, real=False, polarized=False, spinor=False, different_s
 <wavefunction name="psi0" target="e">{collection}<determinantset><slaterdeterminant><determinant id="up" group="u" sposet="spo" size="1"/><determinant id="down" group="d" sposet="spo" size="1"/></slaterdeterminant></determinantset></wavefunction>
 <hamiltonian name="h0" type="generic" target="e"/>
 </qmcsystem>
-<qmc method="vmc" move="pbyp"><parameter name="walkers_per_rank">8</parameter><parameter name="crowds">1</parameter><parameter name="warmupsteps">100</parameter><parameter name="blocks">64</parameter><parameter name="steps">16</parameter><parameter name="timestep">0.7</parameter><estimator type="MomentumDistribution" name="momentum" samples="256" kmax="3.2" spin_resolved="yes"/></qmc>
+<qmc method="vmc" move="pbyp"><parameter name="walkers_per_rank">8</parameter><parameter name="crowds">1</parameter><parameter name="warmupsteps">100</parameter><parameter name="blocks">64</parameter><parameter name="steps">16</parameter><parameter name="timestep">0.7</parameter><estimator type="MomentumDistribution" name="momentum" samples="256" kmax="3.2"/></qmc>
 </simulation>'''
         if different_species:
             xml = xml.replace('id="down" group="d" sposet="spo"', 'id="down" group="d" sposet="spo_d"')
@@ -123,7 +123,6 @@ def generate(source, out, real=False, polarized=False, spinor=False, different_s
             xml = xml.replace('<determinant id="down" group="d" sposet="spo" size="1"/>', '')
         if spinor:
             xml = xml.replace('<particleset name="e" random="yes">', '<particleset name="e" random="yes" spinor="yes">')
-            xml = xml.replace(' spin_resolved="yes"', '')
         if tiled_pair or filled_shell:
             root = ET.fromstring(xml)
             if tiled_pair:
@@ -172,15 +171,17 @@ def analyze(out):
         with h5py.File(dest / 'phase.s000.stat.h5') as f:
             g = f['momentum']
             # Labels checked independently against the configured physical Bloch twist.
-            k = g['kpoints'][()]
+            metadata = g['output_metadata']
+            k = metadata['kpoints'][()]
             assert k.ndim == 2 and k.shape[1] == 3
-            assert np.array_equal(g['species_populations'][()], ref['populations'])
-            assert np.allclose(g['twist'][()], ref['twist'], atol=2e-6), 'output twist disagrees with physical Bloch twist'
-            assert 'occupation per k' in str(g['normalization'][()])
+            populations = [metadata[f'species/{s}/population'][()].item() for s in range(len(ref['populations']))]
+            assert populations == ref['populations']
+            assert np.allclose(metadata['twist'][()], ref['twist'], atol=2e-6), 'output twist disagrees with physical Bloch twist'
+            assert 'occupation_per_kpoint' in str(metadata['normalization'][()])
             integers = (k * ref['L'] / (2*np.pi) - ref['twist'])
             label_error = float(np.max(np.abs(integers - np.rint(integers))))
             ints = np.rint(integers).astype(int)
-            assert np.array_equal(ints, g['integer_vectors'][()]), 'integer and Cartesian labels disagree'
+            assert np.array_equal(ints, metadata['kpoints_integer'][()]), 'integer and Cartesian labels disagree'
             if ref['family'] == 'heg':
                 expected = np.all(ints == 0, axis=1).astype(float)
                 if ref.get('filled_shell'):
@@ -201,9 +202,9 @@ def analyze(out):
                 allk = (allints + ref['twist']) * (2*np.pi/ref['L'])
                 norm = np.exp(-np.sum(allk**2, axis=1)/(2*ref['alpha'])).sum()
                 expected = np.exp(-np.sum(k**2, axis=1)/(2*ref['alpha'])) / norm
-            x = g['value'][()]
+            histories = [g[f'species/{s}/value'][()] for s in range(len(ref['populations']))]
+            x = np.sum(histories, axis=0)
             mean, sem, rho = block_stats(x)
-            population = sum(ref['populations'])
             expected_species = [p * expected for p in ref['populations']]
             if ref.get('different_species'):
                 dn = np.all(ints == [0,1,0], axis=1).astype(float)
@@ -213,15 +214,10 @@ def analyze(out):
             expected_total = sum(expected_species)
             residual = np.abs(mean - expected_total)
             z = residual / np.maximum(sem, 1e-7)
-            species_error = 0.
             channel_z = []
-            species_sum = np.zeros_like(x)
-            for s in range(0 if ref.get('spinor') else len(ref['populations'])):
-                sx = g[f'species/{s}/value'][()]
-                species_sum += sx
-                sm, se, _ = block_stats(sx)
-                channel_z.append(float(np.max(np.abs(sm - expected_species[s]) / np.maximum(se,1e-7))))
-            species_error = 0. if ref.get('spinor') else float(np.max(np.abs(x - species_sum)))
+            for history, exact in zip(histories, expected_species):
+                sm, se, _ = block_stats(history)
+                channel_z.append(float(np.max(np.abs(sm - exact) / np.maximum(se,1e-7))))
             reader = MomentumDistributionQMC()
             reader.read_stat_h5(str(dest / 'phase.s000.stat.h5'), name='momentum')
             assert np.allclose(reader.raw.tot.k, k)
@@ -241,9 +237,9 @@ def analyze(out):
             result = dict(case=dest.name, blocks=len(x), label_error=label_error,
                 max_z=float(z.max()), channel_max_z=channel_z, nexus_reader_max_error=reader_error, polarization_max_z=polarization_z, peak_k=k[peak].tolist(),
                 peak_expected=float(expected_total[peak]), peak_mean=float(mean[peak]), peak_sem=float(sem[peak]),
-                peak_lag1=float(rho[peak]), species_reconstruction_error=species_error,
+                peak_lag1=float(rho[peak]),
                 covered_reference_weight=float(expected.sum()),
-                passed=bool(label_error < 2e-6 and z.max() < 7 and max(channel_z, default=0) < 7 and species_error < 1e-10 and (polarization_z is None or polarization_z < 7)))
+                passed=bool(label_error < 2e-6 and z.max() < 7 and max(channel_z, default=0) < 7 and (polarization_z is None or polarization_z < 7)))
             results.append(result)
     (out / 'analysis.json').write_text(json.dumps(results, indent=2))
     print(json.dumps(results, indent=2))

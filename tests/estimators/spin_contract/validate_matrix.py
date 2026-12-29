@@ -80,13 +80,6 @@ for profile in a.profile or DEFAULT:
             helper(profile,'analyze_collinear.py' if label=='collinear' else 'analyze_spinor_reference.py',[directory],logs/f'{label}-{seed}-analysis.log')
             nexus_environment=dict(environment,PYTHONPATH=str(source/'nexus'))
             if label!='pair':run(profile,'reader',[a.nexus_python,here/'check_readers.py',directory/'spinor_ci.s000.stat.h5']+(['--all-selections'] if label=='collinear' else []),logs/f'{label}-{seed}-reader.log',env=nexus_environment)
-    for seed in [71,109]:
-        directory=outputs/f'legacy-energy-{seed}'
-        helper(profile,'make_legacy_collinear.py',[directory,'--seed',seed,'--blocks',128,'--threads',threads],logs/f'legacy-energy-{seed}-prepare.log')
-        helper(profile,'execute.py',[binary,directory,'--ranks',ranks,'--threads',threads],logs/f'legacy-energy-{seed}.log')
-        helper(profile,'analyze_legacy_energy.py',[directory],logs/f'legacy-energy-{seed}-analysis.log')
-        nexus_environment=dict(environment,PYTHONPATH=str(source/'nexus'))
-        run(profile,'legacy_reader',[a.nexus_python,here/'check_legacy_energy_reader.py',directory],logs/f'legacy-energy-{seed}-reader.log',env=nexus_environment)
     if complex_build:
         for seed in [71,109]:
             directory=outputs/f'soc-{seed}'

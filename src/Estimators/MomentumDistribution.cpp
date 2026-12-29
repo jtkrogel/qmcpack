@@ -64,41 +64,41 @@ MomentumDistribution::MomentumDistribution(MomentumDistributionInput&& input, si
       input_(std::move(input)), twist(twist_in), lattice(lattice_in),
       norm_nofK(Real(1) / input_.get_samples()), num_particles_(np)
 {
-  if (particles) setParticleContext(particles->isSpinor());
+  if (particles) setOutputParticles(*particles);
   checkProduct(np, input_.get_samples());
   if (locality != DataLocality::crowd && locality != DataLocality::rank)
     throw UniformCommunicateError("MomentumDistribution: unsupported data locality");
   for (int d = 0; d < 3; ++d)
     if (!lattice.BoxBConds[d])
       throw UniformCommunicateError("MomentumDistribution: reciprocal occupations require a fully periodic cell");
-  input_.resolveSpin(particles && particles->isSpinor(), "MomentumDistribution");
-  if (input_.get_spin_resolved() && !particles)
-    throw UniformCommunicateError("MomentumDistribution: species channels require a collinear ParticleSet");
   if (particles)
   {
-    species_names_ = particles->getSpeciesSet().speciesName;
     species_offsets_.push_back(0);
     for (int species = 0; species < particles->groups(); ++species)
     {
       populations_.push_back(particles->groupsize(species));
       species_offsets_.push_back(particles->last(species));
     }
-    if (species_names_.size() != populations_.size() || species_offsets_.back() != np)
+    if (particles->getSpeciesSet().size() != populations_.size() || species_offsets_.back() != np)
       throw UniformCommunicateError("MomentumDistribution: inconsistent species metadata");
+  }
+  else
+  {
+    populations_.push_back(np);
+    species_offsets_ = {0, np};
   }
   grid_ = makeGrid(input_, np, lattice, EstimatorKSpaceGrid::Position(twist));
   kPoints = grid_->cartesian;
   kWeights.assign(kPoints.size(), 1);
   allocate();
   app_log() << "  MomentumDistribution " << my_name_ << ": " << kPoints.size() << " k points, "
-            << input_.get_samples() << " samples, " << (input_.get_spin_resolved() ? populations_.size() : 0)
-            << " species channels plus total\n";
+            << input_.get_samples() << " samples, " << populations_.size() << " species channels\n";
 }
 
 MomentumDistribution::MomentumDistribution(const MomentumDistribution& other)
     : OperatorEstBase(other), input_(other.input_), twist(other.twist), lattice(other.lattice),
       norm_nofK(other.norm_nofK), kPoints(other.kPoints), kWeights(other.kWeights),
-      num_particles_(other.num_particles_), grid_(other.grid_), species_names_(other.species_names_),
+      num_particles_(other.num_particles_), grid_(other.grid_),
       populations_(other.populations_), species_offsets_(other.species_offsets_), kernel_(other.kernel_)
 {
   allocate();
@@ -112,10 +112,10 @@ void MomentumDistribution::allocate()
 {
   const size_t samples = input_.get_samples();
   const size_t width = std::min(k_tile, kPoints.size());
-  checkProduct(kPoints.size(), 1 + (input_.get_spin_resolved() ? populations_.size() : 0));
+  checkProduct(kPoints.size(), populations_.size());
   checkProduct(num_particles_, width);
   checkProduct(samples, width);
-  data_.assign(kPoints.size() * (1 + (input_.get_spin_resolved() ? populations_.size() : 0)), 0);
+  data_.assign(kPoints.size() * (populations_.size()), 0);
   psi_ratios.resize(num_particles_);
   psi_ratios_all.resize(num_particles_, samples);
   vPos.resize(samples);
@@ -157,13 +157,14 @@ std::unique_ptr<OperatorEstBase> MomentumDistribution::spawnCrowdClone() const
 }
 void MomentumDistribution::validateParticles(const ParticleSet& particles) const
 {
-  if (particles.isSpinor() != input_.is_automatic_spinor())
+  if (particles.isSpinor() != particle_is_spinor_)
     throw std::runtime_error("MomentumDistribution: spinor context changed or was absent at construction");
   if (particles.getTotalNum() != num_particles_)
     throw std::runtime_error("MomentumDistribution: particle count changed");
-  for (size_t species = 0; species < populations_.size(); ++species)
-    if (particles.groups() != populations_.size() || particles.groupsize(species) != populations_[species])
-      throw std::runtime_error("MomentumDistribution: species partition changed");
+  if (output_particles_)
+    for (size_t species = 0; species < populations_.size(); ++species)
+      if (particles.groups() != populations_.size() || particles.groupsize(species) != populations_[species])
+        throw std::runtime_error("MomentumDistribution: species partition changed");
   for (int d = 0; d < 3; ++d)
   {
     if (particles.getTwist()[d] != twist[d] || !particles.getLattice().BoxBConds[d])
@@ -266,19 +267,14 @@ void MomentumDistribution::evaluateMomentum(const ParticleSet& particles, Real w
       for (size_t k = 0; k < nk; ++k)
         particle_complex_(p, k) = Complex(particle_cos_(p, k), particle_sin_(p, k));
 #endif
-    const size_t channels = input_.get_spin_resolved() ? populations_.size() : 1;
-    for (size_t channel = 0; channel < channels; ++channel)
+    for (size_t channel = 0; channel < populations_.size(); ++channel)
     {
-      const size_t first = input_.get_spin_resolved() ? species_offsets_[channel] : 0;
-      const size_t last = input_.get_spin_resolved() ? species_offsets_[channel + 1] : num_particles_;
-      contract(first, last, nk, nofK.data());
+      contract(species_offsets_[channel], species_offsets_[channel + 1], nk, nofK.data());
+      Real* result = data_.data() + channel * kPoints.size() + begin;
+      const Real scale = weight * norm_nofK;
+#pragma omp simd
       for (size_t k = 0; k < nk; ++k)
-      {
-        const auto value = weight * norm_nofK * nofK[k];
-        data_[begin + k] += value;
-        if (input_.get_spin_resolved())
-          data_[(channel + 1) * kPoints.size() + begin + k] += value;
-      }
+        result[k] += scale * nofK[k];
     }
   }
 }
@@ -352,38 +348,37 @@ void MomentumDistribution::collect(const RefVector<OperatorEstBase>& estimators)
 }
 void MomentumDistribution::registerOperatorEstimator(hdf_archive& file)
 {
+  // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
+  constexpr int schema_version = 0;
+  validateOutputIdentity(file, schema_version);
+  if (file.is_group(my_name_))
+    requireOutputField(file, "kpoints", kPoints);
+
   h5desc_.clear();
-  h5desc_.push_back({{my_name_}});
-  auto& total = h5desc_.back();
-  total.set_dimensions({static_cast<int>(kPoints.size())}, 0);
-  total.addProperty(kPoints, "kpoints", file);
-  total.addProperty(kWeights, "kweights", file);
-  file.push(my_name_, true);
-  writeMetadata(file, input_);
-  auto spin_treatment = input_.get_spin_treatment();
-  file.write(spin_treatment, "spin_treatment");
-  std::string units = "inverse Bohr";
-  std::string normalization = "occupation per k; total=sum_species; no particle or volume division";
-  std::string convention = "Re[exp(+i k.(r_i-r')) Psi_i(r')/Psi], k=G+twist, uniform cell samples";
-  auto integer_vectors = grid_->integers;
-  auto twist_copy = twist;
-  file.write(units, "kpoint_units");
-  file.write(normalization, "normalization");
-  file.write(convention, "phase_convention");
-  file.write(integer_vectors, "integer_vectors");
-  file.write(twist_copy, "twist");
-  if (!populations_.empty())
+  for (size_t species = 0; species < populations_.size(); ++species)
   {
-    file.write(species_names_, "species_names");
-    file.write(populations_, "species_populations");
+    h5desc_.emplace_back(hdf_path(my_name_) / "species" / std::to_string(species));
+    h5desc_.back().set_dimensions({static_cast<int>(kPoints.size())}, species * kPoints.size());
+  }
+  writeVersionedMetadata(file, input_, schema_version, "reciprocal_vector");
+  file.push(hdf_path(my_name_) / "output_metadata");
+  file.write(kPoints, "kpoints");
+  file.write(kWeights, "kweights");
+  file.write(grid_->integers, "kpoints_integer");
+  file.write(lattice.R, "kpoint_cell");
+  if (input_.get_kmax() == 0 && input_.get_kmax0() == 0 && input_.get_kmax1() == 0 && input_.get_kmax2() == 0)
+    file.write(Real(2) * std::cbrt(6 * M_PI * M_PI * num_particles_ / lattice.Volume), "automatic_kmax");
+  file.write(std::string("1/Bohr"), "kpoint_units");
+  file.write(std::string("1"), "value_units");
+  file.write(std::string("occupation_per_kpoint"), "normalization");
+  file.write(std::string("Re[exp(+i*k.(r_i-r'))*Psi_i(r')/Psi], k=G+twist"), "phase_convention");
+  if (!output_particles_)
+  {
+    file.push(hdf_path("species") / "0", true);
+    file.write(std::string("0"), "name");
+    file.write(populations_.front(), "population");
+    file.pop();
   }
   file.pop();
-  if (input_.get_spin_resolved())
-    for (size_t species = 0; species < populations_.size(); ++species)
-    {
-      // Indexed paths cannot collide with species names or metadata.
-      h5desc_.emplace_back(hdf_path(my_name_) / "species" / std::to_string(species));
-      h5desc_.back().set_dimensions({static_cast<int>(kPoints.size())}, (species + 1) * kPoints.size());
-    }
 }
 } // namespace qmcplusplus

@@ -2623,14 +2623,11 @@ class localenergy(QIxml):
 
 class energydensity(QIxml):
     tag = 'estimator'
-    attributes  = ('spin_resolved','type','name','dynamic','static','ion_points')
+    attributes  = ('type','name','dynamic','static','ion_points')
     elements    = ('reference_points','spacegrid','measurement_grid')
     parameters  = ('grid','dr','cell','corner','center','folding')
     identifier  = 'name'
-    write_types = obj(spin_resolved=yesno,ion_points=yesno,folding=yesno)
-
-    def init_from_xml(self,xml):
-        QIxml.init_from_xml(self,_canonical_attribute_parameters(xml,{'spin_resolved'}))
+    write_types = obj(ion_points=yesno,folding=yesno)
 #end class energydensity
 
 class measurement_grid(QIxml):
@@ -2685,13 +2682,10 @@ class neighbor_trace(QIxml):
 
 class spindensity(QIxml):
     tag = 'estimator'
-    attributes  = ('spin_resolved','type','name','report','save_memory')
+    attributes  = ('type','name','report','save_memory')
     parameters  = ('dr','grid','cell','center','corner','folding','voronoi','test_moves')
-    write_types = obj(spin_resolved=yesno,report=yesno,save_memory=yesno,folding=yesno)
+    write_types = obj(report=yesno,save_memory=yesno,folding=yesno)
     identifier  = 'name'
-
-    def init_from_xml(self,xml):
-        QIxml.init_from_xml(self,_canonical_attribute_parameters(xml,{'spin_resolved'}))
 #end class spindensity
 
 class magnetizationdensity(QIxml):
@@ -2704,13 +2698,10 @@ class magnetizationdensity(QIxml):
 
 class structurefactor(QIxml):
     tag = 'estimator'
-    attributes = ('type','name','report','source','target','hdf5','writerho','writeionion','spin_resolved')
+    attributes = ('type','name','report','source','target','hdf5','writerho','writeionion')
     parameters = ('kmax','kpoints','include_k0')
-    write_types = obj(report=yesno,hdf5=yesno,writerho=yesno,writeionion=yesno,spin_resolved=yesno,include_k0=yesno)
+    write_types = obj(report=yesno,hdf5=yesno,writerho=yesno,writeionion=yesno,include_k0=yesno)
     identifier = 'name'
-
-    def init_from_xml(self,xml):
-        QIxml.init_from_xml(self,_canonical_attribute_parameters(xml,{'spin_resolved'}))
 #end class structurefactor
 
 class force(QIxml):
@@ -2782,12 +2773,8 @@ class gofr(QIxml):
 
 class paircorrelation(QIxml):
     tag = 'estimator'
-    attributes = ('spin_resolved','type','name','num_bin','rmax','dr','sources','source')
+    attributes = ('type','name','num_bin','rmax','dr','sources')
     identifier = 'name'
-    write_types = obj(spin_resolved=yesno)
-
-    def init_from_xml(self,xml):
-        QIxml.init_from_xml(self,_canonical_attribute_parameters(xml,{'spin_resolved'}))
 #end class paircorrelation
 
 class selfhealingoverlap(QIxml):
@@ -2846,9 +2833,8 @@ def _canonical_attribute_parameters(xml,names):
 
 class momentumdistribution(QIxml): # batched
     tag = 'estimator'
-    attributes = ('type','name','samples','kmax','kmax0','kmax1','kmax2','spin_resolved')
+    attributes = ('type','name','samples','kmax','kmax0','kmax1','kmax2')
     identifier = 'name'
-    write_types = obj(spin_resolved=yesno)
 
     def init_from_xml(self,xml):
         QIxml.init_from_xml(self,_canonical_attribute_parameters(xml,set(self.attributes)-{'type','name'}))
@@ -2874,14 +2860,14 @@ class density_matrix_basis(QIxml):
 class onebodydensitymatrices(QIxml): # batched
     tag = 'estimator'
     identifier = 'name'
-    attributes = ('spin_summed','kpoint_resolved','type','name','reuse') # reuse is consumed during SPO-object generation
+    attributes = ('species_summed','kpoint_resolved','type','name','reuse') # reuse is consumed during SPO-object generation
     parameters = ('integrator','points','scale','basis','evaluator','center','corner','warmup','timestep',
                   'use_drift','acceptance_ratio','rstats','normalized','volume_normed','samples','normalization_points','density_fraction','normalization','check_normalization','normalization_tolerance')
     elements = ('density_matrix_basis',)
-    write_types = obj(kpoint_resolved=yesno,check_normalization=yesno,spin_summed=yesno,use_drift=yesno,acceptance_ratio=yesno,rstats=yesno,normalized=yesno,volume_normed=yesno)
+    write_types = obj(kpoint_resolved=yesno,check_normalization=yesno,species_summed=yesno,use_drift=yesno,acceptance_ratio=yesno,rstats=yesno,normalized=yesno,volume_normed=yesno)
 
     def init_from_xml(self,xml):
-        xml = deepcopy(_canonical_attribute_parameters(xml,{'spin_summed','kpoint_resolved'}))
+        xml = deepcopy(_canonical_attribute_parameters(xml,{'species_summed','kpoint_resolved'}))
         shared = None
         for key in list(xml._elements.keys()):
             if self.condense_name(key)=='basis':
@@ -2911,8 +2897,8 @@ class onebodydensitymatrices(QIxml): # batched
     def _check_basis_conflict(self):
         if 'basis' in self and ('species_bases' in self or 'density_matrix_basis' in self):
             raise ValueError('Supply a shared 1RDM basis or species basis children')
-        if 'spin_summed' in self and self.spin_summed in (True,'yes') and 'basis' not in self:
-            raise ValueError('spin_summed=yes requires an explicitly shared 1RDM basis')
+        if 'species_summed' in self and self.species_summed in (True,'yes') and 'basis' not in self:
+            raise ValueError('species_summed=yes requires an explicitly shared 1RDM basis')
 
     def write(self,indent_level=0,pad='   ',*,first=False):
         self._check_basis_conflict()
@@ -3119,7 +3105,7 @@ class cslinear(QIxml):
 class vmc(QIxml):
     collection_id = 'qmc'
     tag = 'qmc'
-    attributes = ('method','move','profiling','kdelay',         # batched
+    attributes = ('method','move','profiling','kdelay','append',         # batched
                   'multiple','warp','gpu','checkpoint','trace', # legacy - batched
                   'target','completed','id')
     elements   = ('estimator','estimators', # batched
@@ -3132,7 +3118,7 @@ class vmc(QIxml):
                   'walkers','nonlocalpp','tau','walkersperthread','reconfiguration', # legacy - batched
                   'dmcwalkersperthread','current','ratio','firststep',
                   'minimumtargetwalkers','max_seconds')
-    write_types = obj(usedrift=yesno,profiling=yesno,                   # batched
+    write_types = obj(append=yesno,usedrift=yesno,profiling=yesno,                   # batched
                       gpu=yesno,nonlocalpp=yesno,reconfiguration=yesno, # legacy - batched
                       ratio=yesno,completed=yesno)
 #end class vmc
@@ -3140,7 +3126,7 @@ class vmc(QIxml):
 class dmc(QIxml):
     collection_id = 'qmc'
     tag = 'qmc'
-    attributes = ('method','move','profiling','kdelay',         # batched
+    attributes = ('method','move','profiling','kdelay','append',         # batched
                   'gpu','multiple','warp','checkpoint','trace', # legacy - batched
                   'target','completed','id','continue')
     elements   = ('estimator','estimators')
@@ -3158,7 +3144,7 @@ class dmc(QIxml):
                   'en_ref','tau','alpha','gamma','max_branch','killnode','swap_walkers',
                   'swap_trigger','branching_cutoff_scheme','l2_diffusion','maxage',
                   'max_seconds')
-    write_types = obj(usedrift=yesno,profiling=yesno,reconfiguration=yesno,
+    write_types = obj(append=yesno,usedrift=yesno,profiling=yesno,reconfiguration=yesno,
                       crowd_serialize_walkers=yesno,    # batched
                       nonlocalmoves=yesnostr,use_nonblocking=yesno,
                       gpu=yesno,fastgrad=yesno,completed=yesno,killnode=yesno, # legacy - batched
@@ -3180,10 +3166,10 @@ class vmc_batch(QIxml):
     # batched driver compatible inputs have yet not been listed anywhere.
     collection_id = 'qmc'
     tag = 'qmc'
-    attributes = ('method','move','profiling','kdelay','checkpoint')
+    attributes = ('method','move','profiling','kdelay','append','checkpoint')
     elements   = ('estimator','estimators')
     parameters = ('total_walkers','walkers_per_rank','crowds','warmupsteps','blocks','steps','substeps','timestep','maxcpusecs','rewind','storeconfigs','checkproperties','recordconfigs','current','stepsbetweensamples','samplesperthread','samples','usedrift')
-    write_types = obj(usedrift=yesno,profiling=yesno)
+    write_types = obj(append=yesno,usedrift=yesno,profiling=yesno)
 #end class vmc_batch
 
 class dmc_batch(QIxml):
@@ -3192,10 +3178,10 @@ class dmc_batch(QIxml):
     # batched driver compatible inputs have yet not been listed anywhere.
     collection_id = 'qmc'
     tag = 'qmc'
-    attributes = ('method','move','profiling','kdelay','checkpoint')
+    attributes = ('method','move','profiling','kdelay','append','checkpoint')
     elements   = ('estimator','estimators')
     parameters = ('total_walkers','walkers_per_rank','crowd_serialize_walkers','crowds','warmupsteps','blocks','steps','substeps','timestep','maxcpusecs','rewind','storeconfigs','checkproperties','recordconfigs','current','stepsbetweensamples','samplesperthread','samples','reconfiguration','nonlocalmoves','maxage','alpha','gamma','reserve','use_nonblocking','branching_cutoff_scheme','feedback','sigmabound')
-    write_types = obj(usedrift=yesno,profiling=yesno,reconfiguration=yesno,nonlocalmoves=yesnostr,use_nonblocking=yesno, crowd_serialize_walkers=yesno)
+    write_types = obj(append=yesno,usedrift=yesno,profiling=yesno,reconfiguration=yesno,nonlocalmoves=yesnostr,use_nonblocking=yesno, crowd_serialize_walkers=yesno)
 #end class dmc_batch
 
 class linear_batch(QIxml):
@@ -7349,6 +7335,12 @@ def generate_estimators_batched(estimators,
                 if key in estimator:
                     del estimator[key]
             estimator.type = 'MomentumDistribution'
+        elif isinstance(estimator, energydensity):
+            if any(key in estimator for key in ('reference_points', 'spacegrid', 'spacegrids',
+                                                'measurement_grid', 'measurement_grids', 'ion_points')):
+                raise ValueError('Batched EnergyDensity uses one top-level Cartesian histogram')
+            if ('grid' in estimator) == ('dr' in estimator):
+                raise ValueError('Batched EnergyDensity requires exactly one of grid and dr')
         elif isinstance(estimator,onebodydensitymatrices):
             if 'basis' in estimator and isinstance(estimator.basis,sposet):
                 est = process_dm1b_estimator(estimator,wfname,wf_elem)

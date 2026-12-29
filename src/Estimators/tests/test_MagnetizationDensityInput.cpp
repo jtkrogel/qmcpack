@@ -132,7 +132,7 @@ TEST_CASE("Magnetization named output resets descriptors in a new file", "[estim
   file.close();
   REQUIRE(file.open("magnetization_blocks.h5"));
   std::vector<double> values;
-  REQUIRE_NOTHROW(file.readSlabReshaped(values, std::array<size_t, 2>{{2, 3}}, "parent/m/value"));
+  REQUIRE_NOTHROW(file.readSlabReshaped(values, std::array<size_t, 3>{{2, 1, 3}}, "parent/m/species/0/value"));
   CHECK(values == std::vector<double>{1, 2, 3, 1, 2, 3});
   file.close();
   REQUIRE(file.create("magnetization_blocks_second.h5"));
@@ -141,7 +141,7 @@ TEST_CASE("Magnetization named output resets descriptors in a new file", "[estim
   file.close();
   REQUIRE(file.open("magnetization_blocks_second.h5"));
   values.clear();
-  REQUIRE_NOTHROW(file.readSlabReshaped(values, std::array<size_t, 2>{{1, 3}}, "m/value"));
+  REQUIRE_NOTHROW(file.readSlabReshaped(values, std::array<size_t, 3>{{1, 1, 3}}, "m/species/0/value"));
   CHECK(values == std::vector<double>{1, 2, 3});
   auto clone = estimator.spawnCrowdClone();
   CHECK(clone->get_walkers_weight() == 0);

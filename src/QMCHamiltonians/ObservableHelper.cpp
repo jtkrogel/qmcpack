@@ -95,6 +95,18 @@ hsize_t ObservableHelper::resume(hdf_archive& file)
   return current;
 }
 
+hsize_t ObservableHelper::validateLayout(hdf_archive& file) const
+{
+  const auto dataset = group_name / "value";
+  std::vector<int> shape;
+  if (!file.getShape<value_type>(dataset.string(), shape))
+    return 0;
+  if (shape.size() != mydims.size() ||
+      !std::equal(shape.begin() + 1, shape.end(), mydims.begin() + 1))
+    throw std::runtime_error("incompatible output history shape at " + dataset.string());
+  return shape.front();
+}
+
 hsize_t ObservableHelper::getRecordCount(hdf_archive& file, const std::string& dataset)
 {
   std::vector<int> shape;

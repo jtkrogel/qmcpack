@@ -12,7 +12,6 @@
 #define QMCPLUSPLUS_MOMENTUMDISTRIBUTIONINPUT_H
 
 #include "InputSection.h"
-#include "SpinResolvedInput.h"
 
 namespace qmcplusplus
 {
@@ -21,13 +20,12 @@ class MomentumDistribution;
 
 /** Native representation for Momentum Distribution Estimators inputs
  */
-class MomentumDistributionInput : public SpinResolvedInput
+class MomentumDistributionInput
 {
 public:
-  void writeHDF(hdf_archive& file) const
+  void writeHDF(hdf_archive& file, bool include_name = true) const
   {
-    input_section_.recordEffective("spin_resolved", get_spin_resolved());
-    input_section_.writeHDF(file);
+    input_section_.writeHDF(file, include_name);
   }
 
   static constexpr std::string_view type_tag{"MomentumDistribution"};
@@ -42,9 +40,8 @@ public:
     MomentumDistributionInputSection()
     {
       section_name = type_tag;
-      attributes   = {"name", "samples", "kmax", "kmax0", "kmax1", "kmax2", "spin_resolved"};
-      parameters   = {"samples", "kmax", "kmax0", "kmax1", "kmax2", "spin_resolved"};
-      bools        = {"spin_resolved"};
+      attributes   = {"name", "samples", "kmax", "kmax0", "kmax1", "kmax2"};
+      parameters   = {"samples", "kmax", "kmax0", "kmax1", "kmax2"};
       strings      = {"name"};
       integers     = {"samples"};
       reals        = {"kmax", "kmax0", "kmax1", "kmax2"};

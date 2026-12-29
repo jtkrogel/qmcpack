@@ -1148,24 +1148,31 @@ class MomentumDistributionQMC(MomentumDistribution):
             if group is None:
                 raise ValueError(f'Momentum distribution {name!r} was not found in {stat.filepath}')
             #end if
-            kpoints = np.array(group['kpoints'])
-            channels = obj(tot=np.array(group['value']))
+            from .estimator_hdf import indexed_species, versioned_metadata
+            modern = versioned_metadata(group, 'MomentumDistribution') is not None
+            metadata = group['output_metadata'] if modern else group
+            kpoints = np.asarray(metadata['kpoints'])
+            channels = obj()
             if 'species' in group:
-                names = [n.decode() if isinstance(n,bytes) else str(n)
-                         for n in group['species_names'][()]]
-                for index,channel in group['species'].items():
-                    species_name = names[int(index)]
-                    label = {'up':'u','down':'d'}.get(species_name,species_name)
-                    if label in ('tot','pol') or label in channels:
-                        raise ValueError(f'Ambiguous momentum species label {species_name!r}')
-                    #end if
-                    channels[label] = np.array(channel['value'])
-                #end for
-                if 'u' in channels and 'd' in channels:
-                    # Form block differences first, retaining covariance in the error.
-                    channels.pol = channels.u - channels.d
-                #end if
-            #end if
+                if modern:
+                    names = indexed_species(metadata['species'])
+                else:
+                    from .estimator_hdf import decode_hdf_string
+                    names = [(key, decode_hdf_string(group['species_names'][int(key)]))
+                             for key in group['species']]
+                for index, species_name in names:
+                    label = {'up': 'u', 'down': 'd'}.get(species_name, species_name)
+                    if label in ('tot', 'pol') or label in channels:
+                        if not modern:
+                            raise ValueError(f'Ambiguous momentum species label {species_name!r}')
+                        label = f'species/{index}'
+                    channels[label] = np.asarray(group[f'species/{index}/value'])
+                if len({values.shape for values in channels.values()}) != 1:
+                    raise ValueError('Momentum species have inconsistent history shapes')
+            channels.tot = np.sum(list(channels.values()), axis=0) if modern else np.asarray(group['value'])
+            if 'u' in channels and 'd' in channels:
+                # Form block differences first, retaining covariance in the error.
+                channels.pol = channels.u - channels.d
             if expected_channels is None:
                 expected_channels = set(channels.keys())
             elif expected_channels != set(channels.keys()):
@@ -1618,29 +1625,24 @@ class StatFile(DevBase):
             if name in self.scalars:
                 continue
             #end if
+            from .estimator_hdf import decode_hdf_string, versioned_metadata
+            if not isinstance(group, h5py.Group):
+                continue
+            identity = versioned_metadata(group)
+            if identity is not None:
+                kind, recorded_name, version, _ = identity
+                if recorded_name != name:
+                    raise ValueError(f'Estimator identity does not match group {name!r}')
+            else:
+                kind = decode_hdf_string(group['type'][()]) if 'type' in group else None
             identified = None
-            if isinstance(group,h5py.Group) and 'type' in group:
-                value = np.asarray(group['type'][()])
-                # hdf_archive writes strings as length-one arrays; h5py also
-                # permits scalar fixed/variable-length strings in older files.
-                if value.size==1:
-                    value = value.reshape(-1)[0]
-                    if isinstance(value,bytes):
-                        value = value.decode()
-                    #end if
-                    if isinstance(value,str) and self.condense_name(value)=='momentumdistribution':
-                        identified = 'momentum_distribution'
-                    #end if
-                #end if
-            #end if
-            if identified is None:
-                for alias,observable in self.observable_aliases.items():
+            if kind is not None and self.condense_name(kind) == 'momentumdistribution':
+                identified = 'momentum_distribution'
+            elif kind is None:
+                for alias, observable in self.observable_aliases.items():
                     if self.condense_name(name).startswith(self.condense_name(alias)):
                         identified = observable
                         break
-                    #end if
-                #end for
-            #end if
             if identified is not None:
                 if identified not in observable_groups:
                     observable_groups[identified] = obj()

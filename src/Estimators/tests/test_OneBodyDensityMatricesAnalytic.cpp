@@ -432,7 +432,7 @@ TEST_CASE("1RDM separate bases preserve direct Fourier moments and output shapes
     file.close();
     REQUIRE(file.open(("rdm_separate_bases_rank" + std::to_string(OHMMS::Controller->rank()) + ".h5")));
     std::string convention;
-    file.read(convention, "parent/rdm/matrix_convention");
+    file.read(convention, "parent/rdm/output_metadata/matrix_convention");
     CHECK(convention == "direct");
     std::size_t data_offset = 0;
     for (int s = 0; s < 2; ++s)
@@ -445,7 +445,7 @@ TEST_CASE("1RDM separate bases preserve direct Fourier moments and output shapes
 #else
         const std::array<size_t, 3> shape{{3, size, size}};
 #endif
-        REQUIRE_NOTHROW(file.readSlabReshaped(data, shape, "parent/rdm/number_matrix/" + names[s] + "/value"));
+        REQUIRE_NOTHROW(file.readSlabReshaped(data, shape, "parent/rdm/species/" + std::to_string(s) + "/value"));
         const std::size_t block_size = size * size * (IsComplex_t<QMCTraits::ValueType>::value ? 2 : 1);
         for (std::size_t element = 0; element < block_size; ++element)
           CHECK(data[2 * block_size + element] == estimator.get_data()[data_offset + element]);
@@ -465,7 +465,7 @@ TEST_CASE("1RDM separate bases preserve direct Fourier moments and output shapes
 #else
     const std::array<size_t, 3> shape{{1, size, size}};
 #endif
-    REQUIRE_NOTHROW(file.readSlabReshaped(data, shape, "rdm/number_matrix/" + names[active] + "/value"));
+    REQUIRE_NOTHROW(file.readSlabReshaped(data, shape, "rdm/species/" + std::to_string(active) + "/value"));
     CHECK(data.size() == size * size * (IsComplex_t<QMCTraits::ValueType>::value ? 2 : 1));
   }
 }
@@ -823,7 +823,7 @@ TEST_CASE("1RDM density chains keep a fixed proposal across physical walker cont
   REQUIRE(file.create("rdm_fixed_proposal_reference.h5"));
   estimator.registerOperatorEstimator(file);
   Matrix<double> stored_positions;
-  REQUIRE_NOTHROW(file.readEntry(stored_positions, "reference_rdm/proposal_reference/target/positions"));
+  REQUIRE_NOTHROW(file.readEntry(stored_positions, "reference_rdm/output_metadata/proposal_reference/target/positions"));
   REQUIRE(stored_positions.rows() == 2);
   CHECK(stored_positions(1, 1) == first.R[1][1]);
   CHECK(stored_positions(1, 1) != second.R[1][1]);
@@ -1228,7 +1228,7 @@ TEST_CASE("Density and momentum ratios prepare real multideterminant spin groups
       "<parameter name='basis'>constant</parameter><parameter name='integrator'>uniform</parameter>"
       "<parameter name='samples'>65</parameter></estimator>"));
     REQUIRE(momentum_input.parseFromString("<estimator type='MomentumDistribution' name='ci_momentum' "
-      "spin_resolved='yes' samples='3' kmax='2'/>"));
+      "samples='3' kmax='2'/>"));
     OneBodyDensityMatrices rdm(OneBodyDensityMatricesInput(rdm_input.getRoot()), particles.getLattice(),
                               particles.getSpeciesSet(), bases, particles);
     MomentumDistribution momentum(MomentumDistributionInput(momentum_input.getRoot()), particles);
@@ -1295,17 +1295,14 @@ TEST_CASE("Density and momentum ratios prepare real multideterminant spin groups
         const size_t nk = momentum.kPoints.size();
         for (size_t k = 0; k < nk; ++k)
         {
-          double total = 0;
           for (int species = 0; species < 2; ++species)
           {
             double expected = 0;
             for (int particle = 2 * species; particle < 2 * species + 2; ++particle)
               expected += std::real(std::polar(1.0, dot(momentum.kPoints[k],
                   EstimatorKSpaceGrid::Position(particles.R[particle] - sampled))) * expected_ratios[particle]);
-            CHECK(momentum.get_data()[(species + 1) * nk + k] == Approx(expected).margin(tolerance));
-            total += expected;
+            CHECK(momentum.get_data()[species * nk + k] == Approx(expected).margin(tolerance));
           }
-          CHECK(momentum.get_data()[k] == Approx(total).margin(tolerance));
         }
       }
       for (int particle = 0; particle < 4; ++particle)
@@ -1701,7 +1698,7 @@ TEST_CASE("1RDM stores only requested spin channels", "[estimators][spin_contrac
   spos.emplace("constant",std::make_unique<DensityAnalyticSPO>(lattice,"constant",1,0,-1,DensityAnalyticSPO::Kind::constant));
   RuntimeOptions options; TrialWaveFunction psi(options);
   OperatorEstBase::MCPWalker walker(3); FakeRandom<QMCTraits::FullPrecRealType> rng;
-  for (const std::string selection : {"", " spin_summed='yes'", " spin_summed='no'"})
+  for (const std::string selection : {"", " species_summed='yes'", " species_summed='no'"})
   {
     Libxml2Document doc;
     REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='rdm'"+selection+">"
@@ -1709,7 +1706,7 @@ TEST_CASE("1RDM stores only requested spin channels", "[estimators][spin_contrac
       "<parameter name='samples'>1</parameter></estimator>"));
     OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),spos,particles);
     estimator.accumulate({walker},{particles},{psi},{},rng);
-    const bool summed=selection==" spin_summed='yes'";
+    const bool summed=selection==" species_summed='yes'";
     constexpr int components=IsComplex_t<QMCTraits::ValueType>::value ? 2 : 1;
     REQUIRE(estimator.get_data().size()==(summed ? 1 : 2)*components);
     CHECK(estimator.get_data()[0]==Approx(summed ? 3 : 1));
@@ -1723,22 +1720,22 @@ TEST_CASE("1RDM stores only requested spin channels", "[estimators][spin_contrac
 #else
     const std::array<size_t,3> shape{{1,1,1}};
 #endif
-    CHECK(file.is_group("rdm/number_matrix/total")==summed);
-    CHECK(file.is_group("rdm/number_matrix/u")==!summed);
-    CHECK(file.is_group("rdm/number_matrix/d")==!summed);
-    const std::string channel=summed ? "total" : "u";
-    REQUIRE_NOTHROW(file.readSlabReshaped(measured,shape,"rdm/number_matrix/"+channel+"/value"));
+    CHECK(file.is_group("rdm/sum")==summed);
+    CHECK(file.is_group("rdm/species/0")==!summed);
+    CHECK(file.is_group("rdm/species/1")==!summed);
+    const std::string channel=summed ? "sum" : "species/0";
+    REQUIRE_NOTHROW(file.readSlabReshaped(measured,shape,"rdm/"+channel+"/value"));
     CHECK(measured[0]==Approx(summed ? 3 : 1));
     bool recorded=!summed, supplied=false;
-    REQUIRE_NOTHROW(file.read(recorded,"rdm/input/spin_summed"));
-    REQUIRE_NOTHROW(file.read(supplied,"rdm/input/_provenance/spin_summed"));
+    REQUIRE_NOTHROW(file.read(recorded,"rdm/input/species_summed"));
+    REQUIRE_NOTHROW(file.read(supplied,"rdm/input/_provenance/species_summed"));
     CHECK(recorded==summed);
     CHECK(supplied==!selection.empty());
   }
   Libxml2Document doc;
   for (const std::string second : {"constant", "other"})
   {
-    REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' spin_summed='yes'>"
+    REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' species_summed='yes'>"
       "<basis species='u' sposets='constant'/><basis species='d' sposets='"+second+"'/></estimator>"));
     CHECK_THROWS_AS(OneBodyDensityMatricesInput(doc.getRoot()),UniformCommunicateError);
   }
@@ -2190,11 +2187,11 @@ TEST_CASE("OBC 1RDM samples all space independently of bookkeeping cell", "[esti
     const auto filename="obc_domain_rank"+std::to_string(OHMMS::Controller->rank())+".h5";
     REQUIRE(file.create(filename)); estimator.registerOperatorEstimator(file); file.close(); REQUIRE(file.open(filename));
     std::string domain,integrator; double fraction=0; bool supplied=true;
-    file.read(domain,"obc/integration_domain"); file.read(integrator,"obc/input/integrator");
+    file.read(domain,"obc/output_metadata/integration_domain"); file.read(integrator,"obc/input/integrator");
     file.read(fraction,"obc/input/density_fraction"); file.read(supplied,"obc/input/_provenance/density_fraction");
     CHECK(domain=="all_space"); CHECK(integrator=="density"); CHECK(fraction==1); CHECK_FALSE(supplied);
     file.read(supplied,"obc/input/_provenance/integrator"); CHECK_FALSE(supplied);
-    CHECK_FALSE(file.is_dataset("obc/measurement_cell"));
+    CHECK_FALSE(file.is_dataset("obc/output_metadata/measurement_cell"));
   }
 }
 #ifdef QMC_COMPLEX
@@ -2295,9 +2292,9 @@ TEST_CASE("OBC numerical factors preserve the normalized all-space proposal", "[
     const auto filename="obc_numerical_rank"+std::to_string(OHMMS::Controller->rank())+".h5";
     REQUIRE(file.create(filename)); estimator.registerOperatorEstimator(file); file.close(); REQUIRE(file.open(filename));
     Vector<double> full_norms;
-    file.read(full_norms,"OneBodyDensityMatrices/number_matrix/u/effective_all_space_squared_norms");
+    file.read(full_norms,"OneBodyDensityMatrices/output_metadata/species/0/effective_all_space_squared_norms");
     REQUIRE(full_norms.size()==1); CHECK(full_norms[0]==Approx(1/mass).epsilon(1e-4));
-    CHECK(file.is_dataset("OneBodyDensityMatrices/normalization_cell"));
+    CHECK(file.is_dataset("OneBodyDensityMatrices/output_metadata/normalization_cell"));
     CHECK_FALSE(file.is_dataset("OneBodyDensityMatrices/measurement_cell"));
   }
 
@@ -2554,10 +2551,10 @@ TEST_CASE("1RDM contracts and appends actual noncontiguous ragged sectors", "[es
     blocked.registerOperatorEstimator(file);
     blocked.write(file);
     blocked.write(file);
-    CHECK_FALSE(file.is_dataset("ragged/number_matrix/u/value"));
+    CHECK_FALSE(file.is_dataset("ragged/species/0/value"));
     Matrix<double> kpoints, kcell;
-    REQUIRE(file.readEntry(kpoints, "ragged/number_matrix/u/kpoints"));
-    REQUIRE(file.readEntry(kcell, "ragged/number_matrix/u/kpoint_cell"));
+    REQUIRE(file.readEntry(kpoints, "ragged/output_metadata/species/0/kpoints"));
+    REQUIRE(file.readEntry(kcell, "ragged/output_metadata/species/0/kpoint_cell"));
     REQUIRE(kpoints.rows() == 2);
     REQUIRE(kpoints.cols() == 3);
     CHECK(kpoints(0, 0) == 0);
@@ -2566,18 +2563,18 @@ TEST_CASE("1RDM contracts and appends actual noncontiguous ragged sectors", "[es
     for (int block = 0; block < 2; ++block)
     {
       std::vector<int> recorded;
-      REQUIRE(file.readEntry(recorded, "ragged/number_matrix/u/block_" +
-                            std::to_string(block) + "/orbital_indices"));
+      REQUIRE(file.readEntry(recorded, "ragged/output_metadata/species/0/block_" +
+                            std::to_string(block) + "/matrix_axis_indices"));
       CHECK(recorded == indices[block]);
     }
     std::string manifest;
-    REQUIRE(file.readEntry(manifest, "ragged/number_matrix/u/basis_manifest"));
-    CHECK(manifest == "/parent/ragged/orbital_manifest/basis_0");
+    REQUIRE(file.readEntry(manifest, "ragged/output_metadata/species/0/basis_manifest"));
+    CHECK(manifest == "/parent/ragged/output_metadata/orbital_manifest/basis_0");
     std::string convention;
-    file.read(convention, "ragged/matrix_convention");
+    file.read(convention, "ragged/output_metadata/matrix_convention");
     CHECK(convention == "direct");
     testing::checkCustomOutputAppend(blocked, file,
-        {"ragged/number_matrix/u/block_0/value", "ragged/number_matrix/u/block_1/value"});
+        {"ragged/species/0/block_0/value", "ragged/species/0/block_1/value"});
     CHECK(file.group_path_as_string() == "parent");
     file.pop();
   }
@@ -2665,7 +2662,7 @@ TEST_CASE("1RDM rejects appending to earlier adjoint output before changing its 
       REQUIRE(file.open(filename));
       file.push("parent", false);
       CHECK_THROWS_WITH(estimator.registerOperatorEstimator(file),
-                        Catch::Matchers::ContainsSubstring("cannot append direct 1RDM data"));
+                        Catch::Matchers::ContainsSubstring("incompatible output schema"));
       CHECK(file.group_path_as_string() == "parent");
       CHECK(file.is_dataset("rdm/matrix_convention") == labelled);
       if (labelled)

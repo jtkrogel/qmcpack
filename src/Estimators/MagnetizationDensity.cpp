@@ -42,9 +42,11 @@ MagnetizationDensity::MagnetizationDensity(MagnetizationDensityInput&& input, co
 #ifndef QMC_COMPLEX
   throw UniformCommunicateError("MagnetizationDensity requires a complex spinor calculation");
 #endif
-  setParticleContext(particles.isSpinor());
+  setOutputParticles(particles);
   if (!particles.isSpinor())
     throw UniformCommunicateError("MagnetizationDensity requires a spinor ParticleSet");
+  if (particles.groups() != 1)
+    throw UniformCommunicateError("MagnetizationDensity requires one spinor species");
 }
 MagnetizationDensity::MagnetizationDensity(const MagnetizationDensity& other)
     : OperatorEstBase(other), input_(other.input_), integrator_(other.integrator_), lattice_(other.lattice_),
@@ -182,28 +184,30 @@ void MagnetizationDensity::generateRandomGrid(std::vector<Real>& nodes, RandomBa
 }
 void MagnetizationDensity::registerOperatorEstimator(hdf_archive& file)
 {
+  // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
+  constexpr int schema_version = 0;
+  validateOutputIdentity(file, schema_version);
+  if (file.is_group(my_name_))
+  {
+    requireOutputField(file, "grid", grid_);
+    requireOutputField(file, "cell", geometry_.lattice().R);
+    requireOutputField(file, "corner", geometry_.corner());
+    requireOutputField(file, "boundary_conditions", geometry_.boundaryConditions());
+  }
+
   h5desc_.clear();
-  h5desc_.emplace_back(hdf_path(my_name_));
-  auto& descriptor = h5desc_.back();
-  descriptor.set_dimensions({static_cast<int>(getFullDataSize())}, 0);
-  file.push(my_name_, true);
-  writeMetadata(file, input_);
-  std::string convention = "voxel-integrated Pauli x,y,z; no factor 1/2 or magnetic-moment conversion";
-  std::string spin_measure = "ds/(2*pi)";
-  std::string integration = integrator_ == Integrator::SIMPSONS ? "simpsons" : "montecarlo";
-  std::string frame = geometry_.hasCustomCell() && !geometry_.isFolded() ? "fixed Cartesian" : "reference reduced coordinates; cell co-moves";
-  auto cell = geometry_.lattice().R;
-  auto corner = geometry_.corner();
-  auto grid = grid_;
-  auto samples = nsamples_;
-  file.write(convention, "normalization");
-  file.write(spin_measure, "spin_measure");
-  file.write(integration, "integrator");
-  file.write(samples, "spin_samples");
-  file.write(grid, "grid");
-  file.write(cell, "cell");
-  file.write(corner, "corner");
-  file.write(frame, "coordinate_frame");
+  h5desc_.emplace_back(hdf_path(my_name_) / "species" / "0");
+  h5desc_.back().set_dimensions({static_cast<int>(npoints_), DIM}, 0);
+  writeVersionedMetadata(file, input_, schema_version, "cartesian_histogram");
+  file.push(hdf_path(my_name_) / "output_metadata");
+  geometry_.writeMetadata(file);
+  file.write(std::vector<std::string>{"x", "y", "z"}, "components");
+  file.write(std::string("1"), "value_units");
+  file.write(std::string("1/Bohr^3"), "density_units");
+  file.write(std::string("pauli_voxel_integral"), "normalization");
+  file.write(std::string("ds/(2*pi)"), "spin_measure");
+  file.write(std::string(integrator_ == Integrator::SIMPSONS ? "simpsons" : "montecarlo"), "integrator");
+  file.write(nsamples_, "spin_samples");
   file.pop();
 }
 } // namespace qmcplusplus

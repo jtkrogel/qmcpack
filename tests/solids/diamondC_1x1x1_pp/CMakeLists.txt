@@ -1973,9 +1973,9 @@ qmc_run_and_check(
 )
 
 qmc_run_and_check(
-  BASE_NAME deterministic-diamondC_1x1x1_pp-sd_jas-vmcbatch-energydensity_voronoi
+  BASE_NAME deterministic-diamondC_1x1x1_pp-sd_jas-vmcbatch-energydensity_coarse
   BASE_DIR "${qmcpack_SOURCE_DIR}/tests/solids/diamondC_1x1x1_pp"
-  INPUT_FILE det_qmc_vmcbatch_edens_voronoi.in.xml
+  INPUT_FILE det_qmc_vmcbatch_edens_coarse.in.xml
   #  0
   #  DET_DIAMOND_SCALARS # VMC
 )

@@ -58,12 +58,8 @@
       <parameter name="total_walkers" > 64 </parameter>
       <estimators>
       <estimator type="EnergyDensity" name="EDcell" dynamic="e">
-        <spacegrid coord="cartesian">
-          <origin p1="zero" />
-          <axis p1="a1" scale=".5" label="x" grid="-1 (.25) 1" />
-          <axis p1="a2" scale=".5" label="y" grid="-1 (.25) 1" />
-          <axis p1="a3" scale=".5" label="z" grid="-1 (.25) 1" />
-        </spacegrid>
+        <parameter name="grid">8 8 8</parameter>
+        <parameter name="center">0 0 0</parameter>
       </estimator>
       <estimator name="LocalEnergy" hdf5="no" />
       </estimators>

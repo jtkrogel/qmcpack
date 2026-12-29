@@ -10,7 +10,6 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include "PairCorrelationEstimator.h"
-#include <set>
 #include <cmath>
 #include <limits>
 #include "CPU/math.hpp"
@@ -60,7 +59,7 @@ void PairCorrelationEstimator::validateLayout(const ParticleSet& particles, cons
 void PairCorrelationEstimator::validateParticles(const ParticleSet& particles) const
 {
   validateLayout(particles, target_layout_);
-  if (particles.isSpinor() != input_.is_automatic_spinor())
+  if (particles.isSpinor() != particle_is_spinor_)
     throw std::runtime_error("PairCorrelation: measured spinor context changed");
   for (int d = 0; d < OHMMS_DIM; ++d)
   {
@@ -76,14 +75,14 @@ void PairCorrelationEstimator::validateParticles(const ParticleSet& particles) c
   const auto& aa = particles.getDistTable(d_aa_id_);
   if (&aa.get_origin() != &particles || aa.targets() != n_e_ || aa.sources() != n_e_)
     throw std::runtime_error("PairCorrelation: invalid AA distance table");
-  for (size_t k = 0; k < other_ids_.size(); ++k)
+  if (fixed_)
   {
-    if (other_ids_[k] >= particles.getNumDistTables())
-      throw std::runtime_error("PairCorrelation: missing source distance table");
-    const auto& ab = particles.getDistTable(other_ids_[k]);
-    validateLayout(ab.get_origin(), source_layouts_[k]);
-    if (&ab.get_origin() == &particles || ab.targets() != n_e_ || ab.sources() != source_layouts_[k].particles)
-      throw std::runtime_error("PairCorrelation: invalid source distance table");
+    if (ab_id_ >= particles.getNumDistTables())
+      throw std::runtime_error("PairCorrelation: missing fixed distance table");
+    const auto& ab = particles.getDistTable(ab_id_);
+    validateLayout(ab.get_origin(), fixed_layout_);
+    if (&ab.get_origin() == &particles || ab.targets() != n_e_ || ab.sources() != fixed_layout_.particles)
+      throw std::runtime_error("PairCorrelation: invalid fixed distance table");
   }
 }
 
@@ -94,8 +93,7 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
     : OperatorEstBase(data_locality, pci.get_name(), std::string{PairCorrelationInput::type_tag}), input_(pci),
       target_layout_(layout(elecs)), lattice_(elecs.getLattice())
 {
-  setParticleContext(elecs.isSpinor());
-  input_.resolveSpin(elecs.isSpinor(), "PairCorrelation");
+  setOutputParticles(elecs);
   num_species_ = elecs.groups();
   n_vec_.resize(num_species_, 0);
   for (int i = 0; i < num_species_; i++)
@@ -160,74 +158,38 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
   for (int i = 0; i < num_species_; ++i)
     for (int j = 0; j < num_species_; ++j)
       pair_ids_[i * num_species_ + j] = gen_pair_id(i, j, num_species_);
-  if (input_.get_spin_resolved())
   for (int i = 0; i < num_species_; ++i)
     for (int j = i; j < num_species_; ++j)
-    {
-      gof_r_prefix_.push_back("gofr_" + elecs.getName() + "_" + std::to_string(i) + "_" + std::to_string(j));
       pair_counts_.push_back(i == j ? Real(n_vec_[i]) * (n_vec_[i] - 1) / 2 : Real(n_vec_[i]) * n_vec_[j]);
-      channels_.push_back({target_layout_.name, target_layout_.name,
-          target_layout_.species[i], target_layout_.species[j],
-          target_layout_.populations[i], target_layout_.populations[j]});
-    }
 
-  else
-  {
-    std::fill(pair_ids_.begin(), pair_ids_.end(), 0);
-    gof_r_prefix_.push_back("gofr_" + elecs.getName() + "_total");
-    pair_counts_.push_back(Real(n_e_) * (n_e_ - 1) / 2);
-    channels_.push_back({target_layout_.name, target_layout_.name, "all", "all", n_e_, n_e_});
-  }
-
-  // Preserve actual distance-table IDs, including when the AA table is not table zero.
-  std::set<int> others_sorted;
+  std::string fixed_name;
   for (const auto& source : input_.get_sources())
+    if (source != elecs.getName())
+    {
+      if (!fixed_name.empty() && source != fixed_name)
+        throw UniformCommunicateError("PairCorrelation: each estimator accepts one fixed particle set");
+      fixed_name = source;
+    }
+  if (!fixed_name.empty())
   {
-    if (source == elecs.getName())
-      continue;
-    int id = -1;
     for (int k = 0; k < elecs.getNumDistTables(); ++k)
-      if (elecs.getDistTable(k).get_origin().getName() == source)
+      if (elecs.getDistTable(k).get_origin().getName() == fixed_name)
       {
-        id = elecs.addTable(elecs.getDistTable(k).get_origin(), DTModes::NEED_FULL_TABLE_ANYTIME);
+        fixed_ = &elecs.getDistTable(k).get_origin();
         break;
       }
-    if (id < 0)
-      id = elecs.addTable(getParticleSet(pset_pool, source), DTModes::NEED_FULL_TABLE_ANYTIME);
-    others_sorted.insert(id);
+    if (!fixed_)
+      fixed_ = &getParticleSet(pset_pool, fixed_name);
+    ab_id_ = elecs.addTable(*fixed_, DTModes::NEED_FULL_TABLE_ANYTIME);
+    fixed_layout_ = layout(*fixed_);
+    ab_offset_ = pair_counts_.size();
+    for (int i = 0; i < fixed_->groups(); ++i)
+      for (int j = 0; j < num_species_; ++j)
+        pair_counts_.push_back(Real(fixed_->groupsize(i)) * n_vec_[j]);
   }
-  other_ids_.assign(others_sorted.begin(), others_sorted.end());
-  other_offsets_.resize(other_ids_.size());
-  for (int k = 0; k < other_ids_.size(); ++k)
-  {
-    const auto& table = elecs.getDistTable(other_ids_[k]);
-    const auto& source = table.get_origin();
-    const auto& species = source.getSpeciesSet();
-    source_layouts_.push_back(layout(source));
-    other_offsets_[k] = gof_r_prefix_.size();
-    for (int group = 0; group < source.groups(); ++group)
-    {
-      gof_r_prefix_.push_back("gofr_" + table.getName() + "_" + species.speciesName[group]);
-      pair_counts_.push_back(Real(n_e_) * (source.last(group) - source.first(group)));
-      channels_.push_back({target_layout_.name, source.getName(), "all", species.speciesName[group],
-                           n_e_, source.groupsize(group)});
-    }
-  }
-  // A resolved total is a population-weighted aggregate of normalized AA
-  // channels; it needs no duplicate per-pair accumulation or reduction data.
-  if (input_.get_spin_resolved())
-  {
-    gof_r_prefix_.push_back("gofr_" + elecs.getName() + "_total");
-    pair_counts_.push_back(Real(n_e_) * (n_e_ - 1) / 2);
-    channels_.push_back({target_layout_.name, target_layout_.name, "all", "all", n_e_, n_e_});
-  }
-  const std::size_t channels = gof_r_prefix_.size();
-  if (channels > static_cast<size_t>(std::numeric_limits<int>::max()) / num_bins_)
+  if (pair_counts_.size() > static_cast<size_t>(std::numeric_limits<int>::max()) / num_bins_)
     throw UniformCommunicateError("PairCorrelation: requested histogram is too large");
-  data_.resize(num_bins_ * (channels - (input_.get_spin_resolved() ? 1 : 0)));
-  output_buffer_.resize(num_bins_);
-  append_positions_.resize(channels, 0);
-  // Set normalization based on updated parameters & report status
+  data_.resize(num_bins_ * pair_counts_.size());
   set_norm_factor();
   report();
 }
@@ -285,22 +247,23 @@ void PairCorrelationEstimator::accumulate(const RefVector<MCPWalker>& walkers,
         }
       }
     }
-    for (int k = 0; k < other_ids_.size(); ++k)
+    if (fixed_)
     {
-      const auto& d1(pset.getDistTableAB(other_ids_[k]));
-      const ParticleSet::ParticleIndex& gid(d1.get_origin().GroupID);
-      int koff    = other_offsets_[k];
-      for (int iat = 0; iat < d1.targets(); ++iat)
+      const auto& ab = pset.getDistTableAB(ab_id_);
+      const auto& fixed_groups = ab.get_origin().GroupID;
+      for (int iat = 0; iat < ab.targets(); ++iat)
       {
-        const auto& dist = d1.getDistRow(iat);
-        for (int j = 0; j < d1.centers(); ++j)
+        const int dynamic_group = pset.GroupID[iat];
+        const auto& dist = ab.getDistRow(iat);
+        const int offset = ab_offset_ + dynamic_group;
+        for (int j = 0; j < ab.centers(); ++j)
         {
           const Real r = dist[j];
           if (r < rmax_)
           {
-            int toff = (gid[j] + koff) * num_bins_;
-            int loc  = std::min(num_bins_ - 1, static_cast<int>(delta_inv_ * r));
-            data_[toff + loc] += weight * norm_factor_(gid[j] + koff, loc);
+            const int pair_id = offset + fixed_groups[j] * num_species_;
+            const int bin = std::min(num_bins_ - 1, static_cast<int>(delta_inv_ * r));
+            data_[pair_id * num_bins_ + bin] += weight * norm_factor_(pair_id, bin);
           }
         }
       }
@@ -322,69 +285,67 @@ const ParticleSet& PairCorrelationEstimator::getParticleSet(const PSPool& pset_p
 
 void PairCorrelationEstimator::registerOperatorEstimator(hdf_archive& file)
 {
-  std::fill(append_positions_.begin(), append_positions_.end(), 0);
-  file.push(hdf_path{my_name_});
-  writeMetadata(file, input_);
-  auto spin_treatment = input_.get_spin_treatment();
-  file.write(spin_treatment, "spin_treatment");
-  std::vector<Real> edges(num_bins_ + 1);
-  for (int i = 0; i <= num_bins_; ++i)
-    edges[i] = i == num_bins_ ? rmax_ : i * delta_;
+  // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
+  constexpr int schema_version = 0;
+  validateOutputIdentity(file, schema_version);
+  std::vector<Real> edges(static_cast<std::size_t>(num_bins_) + 1);
+  for (int i = 0; i < num_bins_; ++i)
+    edges[i] = i * delta_;
+  edges.back() = rmax_;
+  if (file.is_group(my_name_))
+  {
+    requireOutputField(file, "bin_edges", edges);
+    requireOutputField(file, "normalization_volume", volume_);
+    if (fixed_)
+      validateSpeciesMetadata(file, *fixed_, true);
+    else if (file.is_group(my_name_ + "/output_metadata/fixed_species"))
+      throw std::runtime_error("PairCorrelation: fixed particle set changed on continuation");
+  }
+
+  h5desc_.clear();
+  const auto add_history = [&](const char* kind, int i, int j) {
+    h5desc_.emplace_back(hdf_path(my_name_) / kind / std::to_string(i) / std::to_string(j));
+    h5desc_.back().set_dimensions({num_bins_}, (h5desc_.size() - 1) * num_bins_);
+  };
+  for (int i = 0; i < num_species_; ++i)
+    for (int j = i; j < num_species_; ++j)
+      add_history("species", i, j);
+  if (fixed_)
+    for (int i = 0; i < fixed_->groups(); ++i)
+      for (int j = 0; j < num_species_; ++j)
+        add_history("fixed_species", i, j);
+
+  writeVersionedMetadata(file, input_, schema_version, "radial_histogram");
+  file.push(hdf_path(my_name_) / "output_metadata");
   std::vector<Real> shell_volumes(num_bins_);
   for (int bin = 0; bin < num_bins_; ++bin)
     shell_volumes[bin] = (4 * M_PI / 3) * (edges[bin + 1] - edges[bin]) *
         (edges[bin + 1] * edges[bin + 1] + edges[bin] * edges[bin + 1] + edges[bin] * edges[bin]);
-  const std::string convention = "weighted distinct-pair counts times normalization_volume / (pair_population * shell_volume), divided by total walker weight";
-  const int periodic = lattice_.SuperCellEnum != 0;
-  for (size_t channel = 0; channel < gof_r_prefix_.size(); ++channel)
-  {
-    file.push(gof_r_prefix_[channel]);
-    file.write(delta_, "delta");
-    file.write(rmax_, "cutoff");
-    file.write(edges, "bin_edges");
-    file.write(shell_volumes, "shell_volumes");
-    file.write(volume_, "normalization_volume");
-    file.write(periodic, "periodic_normalization");
-    file.write(pair_counts_[channel], "pair_population");
-    file.write(convention, "normalization");
-    file.write(channels_[channel].first_set, "first_set");
-    file.write(channels_[channel].second_set, "second_set");
-    file.write(channels_[channel].first_species, "first_species");
-    file.write(channels_[channel].second_species, "second_species");
-    file.write(channels_[channel].first_population, "first_population");
-    file.write(channels_[channel].second_population, "second_population");
+  file.write(edges, "bin_edges");
+  file.write(shell_volumes, "shell_volumes");
+  file.write(delta_, "bin_width");
+  file.write(rmax_, "cutoff");
+  file.write(volume_, "normalization_volume");
+  file.write(std::string("Bohr"), "length_units");
+  file.write(std::string("Bohr^3"), "volume_units");
+  file.write(std::string("1"), "value_units");
+  writeInputBoolean(file, "periodic_normalization", lattice_.SuperCellEnum != SUPERCELL_OPEN);
+  file.write(std::string("pair_count*normalization_volume/(pair_population*shell_volume)"), "normalization");
+  if (fixed_)
+    writeSpeciesMetadata(file, *fixed_, true);
+  int channel = 0;
+  const auto write_pair = [&](const char* kind, int i, int j) {
+    file.push(hdf_path(kind) / std::to_string(i) / std::to_string(j), true);
+    file.write(pair_counts_[channel++], "pair_population");
     file.pop();
-  }
-  file.pop();
-}
-
-void PairCorrelationEstimator::resumeOutput(hdf_archive& file)
-{
-  file.push(my_name_);
-  for (std::size_t channel = 0; channel < gof_r_prefix_.size(); ++channel)
-    append_positions_[channel] = ObservableHelper::getRecordCount(file, gof_r_prefix_[channel] + "/values");
-  file.pop();
-}
-
-void PairCorrelationEstimator::write(hdf_archive& file)
-{
-  file.push(hdf_path{my_name_});
-  for (std::size_t channel = 0; channel < gof_r_prefix_.size(); ++channel)
-  {
-    file.push(gof_r_prefix_[channel]);
-    if (input_.get_spin_resolved() && channel + 1 == gof_r_prefix_.size())
-    {
-      std::fill(output_buffer_.begin(), output_buffer_.end(), 0);
-      if (pair_counts_[channel] > 0)
-        for (int pair = 0; pair < num_species_ * (num_species_ + 1) / 2; ++pair)
-          for (int bin = 0; bin < num_bins_; ++bin)
-            output_buffer_[bin] += data_[pair * num_bins_ + bin] * pair_counts_[pair] / pair_counts_[channel];
-    }
-    else
-      std::copy_n(data_.begin() + channel * num_bins_, num_bins_, output_buffer_.begin());
-    append_positions_[channel] = file.append(output_buffer_, "values", append_positions_[channel]);
-    file.pop();
-  }
+  };
+  for (int i = 0; i < num_species_; ++i)
+    for (int j = i; j < num_species_; ++j)
+      write_pair("species", i, j);
+  if (fixed_)
+    for (int i = 0; i < fixed_->groups(); ++i)
+      for (int j = 0; j < num_species_; ++j)
+        write_pair("fixed_species", i, j);
   file.pop();
 }
 

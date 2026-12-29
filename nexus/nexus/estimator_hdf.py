@@ -19,6 +19,52 @@ def decode_hdf_string(value):
     raise ValueError('Expected an HDF string')
 
 
+def versioned_metadata(group, expected_type=None):
+    """Validate the identity contract for an h5py or Nexus estimator group."""
+    if 'output_metadata' not in group:
+        return None
+    import h5py
+    metadata = group['output_metadata']
+    required = ('type', 'name', 'schema_version', 'representation')
+    if not hasattr(metadata, 'items') or any(key not in metadata for key in required):
+        raise ValueError('Incomplete estimator output_metadata')
+    stored = lambda key: metadata[key][()] if isinstance(metadata[key], h5py.Dataset) else metadata[key]
+    kind = decode_hdf_string(stored('type'))
+    name = decode_hdf_string(stored('name'))
+    version = np.asarray(stored('schema_version'))
+    if version.size != 1 or version.dtype.kind not in 'iu' or version.item() < 0:
+        raise ValueError(f'Invalid schema_version for {name!r}')
+    if expected_type is not None and (kind != expected_type or version.item() != 0):
+        raise ValueError(f'Unsupported estimator schema for {name!r}: {kind} version {version.item()}')
+    return kind, name, int(version.item()), decode_hdf_string(stored('representation'))
+
+
+def indexed_species(group):
+    """Read numeric species IDs and their labels without relying on HDF order."""
+    return [(key, decode_hdf_string(_hdf_value(group[key]['name'])))
+            for key in sorted(group.keys(), key=int)]
+
+
+def _hdf_value(value):
+    import h5py
+    return value[()] if isinstance(value, h5py.Dataset) else value
+
+
+def cartesian_density_geometry(metadata):
+    """Return versioned histogram geometry in its native Bohr coordinates."""
+    grid = np.asarray(_hdf_value(metadata['grid']), dtype=int).reshape(-1)
+    cell = np.asarray(_hdf_value(metadata['cell']))
+    corner = np.asarray(_hdf_value(metadata['corner'])).reshape(-1)
+    boundaries = tuple(decode_hdf_string(b) for b in _hdf_value(metadata['boundary_conditions']))
+    if (grid.shape != (3,) or (grid <= 0).any() or cell.shape != (3, 3) or corner.shape != (3,) or
+            len(boundaries) != 3 or any(b not in ('periodic', 'open') for b in boundaries)):
+        raise ValueError('Invalid Cartesian density geometry')
+    if (decode_hdf_string(_hdf_value(metadata['length_units'])) != 'Bohr' or
+            decode_hdf_string(_hdf_value(metadata['voxel_order'])) != 'c_order'):
+        raise ValueError('Unsupported Cartesian density coordinates or voxel order')
+    return grid, cell, corner, tuple(b == 'periodic' for b in boundaries)
+
+
 def _read_input(group):
     import h5py
     result = {}
@@ -39,9 +85,10 @@ def _read_input(group):
 def read_estimator_instances(path, *, estimator_type=None, name=None, legacy_types=None):
     """Return independent instance descriptions, optionally selected by type/name.
 
-    Each description contains type, name, input (typed nested values), and legacy.
-    A supplied name absent from the file raises KeyError. New identity metadata
-    must agree with the containing group, avoiding silent aliasing.
+    Each description includes the estimator type, name, optional schema version,
+    and typed input. The version and representation are read from output_metadata
+    for versioned files. Legacy files can declare identity at their instance root.
+    A supplied name absent from the file raises KeyError.
     """
     import h5py
     instances = {}
@@ -51,15 +98,21 @@ def read_estimator_instances(path, *, estimator_type=None, name=None, legacy_typ
                 continue
             if name is not None and group_name != name:
                 continue
-            kind = decode_hdf_string(group['type'][()]) if 'type' in group else (legacy_types or {}).get(group_name)
-            resolved = decode_hdf_string(group['name'][()]) if 'name' in group else group_name
+            version, representation = None, None
+            identity = versioned_metadata(group)
+            if identity is not None:
+                kind, resolved, version, representation = identity
+            else:
+                kind = decode_hdf_string(group['type'][()]) if 'type' in group else (legacy_types or {}).get(group_name)
+                resolved = decode_hdf_string(group['name'][()]) if 'name' in group else group_name
             if resolved != group_name:
                 raise ValueError(f'Estimator name {resolved!r} disagrees with group {group_name!r}')
             if estimator_type is not None and kind != estimator_type:
                 continue
-            instances[resolved] = dict(type=kind, name=resolved,
+            instances[resolved] = dict(type=kind, name=resolved, schema_version=version,
+                                       representation=representation,
                                        input=_read_input(group['input']) if 'input' in group else {},
-                                       legacy='name' not in group or 'input' not in group)
+                                       legacy=version is None)
     if name is not None and not instances:
         raise KeyError(name)
     return instances
@@ -153,8 +206,8 @@ def read_density_matrices(path, *, name=None, legacy_types=None):
     shape [Monte Carlo block,row,column], using complex dtype when needed.
     Values retain the stored orientation and each instance reports its
     matrix_convention. Unmarked historical files use the adjoint convention.
-    Axis records follow orbital_indices and are None for legacy unmanifested
-    data. Construction metadata describes the basis already used in the values.
+    Matrix axis indices address the manifest. Versioned orbital indices address
+    the source file and use -1 when an axis has no unique stored orbital. Construction metadata describes the basis already used in the values.
     """
     import h5py
     descriptions = read_estimator_instances(
@@ -164,29 +217,42 @@ def read_density_matrices(path, *, name=None, legacy_types=None):
     with h5py.File(path, 'r') as archive:
         for instance, description in descriptions.items():
             group = archive[instance]
-            if 'number_matrix' not in group:
-                if name is not None:
-                    raise ValueError(f'{instance!r} has no number_matrix')
-                continue
-            record = dict(description)
-            record['matrix_convention'] = (decode_hdf_string(group['matrix_convention'][()])
-                                           if 'matrix_convention' in group else 'adjoint')
-            record['orbital_manifest'] = (_read_manifest_tree(group['orbital_manifest'])
-                                           if 'orbital_manifest' in group else None)
-            record['channels'] = {}
-            for channel_name, channel in group['number_matrix'].items():
-                if not isinstance(channel, h5py.Group):
+            identity = versioned_metadata(group, 'OneBodyDensityMatrices')
+            modern = identity is not None
+            if modern:
+                metadata = group['output_metadata']
+                if 'sum' in metadata:
+                    channels = [('sum', metadata['sum'], group.get('sum'))]
+                else:
+                    channels = [(key, metadata['species'][key], group.get('species/' + key))
+                                for key, _ in indexed_species(metadata['species'])
+                                if 'matrix_layout' in metadata['species'][key]]
+            else:
+                if 'number_matrix' not in group:
+                    if name is not None:
+                        raise ValueError(f'{instance!r} has no number_matrix')
                     continue
+                metadata = group
+                channels = [(key, channel, channel) for key, channel in group['number_matrix'].items()
+                            if isinstance(channel, h5py.Group)]
+            record = dict(description)
+            record['matrix_convention'] = (decode_hdf_string(metadata['matrix_convention'][()])
+                                           if 'matrix_convention' in metadata else 'adjoint')
+            record['orbital_manifest'] = (_read_manifest_tree(metadata['orbital_manifest'])
+                                           if 'orbital_manifest' in metadata else None)
+            record['channels'] = {}
+            for channel_name, channel, history in channels:
                 basis, axes = None, None
                 manifest_path = (decode_hdf_string(channel['basis_manifest'][()])
                                  if 'basis_manifest' in channel else None)
                 if manifest_path is not None:
-                    prefix = group.name + '/orbital_manifest/'
+                    prefix = metadata.name + '/orbital_manifest/'
                     if not manifest_path.startswith(prefix) or manifest_path not in archive:
                         raise ValueError(f'Invalid basis manifest reference at {channel.name}')
                     basis = _read_manifest_tree(archive[manifest_path])
                     axes = _density_manifest_axes(basis)
-                block_names = sorted((key for key in channel if key.startswith('block_')),
+                block_names = sorted((key for key in channel if key.startswith('block_') and
+                                      isinstance(channel[key], h5py.Group)),
                                      key=lambda key: int(key[6:]))
                 layout = (decode_hdf_string(channel['matrix_layout'][()]) if 'matrix_layout' in channel
                           else 'kpoint_blocks' if block_names else 'dense')
@@ -194,7 +260,7 @@ def read_density_matrices(path, *, name=None, legacy_types=None):
                     raise ValueError(f'Unknown density-matrix layout {layout!r}')
                 kpoints = np.asarray(channel['kpoints'][()]) if 'kpoints' in channel else None
                 if layout == 'kpoint_blocks':
-                    if 'value' in channel or kpoints is None or kpoints.shape != (len(block_names), 3):
+                    if (history is not None and 'value' in history) or kpoints is None or kpoints.shape != (len(block_names), 3):
                         raise ValueError(f'Inconsistent k-point blocks at {channel.name}')
                     if block_names != [f'block_{i}' for i in range(len(block_names))]:
                         raise ValueError(f'Nonconsecutive block identifiers at {channel.name}')
@@ -207,20 +273,29 @@ def read_density_matrices(path, *, name=None, legacy_types=None):
                                   if 'complex_output' in channel else False)
                 blocks = []
                 for block_index, (block_name, block) in enumerate(groups):
-                    if 'orbital_indices' in block:
+                    values_group = history.get(block_name) if block_name is not None and history is not None else history
+                    if modern:
+                        selected = np.asarray(block['matrix_axis_indices'][()], dtype=int)
+                        source_indices = np.asarray(block['orbital_indices'][()], dtype=np.int64)
+                        if source_indices.shape != selected.shape or np.any(source_indices < -1):
+                            raise ValueError(f'Invalid source orbital indices at {block.name}')
+                    elif 'orbital_indices' in block:
                         selected = np.asarray(block['orbital_indices'][()], dtype=int)
+                        source_indices = selected
                     elif 'value' in block:
-                        selected = np.arange(block['value'].shape[1], dtype=int)
+                        selected = source_indices = np.arange(block['value'].shape[1], dtype=int)
                     elif axes is not None:
-                        selected = np.arange(len(axes), dtype=int)
+                        selected = source_indices = np.arange(len(axes), dtype=int)
                     else:
-                        selected = np.empty(0, dtype=int)
+                        selected = source_indices = np.empty(0, dtype=int)
                     if selected.ndim != 1 or np.any(selected < 0):
-                        raise ValueError(f'Invalid orbital indices at {block.name}')
+                        raise ValueError(f'Invalid matrix axis indices at {block.name}')
                     if axes is not None and np.any(selected >= len(axes)):
-                        raise ValueError(f'Orbital indices exceed the manifest at {block.name}')
-                    values = _density_values(block, len(selected), complex_output)
-                    blocks.append(dict(name=block_name, index=block_index, orbital_indices=selected,
+                        raise ValueError(f'Matrix axis indices exceed the manifest at {block.name}')
+                    values = (_density_values(values_group, len(selected), complex_output) if values_group is not None
+                              else np.empty((0, len(selected), len(selected))))
+                    blocks.append(dict(name=block_name, index=block_index, orbital_indices=source_indices,
+                                       matrix_axis_indices=selected,
                                        axes=[axes[int(i)] for i in selected] if axes is not None else None,
                                        kpoint=kpoints[block_index] if kpoints is not None else None,
                                        values=values))
@@ -228,6 +303,7 @@ def read_density_matrices(path, *, name=None, legacy_types=None):
                     raise ValueError(f'Inconsistent Monte Carlo history lengths at {channel.name}')
                 record['channels'][channel_name] = dict(
                     layout=layout, blocks=blocks, basis_manifest=manifest_path, basis=basis,
+                    species_name=decode_hdf_string(channel['name'][()]) if modern and 'name' in channel else channel_name,
                     kpoints=kpoints,
                     kpoint_cell=channel['kpoint_cell'][()] if 'kpoint_cell' in channel else None)
             result[instance] = record

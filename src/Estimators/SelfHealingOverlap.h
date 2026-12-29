@@ -14,6 +14,7 @@
 
 #include "Configuration.h"
 #include "OperatorEstBase.h"
+#include "QMCWaveFunctions/Fermion/MultiSlaterDetBase.h"
 #include "Containers/OhmmsPETE/TinyVector.h"
 
 #include "SelfHealingOverlapInput.h"
@@ -113,6 +114,7 @@ private:
   std::vector<std::size_t> correlation_indices_;
   /// Full-precision staging prevents a bad later coefficient from poisoning a sample.
   Data contributions_;
+  std::shared_ptr<const MultiSlaterDetBase::DeterminantSource> determinant_source_;
 };
 
 } // namespace qmcplusplus

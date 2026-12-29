@@ -80,8 +80,8 @@
          </pairpot>
          <pairpot name="MPC" type="MPC" source="e" target="e" ecut="60.0" physical="false"/>         
          <estimator type="flux" name="Flux"/>
-         <estimator type="EnergyDensity" name="EDvoronoi" dynamic="e" static="ion0">
-           <spacegrid coord="voronoi"/>
+         <estimator type="EnergyDensity" name="EDcoarse" dynamic="e" static="ion0">
+           <parameter name="grid">8 8 8</parameter>
          </estimator>
       </hamiltonian>
    </qmcsystem>

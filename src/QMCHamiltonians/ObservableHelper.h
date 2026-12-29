@@ -91,6 +91,9 @@ public:
   /// Resume an unchanged observable at the end of its existing history.
   hsize_t resume(hdf_archive& file);
 
+  /// Check the measurement axes before updating metadata or resuming a history.
+  hsize_t validateLayout(hdf_archive& file) const;
+
   /// Leading history extent of an existing dataset, or zero when absent.
   static hsize_t getRecordCount(hdf_archive& file, const std::string& dataset);
 

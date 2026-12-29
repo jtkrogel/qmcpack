@@ -87,7 +87,7 @@ protected:
 
 public:
   /// Serialize parsed values and native defaults, preserving explicit-input provenance.
-  void writeHDF(hdf_archive& file) const;
+  void writeHDF(hdf_archive& file, bool include_name = true) const;
   void recordEffective(const std::string& key, std::any value) const { effective_values_[key] = std::move(value); }
 
   bool wasSupplied(const std::string& key) const { return supplied_.count(key) != 0; }

@@ -1,7 +1,8 @@
 #!/usr/bin/env python
 
 import numpy as np
-import h5py
+from nexus.estimator_hdf import read_density_matrices
+from argparse import ArgumentParser
 import sys
 
 class OneReducedDensityMatrix:
@@ -15,46 +16,34 @@ class OneReducedDensityMatrix:
     # End function
 
     # Read a qmcpack.stat.h5 file and read the average 1rdms into numpy arrays
-    def read_qmcpack_stath5(self, hname):
+    def read_qmcpack_stath5(self, hname, name=None):
         # Open the file, extract the arrays
         self.hname = hname
-        f = h5py.File(self.hname, 'r')
-        uparr = f['OneBodyDensityMatrices/number_matrix/u/value']
-        dwarr = f['OneBodyDensityMatrices/number_matrix/d/value']
-
-        # Report details, set up the numpy arrays
-        dims = uparr.shape
-        nblk = dims[0] # Number of QMC blocks
-        dim1 = dims[1] # Number of basis states
-        dim2 = dims[2] # Number of basis states
-        self.rdm_u     = np.zeros((dim1, dim2), dtype=float)
-        self.rdm_d     = np.zeros((dim1, dim2), dtype=float)
-        self.rdm_u_err = np.zeros((dim1, dim2), dtype=float)
-        self.rdm_d_err = np.zeros((dim1, dim2), dtype=float)
-
-        # Assign the arrays - average over blocks
-        for i in range(dim1):
-            for j in range(dim2):
-                self.rdm_u[i,j]     = np.mean(uparr[:,i,j])
-                self.rdm_d[i,j]     = np.mean(dwarr[:,i,j])
-                self.rdm_u_err[i,j] = np.std(uparr[:,i,j], ddof=1)
-                self.rdm_d_err[i,j] = np.std(dwarr[:,i,j], ddof=1)
-
-        self.rdm_u_err /= np.sqrt(nblk - 1)
-        self.rdm_d_err /= np.sqrt(nblk - 1)
-
-        # Enforce symmetry
-        self.rdm_u     = 0.5*(self.rdm_u + self.rdm_u.T)
-        self.rdm_d     = 0.5*(self.rdm_d + self.rdm_d.T)
-        self.rdm_u_err = 0.5*(self.rdm_u_err + self.rdm_u_err.T)
-        self.rdm_d_err = 0.5*(self.rdm_d_err + self.rdm_d_err.T)
-
-        print("Read summary:")
-        print(f"Norbs  = {dim1:4d}")
-        print(f"Nblocks= {nblk:4d}")
-        print("Trace of 1rdms:")
-        print(f"   spin 0 = {np.trace(self.rdm_u):12.8f} +/- {np.trace(self.rdm_u_err):12.8f}")
-        print(f"   spin 1 = {np.trace(self.rdm_d):12.8f} +/- {np.trace(self.rdm_d_err):12.8f}")
+        records = read_density_matrices(hname, name=name, legacy_types={'OneBodyDensityMatrices': 'OneBodyDensityMatrices'})
+        if len(records) != 1:
+            raise ValueError(f'Expected one 1RDM estimator in {hname}: {list(records)}')
+        record = next(iter(records.values()))
+        channels = {}
+        for name, channel in record['channels'].items():
+            species = channel.get('species_name', name)
+            label = {'up': 'u', 'down': 'd'}.get(species, species)
+            if label in ('u', 'd'):
+                if channel['layout'] != 'dense':
+                    raise ValueError('This plotting example requires dense 1RDM channels')
+                blocks = channel['blocks'][0]['values']
+                if len(blocks) < 2:
+                    raise ValueError('At least two 1RDM blocks are required')
+                if np.iscomplexobj(blocks):
+                    raise ValueError('This plotting example requires real 1RDM channels')
+                # Hermitian projection must precede estimation of the errors.
+                blocks = 0.5 * (blocks + blocks.swapaxes(-1, -2))
+                channels[label] = (blocks.mean(axis=0), blocks.std(axis=0, ddof=1) / np.sqrt(len(blocks)))
+        if set(channels) != {'u', 'd'}:
+            raise ValueError('This plotting example requires up and down species')
+        self.rdm_u, self.rdm_u_err = channels['u']
+        self.rdm_d, self.rdm_d_err = channels['d']
+        print(f"Read {hname}")
+        print(f"Traces: up {np.trace(self.rdm_u):.8f}, down {np.trace(self.rdm_d):.8f}")
 
         self.is_valid = True
     # End function
@@ -107,13 +96,12 @@ class OneReducedDensityMatrix:
 
 if __name__ == "__main__":
 
-    if len(sys.argv) != 2:
-        print("Usage: ./get_1rdms.py path/to/qmcpack.stat.h5")
-        sys.exit()
-
-    print("Starting job...")
+    parser = ArgumentParser(description="Export real, dense up/down 1RDM channels")
+    parser.add_argument("path", help="QMCPACK stat.h5 file")
+    parser.add_argument("--name", help="Estimator instance name")
+    args = parser.parse_args()
     rdms = OneReducedDensityMatrix()
-    rdms.read_qmcpack_stath5(sys.argv[1])
+    rdms.read_qmcpack_stath5(args.path, args.name)
     if rdms.is_valid:
         rdms.write("up")
         rdms.write("down")

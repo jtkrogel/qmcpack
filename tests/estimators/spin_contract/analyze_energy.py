@@ -9,10 +9,13 @@ for hdf in sorted(a.directory.glob(a.project+'.s*.stat.h5')):
  scalar=hdf.parent/(hdf.name.removesuffix('.stat.h5')+'.scalar.dat')
  header=scalar.read_text().splitlines()[0].lstrip('#').split();values=np.loadtxt(scalar);values=np.atleast_2d(values);columns={k:values[:,i] for i,k in enumerate(header)}
  with h5py.File(hdf) as f:
-  for name in ['energy_yes','energy_no']:
+  for name in ['energy','energy_window']:
    if name not in f:continue
-   ed=f[name];total=ed['grids/grid/value'][()].sum(axis=1)+ed['grids/grid/outside'][()]
-   if 'ions' in ed:total+=ed['ions/value'][()].sum(axis=1)
+   ed=f[name]
+   total=sum(channel['value'][()].sum(axis=1)+ed[f'outside/species/{index}/value'][()]
+             for index,channel in ed['species'].items())
+   if 'fixed_species' in ed:
+    total[:,2]+=sum(species['value'][()].sum(axis=1) for species in ed['fixed_species'].values())
    np.testing.assert_allclose(total[:,1]+total[:,2],columns['LocalEnergy'],rtol=2e-6 if a.mixed else 2e-8,atol=2e-4 if a.mixed else 1e-5)
    np.testing.assert_allclose(total[:,1],columns['Kinetic'],rtol=2e-6 if a.mixed else 2e-8,atol=2e-4 if a.mixed else 1e-5)
    result=dict(file=str(hdf),instance=name,blocks=len(total),max_energy_error=float(abs(total[:,1]+total[:,2]-columns['LocalEnergy']).max()),max_kinetic_error=float(abs(total[:,1]-columns['Kinetic']).max()),mean_WTV=total.mean(axis=0).tolist())

@@ -527,6 +527,7 @@ std::unique_ptr<WaveFunctionComponent> SlaterDetBuilder::createMSDFast(
     curTemp = curTemp->next;
   }
 
+  std::shared_ptr<MultiSlaterDetBase::DeterminantSource> determinant_source;
   std::unique_ptr<CSFData> csf_data_ptr;
   {
     std::vector<int> nptcls(nGroups);
@@ -537,7 +538,9 @@ std::unique_ptr<WaveFunctionComponent> SlaterDetBuilder::createMSDFast(
     if (!HDF5Path.empty())
     {
       app_log() << "Found Multideterminants in H5 File" << std::endl;
-      readDetListH5(cur, uniqueConfgs, C2nodes, CItags, C, optimizeCI, nptcls);
+      determinant_source = std::make_shared<MultiSlaterDetBase::DeterminantSource>();
+      determinant_source->file = HDF5Path;
+      readDetListH5(cur, uniqueConfgs, C2nodes, CItags, C, optimizeCI, nptcls, determinant_source->indices);
     }
     else
       readDetList(cur, uniqueConfgs, C2nodes, CItags, C, optimizeCI, nptcls, csf_data_ptr);
@@ -667,6 +670,7 @@ std::unique_ptr<WaveFunctionComponent> SlaterDetBuilder::createMSDFast(
     auto msd_adjoint = std::make_unique<MultiSlaterDetAdjoint>(target_ptcl, std::move(dets));
     msd_adjoint->initialize(std::move(C2nodes_sorted_ptr), std::move(C_ptr), std::move(myVars_ptr),
                             std::move(csf_data_ptr), Optimizable, CI_Optimizable);
+    msd_adjoint->setDeterminantSource(determinant_source);
     msd_adjoint->buildOptVariables();
     return msd_adjoint;
   }
@@ -689,6 +693,7 @@ std::unique_ptr<WaveFunctionComponent> SlaterDetBuilder::createMSDFast(
   // The primary purpose of this function is to create all the optimizable orbital rotation parameters.
   // But if orbital rotation parameters were supplied by the user it will also apply a unitary transformation
   // and then remove the orbital rotation parameters
+  msd_fast->setDeterminantSource(determinant_source);
   msd_fast->buildOptVariables();
   return msd_fast;
 }
@@ -1069,7 +1074,8 @@ bool SlaterDetBuilder::readDetListH5(xmlNodePtr cur,
                                      std::vector<std::string>& CItags,
                                      std::vector<ValueType>& coeff,
                                      bool& optimizeCI,
-                                     const std::vector<int>& nptcls) const
+                                     const std::vector<int>& nptcls,
+                                     std::vector<int>& source_indices) const
 {
   bool success = true;
   int extlevel(0);
@@ -1278,6 +1284,7 @@ bool SlaterDetBuilder::readDetListH5(xmlNodePtr cur,
       }
     }
     coeff.push_back(CIcoeff[ni]);
+    source_indices.push_back(ni);
     std::ostringstream h5tag;
     h5tag << "CIcoeff_" << ni;
     CItags.push_back(h5tag.str());

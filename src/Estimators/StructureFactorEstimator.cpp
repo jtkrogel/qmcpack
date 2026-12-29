@@ -6,6 +6,7 @@
 #include "StructureFactorEstimator.h"
 #include "Particle/LongRange/StructFact.h"
 #include <limits>
+#include <optional>
 
 namespace qmcplusplus
 {
@@ -23,22 +24,19 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& i
       elec_num_species_(electrons.groups()),
       phase_lattice_(input.has_kmax() || input.has_kpoints() ? electrons.getLattice() : electrons.getLRBox())
 {
-  setParticleContext(electrons.isSpinor());
-  input_.resolveSpin(electrons.isSpinor(), "StructureFactor");
+  setOutputParticles(electrons);
+  if (electrons.groups() == 0 || electrons.getTotalNum() == 0)
+    throw UniformCommunicateError("StructureFactor: requires a nonempty target particle set");
   if (electrons.getSpeciesSet().size() != electrons.groups())
     throw UniformCommunicateError("StructureFactor: species metadata must match the measured ParticleSet");
+  if (electrons.getLattice().SuperCellEnum == SUPERCELL_OPEN)
+    throw UniformCommunicateError("StructureFactor: reciprocal grids require at least one periodic direction");
   EstimatorKSpaceGrid grid;
   if (input.has_kmax() || input.has_kpoints())
   {
     std::array<bool, 3> directions{};
-    bool any_periodic = false;
     for (int d = 0; d < 3; ++d)
-    {
       directions[d] = phase_lattice_.BoxBConds[d];
-      any_periodic = any_periodic || directions[d];
-    }
-    if (!any_periodic)
-      throw UniformCommunicateError("StructureFactor: reciprocal integer grids require periodic directions");
     if (input.has_kmax())
       grid = EstimatorKSpaceGrid::spherical(phase_lattice_, input.get_kmax(), {}, input.get_include_k0(), directions);
     else
@@ -53,12 +51,17 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& i
   else
   {
     const auto& cached = electrons.getSimulationCell().getKLists();
+    for (const auto& point : cached.getKpts())
+      for (int axis = 0; axis < 3; ++axis)
+        if (!electrons.getLattice().BoxBConds[axis] && point[axis] != 0)
+          throw UniformCommunicateError(
+              "StructureFactor: the inherited reciprocal grid includes an open direction; specify kmax or kpoints");
     grid.integers = cached.getKpts();
     for (const auto& point : cached.getKptsCart())
       grid.cartesian.emplace_back(point);
   }
-  if (grid.cartesian.empty() || electrons.getTotalNum() <= 0)
-    throw UniformCommunicateError("StructureFactor: grid and measured particle set must be nonempty");
+  if (grid.cartesian.empty())
+    throw UniformCommunicateError("StructureFactor: grid must be nonempty");
   grid_ = std::make_shared<const EstimatorKSpaceGrid>(std::move(grid));
   use_cache_ = cacheMatches(electrons);
   for (const auto& point : grid_->integers)
@@ -71,9 +74,8 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& i
   for (int species = 0; species < elec_num_species_; ++species)
   {
     populations_.push_back(electrons.groupsize(species));
-    if (input_.get_spin_resolved())
-      for (int other = species; other < elec_num_species_; ++other)
-        pair_indices_.push_back({species, other});
+    for (int other = species; other < elec_num_species_; ++other)
+      pair_indices_.push_back({species, other});
   }
   allocate();
 }
@@ -91,23 +93,14 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorEstimato
 void StructureFactorEstimator::allocate()
 {
   const std::size_t nk = getNumKPoints();
-  const std::size_t channels = input_.get_spin_resolved() ? elec_num_species_ : 1;
-  if (nk > static_cast<std::size_t>(std::numeric_limits<int>::max()) /
-           (1 + 2 * channels + 2 * pair_indices_.size()))
+  const std::size_t channels = elec_num_species_;
+  // The real diagonal and complex upper triangle account for channels^2 components.
+  const std::size_t components = channels * channels + (input_.get_write_rho() ? 2 * channels : 0);
+  if (nk > static_cast<std::size_t>(std::numeric_limits<int>::max()) / components)
     throw UniformCommunicateError("StructureFactor: output exceeds supported reduction size");
-  sfk_e_e_.resize(nk);
-  normalized_total_.resize(nk);
-  if (input_.get_write_rho())
-  {
-    rhok_e_.resize(nk);
-    if (input_.get_spin_resolved())
-      species_rho_.resize(elec_num_species_, nk);
-  }
-  if (input_.get_spin_resolved())
-    species_pairs_.resize(pair_indices_.size(), nk);
+  data_.resize(components * nk);
   rho_scratch_.resize(channels, nk);
   configurePhaseTables();
-  zero();
 }
 
 void StructureFactorEstimator::configurePhaseTables()
@@ -140,25 +133,24 @@ bool StructureFactorEstimator::cacheMatches(const ParticleSet& particles) const
   return true;
 }
 
-void StructureFactorEstimator::computeRho(const ParticleSet& particles, Matrix<Complex>& rho, bool split_species)
+void StructureFactorEstimator::computeRho(const ParticleSet& particles, Matrix<Complex>& rho, bool allow_cache)
 {
   rho = Complex(0);
-  if (use_cache_ && &particles.getSimulationCell() == &elns_.getSimulationCell() && particles.hasSK())
+  if (allow_cache && use_cache_ && &particles.getSimulationCell() == &elns_.getSimulationCell() && particles.hasSK())
   {
     const auto& sk = particles.getSK();
     if (sk.rhok_r.rows() == particles.groups() && sk.rhok_r.cols() == getNumKPoints())
     {
       for (int species = 0; species < particles.groups(); ++species)
         for (std::size_t k = 0; k < getNumKPoints(); ++k)
-          rho(split_species ? species : 0, k) += Complex(sk.rhok_r(species, k), sk.rhok_i(species, k));
+          rho(species, k) = Complex(sk.rhok_r(species, k), sk.rhok_i(species, k));
       return;
     }
   }
-  const int groups = split_species ? particles.groups() : 1;
-  for (int species = 0; species < groups; ++species)
+  for (int species = 0; species < particles.groups(); ++species)
   {
-    const int first = split_species ? particles.first(species) : 0;
-    const int last = split_species ? particles.last(species) : particles.getTotalNum();
+    const int first = particles.first(species);
+    const int last = particles.last(species);
     if (phases_)
       for (int begin = first; begin < last; begin += 64)
       {
@@ -208,7 +200,7 @@ void StructureFactorEstimator::accumulate(const RefVector<MCPWalker>& walkers, c
     if (weight == 0)
       continue;
     const auto& particles = psets[iw].get();
-    if (particles.isSpinor() != input_.is_automatic_spinor())
+    if (particles.isSpinor() != particle_is_spinor_)
       throw std::runtime_error("StructureFactor: measured spinor context changed");
     if (particles.groups() != elec_num_species_ || particles.getTotalNum() != elns_.getTotalNum())
       throw std::runtime_error("StructureFactor: measured particle populations changed");
@@ -220,23 +212,41 @@ void StructureFactorEstimator::accumulate(const RefVector<MCPWalker>& walkers, c
       for (int j = 0; j < 3; ++j)
         if (current_lattice.R(i, j) != phase_lattice_.R(i, j))
           throw std::runtime_error("StructureFactor: lattice changed; construct a new estimator for the new reciprocal grid");
-    computeRho(particles, rho_scratch_, input_.get_spin_resolved());
-    for (std::size_t k = 0; k < getNumKPoints(); ++k)
+    computeRho(particles, rho_scratch_);
+    const auto nk = getNumKPoints();
+    Real* component = data_.data();
+    for (const auto& pair : pair_indices_)
     {
-      Complex total = 0;
-      for (int species = 0; species < rho_scratch_.rows(); ++species)
-        total += rho_scratch_(species, k);
-      sfk_e_e_[k] += weight * std::norm(total);
-      if (input_.get_write_rho())
-        rhok_e_[k] += weight * total;
+      const Complex* rho_a = rho_scratch_[pair[0]];
+      if (pair[0] == pair[1])
+      {
+        for (std::size_t k = 0; k < nk; ++k)
+          component[k] += weight * std::norm(rho_a[k]);
+        component += nk;
+      }
+      else
+      {
+        const Complex* rho_b = rho_scratch_[pair[1]];
+        for (std::size_t k = 0; k < nk; ++k)
+        {
+          const Complex cross = std::conj(rho_a[k]) * rho_b[k];
+          component[2 * k] += weight * cross.real();
+          component[2 * k + 1] += weight * cross.imag();
+        }
+        component += 2 * nk;
+      }
     }
-    for (std::size_t pair = 0; pair < pair_indices_.size(); ++pair)
-      for (std::size_t k = 0; k < getNumKPoints(); ++k)
-        species_pairs_(pair, k) += weight * std::conj(rho_scratch_(pair_indices_[pair][0], k)) *
-                                            rho_scratch_(pair_indices_[pair][1], k);
-    if (species_rho_.size())
-      for (std::size_t i = 0; i < species_rho_.size(); ++i)
-        species_rho_.data()[i] += weight * rho_scratch_.data()[i];
+    if (input_.get_write_rho())
+      for (std::size_t channel = 0; channel < rho_scratch_.rows(); ++channel)
+      {
+        const Complex* rho = rho_scratch_[channel];
+        for (std::size_t k = 0; k < nk; ++k)
+        {
+          component[2 * k] += weight * rho[k].real();
+          component[2 * k + 1] += weight * rho[k].imag();
+        }
+        component += 2 * nk;
+      }
     walkers_weight_ += weight;
   }
 }
@@ -251,133 +261,80 @@ const ParticleSet& StructureFactorEstimator::getParticleSet(const PSPool& pool, 
 
 void StructureFactorEstimator::registerOperatorEstimator(hdf_archive& file)
 {
-  append_positions_.fill(0);
-  file.push(my_name_, true);
-  writeMetadata(file, input_);
-  auto spin_treatment = input_.get_spin_treatment();
-  file.write(spin_treatment, "spin_treatment");
-  std::string phase = "rho_s(G)=sum_i_in_s exp(+i G.r_i)";
-  std::string total_norm = "sfk_e_e=<abs(rho_total)^2>; total=<abs(rho_total)^2>/N";
-  std::string pair_norm = "species_pair_ab=<conj(rho_a)*rho_b>; a<=b; C_ba=conj(C_ab); no population division";
-  std::string units = "inverse Bohr";
-  file.write(phase, "phase_convention");
-  file.write(total_norm, "normalization");
-  file.write(units, "kpoint_units");
-  file.write(populations_, "species_populations");
-  auto names = elns_.getSpeciesSet().speciesName;
-  file.write(names, "species_names");
-  file.push("kpoints", true);
-  file.write(grid_->cartesian, "value");
-  file.write(grid_->integers, "integer_vectors");
-  file.pop();
-  if (input_.get_spin_resolved())
+  // Increment when any public stat.h5 path, field, type, axis, encoding,
+  // units, or measurement convention changes. Run-specific values do not change it.
+  constexpr int schema_version = 0;
+  validateOutputIdentity(file, schema_version);
+  const bool continuing = file.is_group(my_name_);
+  if (continuing)
   {
-    file.write(pair_indices_, "species_pair_indices");
-    file.write(pair_norm, "species_pair_normalization");
+    std::vector<KPt> previous_grid;
+    if (!file.readEntry(previous_grid, my_name_ + "/output_metadata/kpoints") ||
+        previous_grid != grid_->cartesian ||
+        file.is_group(my_name_ + "/output_metadata/fixed_species") != (ions_ != nullptr))
+      throw std::runtime_error("StructureFactor: grid or channels changed across output continuation");
+    bool previous_write_rho = false;
+    if (!file.readEntry(previous_write_rho, my_name_ + "/input/writerho") ||
+        previous_write_rho != input_.get_write_rho())
+      throw std::runtime_error("StructureFactor: writerho changed on continuation");
+    if (ions_)
+      validateSpeciesMetadata(file, *ions_, true);
   }
+
+  const int nk = getNumKPoints();
+  int offset = 0;
+  h5desc_.clear();
+  const auto add_history = [&](const std::string& path, const std::vector<int>& extents) {
+    h5desc_.emplace_back(hdf_path(my_name_) / path);
+    h5desc_.back().set_dimensions(extents, offset);
+    offset += extents.size() == 1 ? nk : 2 * nk;
+  };
+
+  for (const auto& pair : pair_indices_)
+    add_history("species/" + std::to_string(pair[0]) + "/" + std::to_string(pair[1]),
+                pair[0] == pair[1] ? std::vector<int>{nk} : std::vector<int>{nk, 2});
+  if (input_.get_write_rho())
+    for (int species = 0; species < elec_num_species_; ++species)
+      add_history("rho/species/" + std::to_string(species), {nk, 2});
+
+  writeVersionedMetadata(file, input_, schema_version, "reciprocal_vector");
+  file.push(my_name_);
+  file.push("output_metadata");
+  const std::string phase = "rho_i(k)=sum_in_species_i exp(+i*k.r)";
+  const std::string normalization = "weighted mean of conj(rho_i)*rho_j, with the self term on the diagonal";
+  file.write(phase, "phase_convention");
+  file.write(normalization, "normalization");
+  file.write(std::string("1/Bohr"), "kpoint_units");
+  file.write(phase_lattice_.R, "kpoint_cell");
+  file.write(grid_->cartesian, "kpoints");
+  file.write(grid_->integers, "kpoints_integer");
+  if (ions_)
+    writeSpeciesMetadata(file, *ions_, true);
+  file.pop();
+
   if (ions_)
   {
     Matrix<Complex> ion_rho(ions_->groups(), getNumKPoints());
-    // Static sources need not share the electron SK list or cache.
-    const bool old_cache = use_cache_;
-    use_cache_ = false;
-    computeRho(*ions_, ion_rho, true);
-    use_cache_ = old_cache;
-    file.write(ion_rho, "rhok_ion");
-    Vector<Real> ion_total(getNumKPoints());
-    for (std::size_t k = 0; k < getNumKPoints(); ++k)
-    {
-      Complex rho = 0;
-      for (int species = 0; species < ions_->groups(); ++species)
-        rho += ion_rho(species, k);
-      ion_total[k] = std::norm(rho);
-    }
-    file.write(ion_total, "sfk_ion_ion");
-    std::vector<int> ion_populations;
+    // Static sources need not share the dynamic SK list or cache.
+    computeRho(*ions_, ion_rho, false);
     for (int species = 0; species < ions_->groups(); ++species)
-      ion_populations.push_back(ions_->groupsize(species));
-    file.write(ion_populations, "ion_species_populations");
-    auto ion_names = ions_->getSpeciesSet().speciesName;
-    file.write(ion_names, "ion_species_names");
+    {
+      file.push(hdf_path("fixed_species") / std::to_string(species) / "rho", true);
+      std::vector<Complex> values(ion_rho[species], ion_rho[species] + nk);
+      file.write(values, "value");
+      file.pop();
+    }
   }
   file.pop();
 }
 
-void StructureFactorEstimator::resumeOutput(hdf_archive& file)
-{
-  file.push(my_name_);
-  append_positions_[0] = ObservableHelper::getRecordCount(file, "sfk_e_e");
-  append_positions_[1] = ObservableHelper::getRecordCount(file, "total");
-  append_positions_[2] = input_.get_write_rho() ? ObservableHelper::getRecordCount(file, "rhok_e") : 0;
-  append_positions_[3] = species_pairs_.size() ? ObservableHelper::getRecordCount(file, "species_pair") : 0;
-  append_positions_[4] = species_rho_.size() ? ObservableHelper::getRecordCount(file, "species_rho") : 0;
-  file.pop();
-}
-
-void StructureFactorEstimator::write(hdf_archive& file)
-{
-  file.push(my_name_);
-  append_positions_[0] = file.append(sfk_e_e_, "sfk_e_e", append_positions_[0]);
-  for (std::size_t k = 0; k < getNumKPoints(); ++k)
-    normalized_total_[k] = sfk_e_e_[k] / elns_.getTotalNum();
-  append_positions_[1] = file.append(normalized_total_, "total", append_positions_[1]);
-  if (input_.get_write_rho())
-    append_positions_[2] = file.append(rhok_e_, "rhok_e", append_positions_[2]);
-  if (species_pairs_.size())
-    append_positions_[3] = file.append(species_pairs_, "species_pair", append_positions_[3]);
-  if (species_rho_.size())
-    append_positions_[4] = file.append(species_rho_, "species_rho", append_positions_[4]);
-  file.pop();
-}
-
-void StructureFactorEstimator::collect(const RefVector<OperatorEstBase>& estimators)
-{
-  for (OperatorEstBase& erased : estimators)
-  {
-    auto& crowd = dynamic_cast<StructureFactorEstimator&>(erased);
-    sfk_e_e_ += crowd.sfk_e_e_;
-    rhok_e_ += crowd.rhok_e_;
-    species_pairs_ += crowd.species_pairs_;
-    species_rho_ += crowd.species_rho_;
-    walkers_weight_ += crowd.walkers_weight_;
-  }
-}
-
-std::size_t StructureFactorEstimator::getFullDataSize() const
-{
-  return sfk_e_e_.size() + 2 * (rhok_e_.size() + species_pairs_.size() + species_rho_.size());
-}
-void StructureFactorEstimator::packData(PooledData<Real>& buffer) const
-{
-  buffer.add(sfk_e_e_.begin(), sfk_e_e_.end());
-  buffer.add(rhok_e_.begin(), rhok_e_.end());
-  buffer.add(species_pairs_.begin(), species_pairs_.end());
-  buffer.add(species_rho_.begin(), species_rho_.end());
-}
-void StructureFactorEstimator::unpackData(PooledData<Real>& buffer)
-{
-  buffer.get(sfk_e_e_.begin(), sfk_e_e_.end());
-  buffer.get(rhok_e_.begin(), rhok_e_.end());
-  buffer.get(species_pairs_.begin(), species_pairs_.end());
-  buffer.get(species_rho_.begin(), species_rho_.end());
-}
-void StructureFactorEstimator::normalize(Real inverse_weight)
-{
-  sfk_e_e_ *= inverse_weight;
-  rhok_e_ *= inverse_weight;
-  species_pairs_ *= inverse_weight;
-  species_rho_ *= inverse_weight;
-}
 UPtr<OperatorEstBase> StructureFactorEstimator::spawnCrowdClone() const
 {
   return std::make_unique<StructureFactorEstimator>(*this, data_locality_);
 }
 void StructureFactorEstimator::zero()
 {
-  OperatorEstBase::zero();
-  sfk_e_e_ = 0;
-  rhok_e_ = 0;
-  species_pairs_ = Complex(0);
-  species_rho_ = Complex(0);
+  std::fill(data_.begin(), data_.end(), 0);
+  walkers_weight_ = 0;
 }
 } // namespace qmcplusplus

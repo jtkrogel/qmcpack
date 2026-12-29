@@ -19,7 +19,6 @@
 #include "PerParticleHamiltonianLogger.h"
 #include "EnergyDensityTest.h"
 #include "EnergyDensityEstimator.h"
-#include "NESpaceGrid.h"
 #include "EstimatorManagerInputTest.h"
 #include "EstimatorManagerInput.h"
 #include "EstimatorInputDelegates.h"
@@ -91,14 +90,8 @@ TEST_CASE("EnergyDensityEstimatorIntegration::multirank_reduction", "[estimators
   auto operator_ests                  = emnta.getOperatorEstimators();
   NEEnergyDensityEstimator& e_den_est = dynamic_cast<NEEnergyDensityEstimator&>(operator_ests[0].get());
 
-  auto spacegrids = e_den_est.getSpaceGrids();
-
-  decltype(spacegrids)::value_type::type& grid = spacegrids[0];
-
-  double summed_grid = 0;
-  // grid memory layout is (W)eight (T) Kinetic (V) potential
-  for (int i = 0; i < grid.nDomains(); i++)
-    summed_grid += *(grid.getDataVector().begin() + i * 3 + 2) + *(grid.getDataVector().begin() + i * 3 + 1);
+  const int ions = eden_test.getGoldElements().pset_ions.getTotalNum();
+  const double summed_grid = testing::sumEnergyDensity(e_den_est, ions);
 
   auto block_weight = emc.get_block_weight();
   auto accept       = num_walkers * pset_list[0].getTotalNum();
@@ -180,16 +173,8 @@ TEST_CASE("EnergyDensityEstimatorIntegration::operator_reporting", "[estimators]
 
   NEEnergyDensityEstimator& e_den_est = dynamic_cast<NEEnergyDensityEstimator&>(operator_ests[0].get());
 
-  auto spacegrids = e_den_est.getSpaceGrids();
-
-  decltype(spacegrids)::value_type::type& grid = spacegrids[0];
-
-  double summed_grid = 0;
-  // grid memory layout is (W)eight (T) Kinetic (V) potential
-  for (int i = 0; i < grid.nDomains(); i++)
-  {
-    summed_grid += *(grid.getDataVector().begin() + i * 3 + 2) + *(grid.getDataVector().begin() + i * 3 + 1);
-  }
+  const int ions = eden_test.getGoldElements().pset_ions.getTotalNum();
+  const double summed_grid = testing::sumEnergyDensity(e_den_est, ions);
   // We can't just do this because you do not reduce values down to the head rank per particle logger
   // auto& pph_logger = dynamic_cast<PerParticleHamiltonianLogger&>(operator_ests[1].get());
   // so we just get this ranks;
@@ -244,14 +229,8 @@ TEST_CASE("EnergyDensityEstimatorIntegration::normalization", "[estimators]")
   emc.accumulate(walker_list, pset_list, twf_list, ham_list, rng);
 
   NEEnergyDensityEstimator& e_den_est = dynamic_cast<NEEnergyDensityEstimator&>(crowd_operator_ests[0][0].get());
-  auto spacegrids                     = e_den_est.getSpaceGrids();
-  decltype(spacegrids)::value_type::type& grid = spacegrids[0];
-  double summed_grid                           = 0;
-  // grid memory layout is (W)eight (T) Kinetic (V) potential
-  for (int i = 0; i < grid.nDomains(); i++)
-  {
-    summed_grid += *(grid.getDataVector().begin() + i * 3 + 2) + *(grid.getDataVector().begin() + i * 3 + 1);
-  }
+  const int ions = eden_emn_integration_test.getGoldElements().pset_ions.getTotalNum();
+  double summed_grid = testing::sumEnergyDensity(e_den_est, ions);
 
   CHECK(summed_grid == Approx(expected_sum));
   auto debug_sum = testing::cannedSum();
@@ -278,11 +257,7 @@ TEST_CASE("EnergyDensityEstimatorIntegration::normalization", "[estimators]")
     app_log() << "expected sum2: " << expected_sum2 << '\n';
     emc.accumulate(walker_list, pset_list, twf_list, ham_list, rng);
 
-    summed_grid = 0;
-    for (int i = 0; i < grid.nDomains(); i++)
-    {
-      summed_grid += *(grid.getDataVector().begin() + i * 3 + 2) + *(grid.getDataVector().begin() + i * 3 + 1);
-    }
+    summed_grid = testing::sumEnergyDensity(e_den_est, ions);
 
     CHECK(summed_grid == Approx(expected_sum + expected_sum2));
   }
@@ -300,15 +275,7 @@ TEST_CASE("EnergyDensityEstimatorIntegration::normalization", "[estimators]")
 
   auto operator_ests                               = emnta.getOperatorEstimators();
   NEEnergyDensityEstimator& app_e_den_est          = dynamic_cast<NEEnergyDensityEstimator&>(operator_ests[0].get());
-  auto app_spacegrids                              = app_e_den_est.getSpaceGrids();
-  decltype(spacegrids)::value_type::type& app_grid = app_spacegrids[0];
-
-  summed_grid = 0;
-  // grid memory layout is (W)eight (T) Kinetic (V) potential
-  for (int i = 0; i < app_grid.nDomains(); i++)
-  {
-    summed_grid += *(app_grid.getDataVector().begin() + i * 3 + 2) + *(app_grid.getDataVector().begin() + i * 3 + 1);
-  }
+  summed_grid = testing::sumEnergyDensity(app_e_den_est, ions);
 
   app_log() << "summed grid: " << summed_grid << '\n';
   CHECK(summed_grid == Approx(expected_sum + expected_sum2));
@@ -319,13 +286,7 @@ TEST_CASE("EnergyDensityEstimatorIntegration::normalization", "[estimators]")
 
   if (comm.rank() == 0)
   {
-    summed_grid = 0;
-    // grid memory layout is (W)eight (T) Kinetic (V) potential
-
-    for (int i = 0; i < app_grid.nDomains(); i++)
-    {
-      summed_grid += *(app_grid.getDataVector().begin() + i * 3 + 2) + *(app_grid.getDataVector().begin() + i * 3 + 1);
-    }
+    summed_grid = testing::sumEnergyDensity(app_e_den_est, ions);
     app_log() << "summed grid: " << summed_grid << '\n';
 
     // This is by 8 because expected_sum + expected_sum2 are only the local grids

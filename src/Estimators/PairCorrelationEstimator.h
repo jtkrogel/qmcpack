@@ -21,7 +21,7 @@ namespace qmcplusplus
 namespace testing { class PairCorrelationEstimatorAccess; }
 /** gofr estimator
  *
- * Compute pair correlation function for the target particle set and optionally any source particles
+ * Compute pair correlation function for the target particle set and optionally one fixed particle set
  */
 class PairCorrelationEstimator : public OperatorEstBase
 {
@@ -65,27 +65,8 @@ public:
 
   UPtr<OperatorEstBase> spawnCrowdClone() const override;
 
-  /** Write the one time datasets for Estimator
-   *  Its calls to `file` create the root node for the estimator
-   *  if it doesn't yet exist.
-   *  this estimator does not use ObservableHelper this does not
-   *  update any other state. and `file` is returned to whatever node
-   *  position it had before calling this function.
-   */
+  /// Register radial axes, populations and block histories.
   void registerOperatorEstimator(hdf_archive& file) override;
-
-  /** Write node to hdf5 file output
-   *  The written node has the following structure
-   *
-   *  `file` current hdf node
-   *    |
-   *    + --name(from input)
-   *         |
-   *         +-- target_name_pair_index_1_pair_index_2
-   *         ...
-   */
-  void write(hdf_archive& file) override;
-  void resumeOutput(hdf_archive& file) override;
 
 private:
   friend class testing::PairCorrelationEstimatorAccess;
@@ -103,11 +84,6 @@ private:
     std::vector<int> group_ids, populations;
     int particles = 0;
   };
-  struct Channel
-  {
-    std::string first_set, second_set, first_species, second_species;
-    int first_population, second_population;
-  };
   static ParticleLayout layout(const ParticleSet& particles);
   static void validateLayout(const ParticleSet& particles, const ParticleLayout& expected);
   void validateParticles(const ParticleSet& particles) const;
@@ -117,8 +93,8 @@ private:
 private:
   PairCorrelationInput input_;
   ParticleLayout target_layout_;
-  std::vector<ParticleLayout> source_layouts_;
-  std::vector<Channel> channels_;
+  const ParticleSet* fixed_ = nullptr;
+  ParticleLayout fixed_layout_;
   Lattice lattice_;
   // Reused by AA evalRow; every crowd clone owns its rows.
   DistanceTable::DistRow aa_distances_;
@@ -135,12 +111,8 @@ private:
   Real volume_;
   ///save pair indices
   std::vector<int> pair_ids_;
-  /// table indexs for other type
-  std::vector<int> other_ids_;
-  /// offset of the gofr's associated with others_id
-  std::vector<int> other_offsets_;
-  /////save source indices
-  //vector<int> source_ids;
+  int ab_id_ = -1;
+  int ab_offset_ = 0;
   ///normalization factor
   Matrix<Real> norm_factor_;
   int num_species_;
@@ -148,15 +120,7 @@ private:
   std::vector<Real> n_vec_;
   /// Number of contributing distinct pairs for each histogram channel.
   std::vector<Real> pair_counts_;
-  /// Reused full-precision output storage and one append cursor per channel.
-  std::vector<Real> output_buffer_;
-  std::vector<std::size_t> append_positions_;
-  // AA table ID
   int d_aa_id_;
-  /////data
-  //Matrix<RealType> gof_r;
-  ///prefix of each gof_r
-  std::vector<std::string> gof_r_prefix_;
 
 };
 

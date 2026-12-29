@@ -96,12 +96,8 @@
    <qmc method="dmc" move="pbyp" checkpoint="-1">
      <estimators>
        <estimator type="EnergyDensity" name="EDcell" dynamic="e" static="ion0">
-         <spacegrid coord="cartesian">
-           <origin p1="zero"/>
-           <axis p1="a1" scale=".5" label="x" grid="-1 (.1) 1"/>
-           <axis p1="a2" scale=".5" label="y" grid="-1 (.1) 1"/>
-           <axis p1="a3" scale=".5" label="z" grid="-1 (.1) 1"/>
-         </spacegrid>
+         <parameter name="grid">20 20 20</parameter>
+         <parameter name="center">0 0 0</parameter>
        </estimator>
        <estimator name="LocalEnergy" hdf5="no"/>
      </estimators>

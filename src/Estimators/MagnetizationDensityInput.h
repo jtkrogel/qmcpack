@@ -25,10 +25,10 @@ class MagnetizationDensity;
 class MagnetizationDensityInput
 {
 public:
-  void writeHDF(hdf_archive& file) const
+  void writeHDF(hdf_archive& file, bool include_name = true) const
   {
     if (have_grid_) input_section_.recordEffective("grid", get_geometry().get_grid());
-    input_section_.writeHDF(file);
+    input_section_.writeHDF(file, include_name);
   }
 
   static constexpr std::string_view type_tag{"MagnetizationDensity"};

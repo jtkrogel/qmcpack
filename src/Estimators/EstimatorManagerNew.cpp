@@ -209,6 +209,45 @@ bool EstimatorManagerNew::createScalarEstimator(ScalarEstimatorInput& input, Arg
     return false;
 }
 
+namespace
+{
+std::optional<Tensor<OperatorEstBase::Real, 3>> findPrimitiveCell(const TrialWaveFunction& wavefunction)
+{
+  std::optional<Tensor<OperatorEstBase::Real, 3>> cell;
+  for (const auto& [name, spo] : wavefunction.getSPOMap())
+    if (const auto provenance = spo->getOrbitalProvenance())
+      for (const auto& source : provenance->sources)
+        if (source.format == "eshdf_plane_wave" && source.defining_cell)
+        {
+          Tensor<OperatorEstBase::Real, 3> candidate;
+          std::copy(source.defining_cell->begin(), source.defining_cell->end(), candidate.begin());
+          if (cell && *cell != candidate)
+            return std::nullopt;
+          cell = candidate;
+        }
+  return cell;
+}
+
+std::optional<Tensor<int, 3>> getTiling(const Tensor<OperatorEstBase::Real, 3>& primitive, const Lattice& simulation)
+{
+  if (simulation.SuperCellEnum != SUPERCELL_BULK || !qmcplusplus::isfinite(det(primitive)) || det(primitive) == 0)
+    return std::nullopt;
+  const auto transform = dot(simulation.R, inverse(primitive));
+  Tensor<int, 3> tiling;
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j)
+    {
+      const auto value = transform(i, j);
+      const auto rounded = std::round(value);
+      if (!qmcplusplus::isfinite(value) || std::abs(value - rounded) > 1e-6 ||
+          std::abs(rounded) > std::numeric_limits<int>::max())
+        return std::nullopt;
+      tiling(i, j) = static_cast<int>(rounded);
+    }
+  return tiling;
+}
+} // namespace
+
 //initialize the name of the primary estimator
 void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
                                               const ParticleSet& pset,
@@ -259,7 +298,7 @@ void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
                                                        twf.getSPOMap(), pset, &my_comm_) ||
           createEstimator<MagnetizationDensityInput>(est_input, pset) ||
           createEstimator<PerParticleHamiltonianLoggerInput>(est_input, my_comm_.rank()) ||
-          createEstimator<EnergyDensityInput>(est_input, pset_pool) ||
+          createEstimator<EnergyDensityInput>(est_input, pset_pool, H) ||
           createEstimator<StructureFactorInput>(est_input, pset_pool) ||
           // Estimators are preferred not modifying pset, twf, H during the constructor call
           // PairCorrelation ported from legacy adds a distance table (DT) in pset.
@@ -271,8 +310,15 @@ void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
       throw UniformCommunicateError(std::string(error_tag_) +
                                     "cannot construct an estimator from estimator input object.");
 
+  const auto primitive_cell = operator_ests_.empty() ? std::nullopt : findPrimitiveCell(twf);
+  const auto tiling = primitive_cell ? getTiling(*primitive_cell, pset.getLattice()) : std::nullopt;
   for (auto& estimator : operator_ests_)
-    if (!estimator->hasParticleContext()) estimator->setParticleContext(pset.isSpinor());
+  {
+    estimator->setOutputParticles(pset);
+    estimator->setOutputNames(twf.getName(), H.getName());
+    if (tiling)
+      estimator->setOutputTiling(*tiling, *primitive_cell);
+  }
 
   for (auto& scalar_input : emi.get_scalar_estimator_inputs())
     if (!(createScalarEstimator<LocalEnergyInput>(scalar_input, H) ||
@@ -362,13 +408,15 @@ void EstimatorManagerNew::addHeader(std::ostream& o)
 }
 
 /// \todo clean up this method its a mess
-void EstimatorManagerNew::startDriverRun(const std::string& root_name, bool append)
+void EstimatorManagerNew::startDriverRun(const std::string& root_name, bool append, std::string_view method)
 {
   if (root_name.empty())
     throw UniformCommunicateError("EstimatorManagerNew: output root name must be nonempty");
   stopDriverRun();
   reset();
   RecordCount = 0;
+  qmc_method_ = method;
+  qmc_sections_.assign(operator_ests_.size(), -1);
   energyAccumulator.clear();
   varAccumulator.clear();
   BlockAverages.setValues(0.0);
@@ -403,6 +451,8 @@ void EstimatorManagerNew::startDriverRun(const std::string& root_name, bool appe
         throw std::runtime_error("cannot open scalar output " + fname.string());
       if (scalar_header)
         addHeader(*Archive);
+      else
+        *Archive << std::scientific << std::right << std::setprecision(10);
       h5desc.clear();
       fname = root_name + ".stat.h5";
       h_file = std::make_unique<hdf_archive>();
@@ -690,11 +740,63 @@ void EstimatorManagerNew::writeOperatorEstimators()
   {
     if (h_file)
     {
-      for (auto& op_est : operator_ests_)
-        op_est->write(*h_file);
+      for (std::size_t index = 0; index < operator_ests_.size(); ++index)
+      {
+        operator_ests_[index]->write(*h_file);
+        if (!qmc_method_.empty())
+          writeQMCMethod(index);
+      }
       h_file->flush();
     }
   }
+}
+
+void EstimatorManagerNew::writeQMCMethod(std::size_t index)
+{
+  auto& file = *h_file;
+  const auto metadata = hdf_path(operator_ests_[index]->getMyName()) / "output_metadata";
+  if (!file.is_group(metadata.string()))
+    return;
+  auto& section = qmc_sections_[index];
+  if (section < 0)
+  {
+    file.push(metadata);
+    const bool has_sections = file.is_group("qmc_sections");
+    std::vector<std::string> method;
+    if (has_sections)
+      file.read(method, "qmc_method");
+    const bool same_method = method.empty() || method.front() == qmc_method_;
+    // Keep the label variable length because a continued series can span methods.
+    file.write(std::vector<std::string>{same_method ? qmc_method_ : "mixed"}, "qmc_method");
+    file.push("qmc_sections", true);
+    int count = 0;
+    if (has_sections)
+      file.read(count, "count");
+    section = count;
+    if (count > 0)
+    {
+      std::string previous_method;
+      int previous_end = -1;
+      const std::string previous = std::to_string(count - 1);
+      file.read(previous_method, previous + "/method");
+      file.read(previous_end, previous + "/block_end");
+      if (previous_method == qmc_method_ && previous_end == RecordCount)
+        --section;
+    }
+    if (section == count)
+    {
+      file.write(count + 1, "count");
+      file.push(std::to_string(section), true);
+      file.write(qmc_method_, "method");
+      file.write(RecordCount, "block_start");
+      file.pop();
+    }
+    file.pop();
+    file.pop();
+  }
+  file.push(metadata / "qmc_sections" / std::to_string(section));
+  file.write(RecordCount + 1, "block_end");
+  file.pop();
 }
 
 void EstimatorManagerNew::zeroOperatorEstimators()

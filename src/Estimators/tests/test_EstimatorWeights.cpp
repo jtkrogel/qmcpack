@@ -125,14 +125,18 @@ TEST_CASE("Batched estimators preflight weights and ignore zero-weight wavefunct
     testing::checkZeroWeight(*estimator, particles, undefined, estimator->getMyType() == "EnergyDensity");
   }
 #ifdef QMC_COMPLEX
-  particles.setSpinor(true);
-  particles.spins[0] = 0.3;
-  particles.spins[1] = 1.7;
+  ParticleSet spinor_particles(particles.getSimulationCell());
+  spinor_particles.getSpeciesSet().addSpecies("e");
+  spinor_particles.create({2});
+  spinor_particles.setSpinor(true);
+  spinor_particles.R = particles.R;
+  spinor_particles.spins[0] = 0.3;
+  spinor_particles.spins[1] = 1.7;
   REQUIRE(xml.parseFromString("<estimator type='MagnetizationDensity' name='mg'><parameter name='grid'>2 2 2</parameter>"
       "<parameter name='integrator'>montecarlo</parameter><parameter name='samples'>4</parameter></estimator>"));
-  MagnetizationDensity magnetization(MagnetizationDensityInput(xml.getRoot()), particles);
-  testing::checkEstimatorWeightErrors(magnetization, particles, unit);
-  testing::checkZeroWeight(magnetization, particles, undefined);
+  MagnetizationDensity magnetization(MagnetizationDensityInput(xml.getRoot()), spinor_particles);
+  testing::checkEstimatorWeightErrors(magnetization, spinor_particles, unit);
+  testing::checkZeroWeight(magnetization, spinor_particles, undefined);
 #endif
 }
 

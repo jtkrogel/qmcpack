@@ -17,7 +17,7 @@ namespace testing { class MomentumDistributionTests; }
 
 /** Collinear momentum occupations, n(k)=sum_i <exp(ik.(r_i-r')) Psi_i(r')/Psi>/M.
  * Uniform positions cover the simulation cell; no extra volume or population factor
- * belongs in this occupation convention. Optional species channels sum to the total.
+ * belongs in this occupation convention. The estimator reports each particle species.
  */
 class MomentumDistribution : public OperatorEstBase
 {
@@ -38,7 +38,7 @@ public:
 
   MomentumDistribution(MomentumDistributionInput&& input, const ParticleSet& particles,
                        DataLocality locality = DataLocality::crowd);
-  // Compatibility constructor for total-only consumers without species metadata.
+  // Compatibility constructor for single-channel tests without a configured ParticleSet.
   MomentumDistribution(MomentumDistributionInput&& input, size_t np, const PosType& twist,
                        const Lattice& lattice, DataLocality locality = DataLocality::crowd);
   MomentumDistribution(const MomentumDistribution& other, DataLocality locality);
@@ -65,7 +65,6 @@ private:
   static constexpr size_t k_tile = 64;
   const size_t num_particles_;
   std::shared_ptr<const EstimatorKSpaceGrid> grid_;
-  std::vector<std::string> species_names_;
   std::vector<int> populations_;
   std::vector<size_t> species_offsets_;
   std::array<int, 3> max_m_{};

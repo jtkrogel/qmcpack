@@ -295,9 +295,20 @@ TEST_CASE("StructureFactorEstimator::Accumulate", "[estimators]")
 
   sfe.accumulate(ref_walkers, ref_psets, ref_wfns, ref_hams, rng);
 
-  testing::StructureFactorAccess sfa;
-  auto& sfk_e_e = sfa.getSKElecElec(sfe);
-  auto& rhok_e  = sfa.getRhoKElec(sfe);
+  const auto nk = sfe.getNumKPoints();
+  const auto& data = sfe.get_data();
+  REQUIRE(data.size() == 8 * nk);
+  Vector<Real> sfk_e_e(nk);
+  Vector<std::complex<Real>> rhok_e(nk);
+  const auto unpack_components = [&] {
+    for (std::size_t k = 0; k < nk; ++k)
+    {
+      sfk_e_e[k] = data[k] + 2 * data[nk + 2 * k] + data[3 * nk + k];
+      rhok_e[k] = {data[4 * nk + 2 * k] + data[6 * nk + 2 * k],
+                   data[4 * nk + 2 * k + 1] + data[6 * nk + 2 * k + 1]};
+    }
+  };
+  unpack_components();
 
   if constexpr (generate_test_data)
   {
@@ -336,14 +347,10 @@ TEST_CASE("StructureFactorEstimator::Accumulate", "[estimators]")
   buffer *= decltype(buffer)::value_type{scale_by};
   sfe.unpackData(buffer);
 
-  auto& sfk_e_e2 = sfa.getSKElecElec(sfe);
-  auto& rhok_e2  = sfa.getRhoKElec(sfe);
-
+  unpack_components();
   Vector<Real> sfk_e_e_expected_scaled{sfk_e_e_expected};
-  CHECK(sfk_e_e2.size() == sfk_e_e_expected.size());
   sfk_e_e_expected_scaled *= scale_by;
   Vector<std::complex<Real>> rhok_e_expected_scaled{rhok_e_expected};
-  CHECK(rhok_e2.size() == rhok_e_expected.size());
   rhok_e_expected_scaled *= scale_by;
   {
     INFO("In sfk_e_e pack unpack test");
@@ -362,8 +369,9 @@ TEST_CASE("StructureFactorEstimator::Accumulate", "[estimators]")
     REQUIRE(sfe.get_walkers_weight() == 0);
     sfe.accumulate(ref_walkers, ref_psets, ref_wfns, ref_hams, rng);
     sfe.normalize(1.0 / sfe.get_walkers_weight());
-    for (int k = 0; k < sfe.getNumKPoints(); ++k)
-      CHECK(sfe.getSKElecElec()[k] == Approx(sfk_e_e_expected[k] / nwalkers).epsilon(tolerance).margin(tolerance));
+    unpack_components();
+    for (std::size_t k = 0; k < nk; ++k)
+      CHECK(sfk_e_e[k] == Approx(sfk_e_e_expected[k] / nwalkers).epsilon(tolerance).margin(tolerance));
   }
 
 }
@@ -389,7 +397,7 @@ TEST_CASE("StructureFactor independent Fourier moments and species cross terms",
       "<parameter name='kpoints'>0 0 0 1 0 0 -1 0 0 9999 -1 2</parameter>"})
   {
     Libxml2Document doc;
-    REQUIRE(doc.parseFromString(std::string("<estimator type='StructureFactor' name='spin_sk' spin_resolved='yes' writerho='yes'>") +
+    REQUIRE(doc.parseFromString(std::string("<estimator type='StructureFactor' name='spin_sk' writerho='yes'>") +
                                parameters + "</estimator>"));
     StructureFactorInput input(doc.getRoot());
     auto estimator = testing::StructureFactorAccess::makeStructureFactorEstimator(input, particles, particles);
@@ -429,30 +437,32 @@ TEST_CASE("StructureFactor independent Fourier moments and species cross terms",
       }
       REQUIRE(estimator.get_walkers_weight() == Approx(4));
       estimator.normalize(0.25);
+      const auto& data = estimator.get_data();
+      REQUIRE(data.size() == 8 * nk);
       for (std::size_t k = 0; k < nk; ++k)
       {
-        CHECK(estimator.getSKElecElec()[k] == Approx(total[k] / 4).margin(1e-10));
-        CHECK(estimator.getRhoKElec()[k] == ComplexApprox((reference[k][0] + reference[k][1]) / 4.0).epsilon(1e-10));
-        for (int pair = 0; pair < 3; ++pair)
-          CHECK(estimator.getSpeciesPairs()(pair, k) == ComplexApprox(pairs[k][pair] / 4.0).epsilon(1e-10));
+        CHECK(data[k] == Approx(pairs[k][0].real() / 4).margin(1e-10));
+        CHECK(data[nk + 2 * k] == Approx(pairs[k][1].real() / 4).margin(1e-10));
+        CHECK(data[nk + 2 * k + 1] == Approx(pairs[k][1].imag() / 4).margin(1e-10));
+        CHECK(data[3 * nk + k] == Approx(pairs[k][2].real() / 4).margin(1e-10));
+        CHECK(data[k] + 2 * data[nk + 2 * k] + data[3 * nk + k] == Approx(total[k] / 4).margin(1e-10));
         for (int species = 0; species < 2; ++species)
-          CHECK(estimator.getSpeciesRho()(species, k) == ComplexApprox(reference[k][species] / 4.0).epsilon(1e-10));
-        const auto reconstructed = estimator.getSpeciesPairs()(0, k).real() +
-                                  2 * estimator.getSpeciesPairs()(1, k).real() +
-                                  estimator.getSpeciesPairs()(2, k).real();
-        CHECK(reconstructed == Approx(estimator.getSKElecElec()[k]).margin(1e-10));
+        {
+          const auto real = (4 + 2 * species) * nk + 2 * k;
+          CHECK(std::complex<double>(data[real], data[real + 1]) ==
+                ComplexApprox(reference[k][species] / 4.0).epsilon(1e-10));
+        }
       }
       auto clone = estimator.spawnCrowdClone();
       CHECK(clone->get_walkers_weight() == 0);
-      auto& cloned = dynamic_cast<StructureFactorEstimator&>(*clone);
-      CHECK(cloned.getSKElecElec()[0] == 0);
-      CHECK(cloned.getSKElecElec().data() != estimator.getSKElecElec().data());
+      CHECK(clone->get_data()[0] == 0);
+      CHECK(clone->get_data().data() != data.data());
       PooledData<double> packet;
       estimator.packData(packet);
       REQUIRE(packet.size() == estimator.getFullDataSize());
       packet.rewind();
-      cloned.unpackData(packet);
-      CHECK(cloned.getSpeciesPairs()(1, 0) == estimator.getSpeciesPairs()(1, 0));
+      clone->unpackData(packet);
+      CHECK(clone->get_data() == data);
     }
     hdf_archive file;
     REQUIRE(file.create("structure_factor_species.h5"));
@@ -463,22 +473,31 @@ TEST_CASE("StructureFactor independent Fourier moments and species cross terms",
     estimator.write(file);
     estimator.write(file);
     CHECK(file.group_path_as_string() == parent);
-    CHECK(file.is_group("spin_sk/kpoints"));
-    testing::checkCustomOutputAppend(estimator, file, {"spin_sk/sfk_e_e", "spin_sk/total", "spin_sk/rhok_e",
-                                                    "spin_sk/species_pair", "spin_sk/species_rho"});
+    CHECK(file.is_dataset("spin_sk/output_metadata/kpoints"));
+    int version = -1;
+    REQUIRE(file.readEntry(version, "spin_sk/output_metadata/schema_version"));
+    CHECK(version == 0);
+    testing::checkCustomOutputAppend(estimator, file, {"spin_sk/species/0/0/value", "spin_sk/species/0/1/value",
+        "spin_sk/species/1/1/value", "spin_sk/rho/species/0/value", "spin_sk/rho/species/1/value"});
+    CHECK_FALSE(file.is_group("spin_sk/sofk"));
     file.pop();
     file.close();
     REQUIRE(file.open("structure_factor_species.h5"));
-    std::vector<double> output;
-    std::array<std::size_t, 4> shape{{3, 3, nk, 2}};
-    REQUIRE_NOTHROW(file.readSlabReshaped(output, shape, "parent/spin_sk/species_pair"));
-    CHECK(output.size() == 3 * 3 * nk * 2);
-    CHECK(output[0] == Approx(pairs[0][0].real() / 4));
-    CHECK(output[3 * nk * 2] == Approx(output[0]));
+    const auto [power_shape, power] = testing::readAppendHistory(file, "parent/spin_sk/species/0/0/value");
+    const auto [pair_shape, cross] = testing::readAppendHistory(file, "parent/spin_sk/species/0/1/value");
+    const auto [rho_shape, rho] = testing::readAppendHistory(file, "parent/spin_sk/rho/species/0/value");
+    CHECK(power_shape == std::vector<int>{3, static_cast<int>(nk)});
+    CHECK(pair_shape == std::vector<int>{3, static_cast<int>(nk), 2});
+    CHECK(rho_shape == pair_shape);
+    CHECK(power[0] == Approx(pairs[0][0].real() / 4));
+    CHECK(power[nk] == Approx(power[0]));
+    CHECK(cross[3] == Approx(pairs[1][1].imag() / 4));
+    CHECK(rho[0] == Approx(reference[0][0].real() / 4));
+    CHECK(rho[2 * nk] == Approx(rho[0]));
   }
 }
 
-TEST_CASE("StructureFactor total only and empty species do not require ion or SK caches", "[estimators][sfgrid][estimator_append]")
+TEST_CASE("StructureFactor optional density and empty species do not require fixed sites or SK caches", "[estimators][sfgrid][estimator_append]")
 {
   if (OHMMS::Controller->rank() != 0) return;
   Lattice lattice;
@@ -492,30 +511,30 @@ TEST_CASE("StructureFactor total only and empty species do not require ion or SK
   particles.create({1, 0});
   particles.R[0] = {0.2, 0.4, 0.6};
   FakeRandom<OHMMS_PRECISION_FULL> rng;
-  for (const auto spin : {"no", "yes"})
   for (const bool write_rho : {false, true})
   {
     Libxml2Document doc;
-    REQUIRE(doc.parseFromString(std::string("<estimator type='StructureFactor' name='optional_sk' spin_resolved='") + spin +
-        "' writerho='" + (write_rho ? "yes" : "no") + "'><parameter name='kpoints'>0 0 0 2 0 0</parameter></estimator>"));
+    REQUIRE(doc.parseFromString(std::string("<estimator type='StructureFactor' name='optional_sk' writerho='") +
+        (write_rho ? "yes" : "no") + "'><parameter name='kpoints'>0 0 0 2 0 0</parameter></estimator>"));
     auto estimator = testing::StructureFactorAccess::makeStructureFactorEstimator(StructureFactorInput(doc.getRoot()), particles, particles);
     OperatorEstBase::MCPWalker walker(1);
     walker.Weight = 1.75;
     estimator.accumulate({walker}, {particles}, {}, {}, rng);
     estimator.normalize(1 / walker.Weight);
-    CHECK(estimator.getSKElecElec()[0] == Approx(1));
-    CHECK(estimator.getSKElecElec()[1] == Approx(1));
-    CHECK(estimator.getRhoKElec().size() == (write_rho ? 2 : 0));
-    if (estimator.getSpeciesPairs().size())
-      CHECK(estimator.getSpeciesPairs()(2, 0) == std::complex<double>(0));
+    const auto& data = estimator.get_data();
+    REQUIRE(data.size() == (write_rho ? 16 : 8));
+    CHECK(data[0] == Approx(1));
+    CHECK(data[1] == Approx(1));
+    CHECK(data[6] == 0);
     hdf_archive file;
     REQUIRE(file.create("structure_factor_optional_append.h5"));
     estimator.registerOperatorEstimator(file);
     estimator.write(file);
-    std::vector<std::string> paths{"optional_sk/sfk_e_e", "optional_sk/total"};
-    if (write_rho) paths.push_back("optional_sk/rhok_e");
-    if (estimator.getSpeciesPairs().size()) paths.push_back("optional_sk/species_pair");
-    if (estimator.getSpeciesRho().size()) paths.push_back("optional_sk/species_rho");
+    std::vector<std::string> paths{"optional_sk/species/0/0/value", "optional_sk/species/0/1/value",
+                                   "optional_sk/species/1/1/value"};
+    CHECK(file.is_group("optional_sk/rho") == write_rho);
+    if (write_rho)
+      paths.insert(paths.end(), {"optional_sk/rho/species/0/value", "optional_sk/rho/species/1/value"});
     testing::checkCustomOutputAppend(estimator, file, paths);
   }
 }
@@ -533,7 +552,7 @@ TEST_CASE("StructureFactor rejects changed lattice or species metadata", "[estim
   particles.create({2, 1});
   different_partition.create({1, 2});
   Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='StructureFactor' spin_resolved='yes'><parameter name='kpoints'>0 0 0 1 0 0</parameter></estimator>"));
+  REQUIRE(doc.parseFromString("<estimator type='StructureFactor'><parameter name='kpoints'>0 0 0 1 0 0</parameter></estimator>"));
   auto estimator = testing::StructureFactorAccess::makeStructureFactorEstimator(StructureFactorInput(doc.getRoot()), particles, particles);
   OperatorEstBase::MCPWalker walker(3);
   FakeRandom<OHMMS_PRECISION_FULL> rng;
@@ -562,12 +581,14 @@ TEST_CASE("StructureFactor independent-grid recurrence versus direct phases", "[
     auto owner = std::make_unique<ParticleSet>(pool.getSimulationCell());
     auto& particles = *owner;
     particles.setName("e");
-    particles.create({np / 2, np - np / 2});
+    particles.create(species ? std::vector<int>{np / 2, np - np / 2} : std::vector<int>{np});
     auto& names = particles.getSpeciesSet();
     names.addSpecies("u");
-    names.addSpecies("d");
+    if (species)
+      names.addSpecies("d");
     const int mass = names.addAttribute("mass");
-    names(mass, 0) = names(mass, 1) = 1;
+    for (int group = 0; group < names.size(); ++group)
+      names(mass, group) = 1;
     particles.resetGroups();
     for (int p = 0; p < np; ++p)
       particles.R[p] = {QMCTraits::RealType(std::fmod(0.137 * (p + 1), 1.0) * 2 * M_PI),
@@ -577,7 +598,7 @@ TEST_CASE("StructureFactor independent-grid recurrence versus direct phases", "[
     pool.addParticleSet(std::move(owner));
     Libxml2Document doc;
     const std::string xml = std::string("<estimator type='StructureFactor' name='structure_benchmark' target='e' ") +
-        "writerho='yes' writeionion='no' spin_resolved='" + (species ? "yes" : "no") + "'>"
+        "writerho='yes' writeionion='no'>"
         "<parameter name='kmax'>" + std::to_string(cutoffs[shape]) + "</parameter>"
         "<parameter name='include_k0'>yes</parameter></estimator>";
     REQUIRE(doc.parseFromString(xml));

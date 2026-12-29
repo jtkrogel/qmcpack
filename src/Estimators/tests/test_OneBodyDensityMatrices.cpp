@@ -267,7 +267,7 @@ public:
             {
               const auto value = std::conj(at_sample[b]) * Measurement(ratio) *
                   at_particle[c] * basis.norms[b] * basis.norms[c] * weight * obdm.samples_weights_[m];
-              const size_t offset = (obdm.input_.separateSpinChannels() ? obdm.data_offsets_[s] : 0) +
+              const size_t offset = (obdm.input_.separateSpeciesChannels() ? obdm.data_offsets_[s] : 0) +
                   (b * size + c) * (obdm.complex_output_ ? 2 : 1);
               result[offset] += std::real(value);
               if (obdm.complex_output_)
@@ -302,8 +302,8 @@ public:
     Data up_data;
     Data dn_data;
 
-    hdf_path up_path = {"OneBodyDensityMatrices/number_matrix/u/value"};
-    hdf_path dn_path = {"OneBodyDensityMatrices/number_matrix/d/value"};
+    hdf_path up_path = {"OneBodyDensityMatrices/species/0/value"};
+    hdf_path dn_path = {"OneBodyDensityMatrices/species/1/value"};
 
     size_t nb          = obdm.basis_size_;
     size_t down_offset = 0;

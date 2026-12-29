@@ -93,7 +93,7 @@ public:
    *
    * Replace reportHeader and reset functon.
    */
-  void startDriverRun(const std::string& root_name, bool append = false);
+  void startDriverRun(const std::string& root_name, bool append = false, std::string_view method = {});
 
   /** Stop the manager at the end of a driver run().
    * Flush/close files.
@@ -219,12 +219,15 @@ private:
    *  Note that OperatorEstimator owns its own observable_helpers
    */
   void writeOperatorEstimators();
+  void writeQMCMethod(std::size_t index);
   /** OperatorEstimators need to be zeroed out after the block is finished.
    */
   void zeroOperatorEstimators();
 
   ///number of records in a block
   int RecordCount;
+  std::string qmc_method_;
+  std::vector<int> qmc_sections_;
   ///index for the block weight PropertyCache(weightInd)
   int weightInd;
   ///index for the block cpu PropertyCache(cpuInd)

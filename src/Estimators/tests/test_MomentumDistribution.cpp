@@ -156,7 +156,7 @@ TEST_CASE("MomentumDistribution::MomentumDistribution", "[estimators]")
 {
   // clang-format: off
   const char* xml = R"(
-<estimator type="MomentumDistribution" spin_resolved="no" name="nofk" samples="5" kmax="3"/>
+<estimator type="MomentumDistribution" name="nofk" samples="5" kmax="3"/>
 )";
   // clang-format: on
 
@@ -201,7 +201,7 @@ TEST_CASE("MomentumDistribution::accumulate", "[estimators]")
 
   // clang-format: off
   const char* xml = R"(
-<estimator type="MomentumDistribution" spin_resolved="no" name="nofk" samples="5" kmax="3"/>
+<estimator type="MomentumDistribution" name="nofk" samples="5" kmax="3"/>
 )";
   // clang-format: on
 
@@ -308,7 +308,7 @@ TEST_CASE("MomentumDistribution::spawnCrowdClone", "[estimators]")
 {
   // clang-format: off
   const char* xml = R"(
-<estimator type="MomentumDistribution" spin_resolved="no" name="nofk" samples="5" kmax="3"/>
+<estimator type="MomentumDistribution" name="nofk" samples="5" kmax="3"/>
 )";
   // clang-format: on
 
@@ -456,7 +456,7 @@ TEST_CASE("MomentumDistribution Fourier occupations and species reconstruction",
     auto* spy = product.get();
     psi.addComponent(std::move(product));
     Libxml2Document doc;
-    REQUIRE(doc.parseFromString("<estimator type='MomentumDistribution' name='mom' samples='512' kmax='3.1' spin_resolved='yes'/>"));
+    REQUIRE(doc.parseFromString("<estimator type='MomentumDistribution' name='mom' samples='512' kmax='3.1'/>"));
     MomentumDistribution estimator(MomentumDistributionInput(doc.getRoot()), particles);
     testing::MomentumDistributionTests::kernel(estimator, blas);
     auto clone = estimator.spawnCrowdClone();
@@ -489,7 +489,6 @@ TEST_CASE("MomentumDistribution Fourier occupations and species reconstruction",
       for (size_t k = 0; k < nk; ++k)
       {
         const auto n = estimator.getGrid().integers[k];
-        double total = 0;
         for (size_t s = 0; s < populations.size(); ++s)
         {
           double expected = 0;
@@ -502,10 +501,8 @@ TEST_CASE("MomentumDistribution Fourier occupations and species reconstruction",
                 (std::abs(n[0]) == 1 ? 0.5 * populations[s] : 0);
 #endif
           }
-          CHECK(values[(s + 1) * nk + k] == Approx(expected).margin(tolerance));
-          total += expected;
+          CHECK(values[s * nk + k] == Approx(expected).margin(tolerance));
         }
-        CHECK(values[k] == Approx(total).margin(tolerance));
       }
       estimator.write(file);
       auto fresh = estimator.spawnCrowdClone();
@@ -527,7 +524,7 @@ TEST_CASE("MomentumDistribution Fourier occupations and species reconstruction",
     REQUIRE(file.open("momentum_analytic_second.h5"));
     output.clear();
     shape = {{1, nk}};
-    REQUIRE_NOTHROW(file.readSlabReshaped(output, shape, "mom/value"));
+    REQUIRE_NOTHROW(file.readSlabReshaped(output, shape, "mom/species/0/value"));
     CHECK(output.size() == nk);
   }
 }
@@ -926,7 +923,7 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
     particles.rejectMove(p);
   }
   Libxml2Document input;
-  REQUIRE(input.parseFromString("<estimator type='MomentumDistribution' name='phase' samples='512' kmax='3.2' spin_resolved='yes'/>"));
+  REQUIRE(input.parseFromString("<estimator type='MomentumDistribution' name='phase' samples='512' kmax='3.2'/>"));
   std::vector<double> reference;
   for (bool translated_walker : {false, true})
   {
@@ -937,13 +934,9 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
       psi.evaluateLog(particles);
       std::cout << "PRODUCTION_ESTIMATOR_TRANSLATION," << family << ",shift," << shift << '\n';
     }
-    for (bool resolved : {false, true})
       for (bool blas : {false, true})
         for (bool direct_phases : {false, true})
         {
-          if (particles.isSpinor() && resolved) continue;
-          if (particles.isSpinor()) xmlUnsetProp(input.getRoot(), BAD_CAST "spin_resolved");
-          else xmlSetProp(input.getRoot(), BAD_CAST "spin_resolved", BAD_CAST (resolved ? "yes" : "no"));
           MomentumDistribution md(MomentumDistributionInput(input.getRoot()), particles);
           testing::MomentumDistributionTests::kernel(md, blas);
           if (direct_phases) testing::MomentumDistributionTests::directPhases(md);
@@ -951,7 +944,7 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
           walker.Weight = 1;
           MomentumQuadrature rng;
           md.accumulate({walker}, {particles}, {psi}, {}, rng);
-          if (reference.empty()) reference.assign(md.get_data().begin(), md.get_data().begin() + md.kPoints.size());
+          if (reference.empty()) reference = md.get_data();
           else
             for (size_t k = 0; k < reference.size(); ++k)
               CHECK(md.get_data()[k] == Approx(reference[k]).margin(tolerance));
@@ -977,11 +970,9 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
               const double expected = filled ? (shell_occupied ? particles.groups() : 0.) :
                   (paired ? ((zero || negative_half) ? particles.groups() : 0.) :
                    (half_cell ? ((zero || negative_half) ? 0.5*np : 0.) : expected_single));
-              CHECK(md.get_data()[k] == Approx(expected).margin(tolerance));
-              if (resolved)
-                for (int species = 0; species < particles.groups(); ++species)
-                  CHECK(md.get_data()[(species + 1) * md.kPoints.size() + k] ==
-                        Approx(expected / particles.groups()).margin(tolerance));
+              for (int species = 0; species < particles.groups(); ++species)
+                CHECK(md.get_data()[species * md.kPoints.size() + k] ==
+                      Approx(expected / particles.groups()).margin(tolerance));
             }
         }
   }

@@ -7,6 +7,7 @@
 #define QMCPLUSPLUS_ONE_BODY_DENSITY_MATRIX_MANIFEST_H
 
 #include "OneBodyDensityMatrixBasis.h"
+#include "InputSection.h"
 #include "OhmmsPETE/OhmmsMatrix.h"
 #include "hdf/hdf_archive.h"
 #include <filesystem>
@@ -14,6 +15,60 @@
 
 namespace qmcplusplus::obdm
 {
+/** File-local ordinal of each source, independent of selection and block order.
+ * ES-HDF stores orbitals by k-point, spin, then band. A Gaussian coefficient
+ * array keeps its native row number. The manifest identifies the file and
+ * dataset for both. Record -1 if the ordinal cannot be established.
+ */
+class OrbitalFileOrder
+{
+public:
+  std::int64_t operator()(const OrbitalProvenance::Source& source)
+  {
+    if (source.file.empty())
+      return -1;
+    if (source.format != "eshdf_plane_wave")
+      return source.row;
+
+    auto [entry, inserted] = eshdf_.try_emplace(source.file);
+    if (inserted)
+      entry->second = readESHDF(source.file);
+    const auto& offsets = entry->second;
+    if (source.kpoint < 0 || source.kpoint >= offsets.size() ||
+        source.spin < 0 || source.spin >= offsets[source.kpoint].size() || source.band < 0)
+      return -1;
+    const auto& range = offsets[source.kpoint][source.spin];
+    return source.band < range.second ? range.first + source.band : -1;
+  }
+
+private:
+  using BandOffsets = std::vector<std::vector<std::pair<std::int64_t, int>>>;
+
+  static BandOffsets readESHDF(const std::string& path)
+  {
+    hdf_archive file;
+    int twists = 0, spins = 0;
+    if (!file.open(path, H5F_ACC_RDONLY) || !file.readEntry(twists, "/electrons/number_of_kpoints") ||
+        !file.readEntry(spins, "/electrons/number_of_spins") || twists <= 0 || spins <= 0)
+      return {};
+    BandOffsets offsets(twists);
+    std::int64_t start = 0;
+    for (int k = 0; k < twists; ++k)
+      for (int spin = 0; spin < spins; ++spin)
+      {
+        const auto group = "/electrons/kpoint_" + std::to_string(k) + "/spin_" + std::to_string(spin);
+        int count = 0;
+        if (!file.readEntry(count, group + "/number_of_states") || count < 0)
+          return {};
+        offsets[k].emplace_back(start, count);
+        start += count;
+      }
+    return offsets;
+  }
+
+  std::unordered_map<std::string, BandOffsets> eshdf_;
+};
+
 inline void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& info)
 {
   std::vector<std::string> sposets, domains, derivations;
@@ -125,7 +180,7 @@ inline void writeManifestSources(hdf_archive& file, const OrbitalProvenance& inf
     if (!source.imaginary_dataset.empty())
     {
       file.write(source.imaginary_dataset, "imaginary_dataset");
-      file.write(source.real_projection, "real_projection");
+      writeInputBoolean(file, "real_projection", source.real_projection);
     }
     if (source.gaussian_basis)
     {
@@ -139,7 +194,7 @@ inline void writeManifestSources(hdf_archive& file, const OrbitalProvenance& inf
     file.write(source.spin, "spin");
     file.write(source.kpoint, "kpoint_index");
     file.write(source.band, "band_index");
-    file.write(source.conjugated, "conjugated");
+    writeInputBoolean(file, "conjugated", source.conjugated);
     if (!source.phase_convention.empty())
       file.write(source.phase_convention, "phase_convention");
     if (!source.representation.empty())
@@ -229,7 +284,7 @@ void writeBasisManifest(hdf_archive& file, const BasisConstruction& construction
   file.push("transformation", true);
   file.write(offsets, "row_offsets");
   file.write(indices, "contributor_indices");
-  file.write(normalization_known, "normalized_contributors_available");
+  writeInputBoolean(file, "normalized_contributors_available", normalization_known);
   const auto write_coefficients = [&](const auto& coefficients, const std::string& name) {
     Matrix<double> packed(coefficients.size(), 2);
     for (std::size_t i = 0; i < coefficients.size(); ++i)

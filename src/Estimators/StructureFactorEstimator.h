@@ -18,8 +18,7 @@ namespace qmcplusplus
 namespace testing { class StructureFactorAccess; }
 
 /** Weighted Fourier moments with the positive exp(i G.r) convention.
- * sfk_e_e is the legacy raw <|rho_total|^2>; species_pair contains the upper
- * triangle <conj(rho_a) rho_b>, including cross-species correlations.
+ * The payload stores the independent species pairs, then optional species means.
  */
 class StructureFactorEstimator : public OperatorEstBase
 {
@@ -36,25 +35,14 @@ public:
   void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
                   const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecReal>& rng) override;
-  void normalize(Real inverse_weight) override;
   void startBlock(int) override {}
   UPtr<OperatorEstBase> spawnCrowdClone() const override;
-  void packData(PooledData<Real>& buffer) const override;
-  void unpackData(PooledData<Real>& buffer) override;
-  std::size_t getFullDataSize() const override;
   void registerOperatorEstimator(hdf_archive& file) override;
-  void write(hdf_archive& file) override;
-  void resumeOutput(hdf_archive& file) override;
-  void collect(const RefVector<OperatorEstBase>& estimators) override;
   void zero() override;
 
   std::size_t getNumKPoints() const { return grid_->cartesian.size(); }
   const auto& getKLists() const { return elns_.getSimulationCell().getKLists(); }
   const EstimatorKSpaceGrid& getGrid() const { return *grid_; }
-  const Vector<Real>& getSKElecElec() const { return sfk_e_e_; }
-  const Vector<Complex>& getRhoKElec() const { return rhok_e_; }
-  const Matrix<Complex>& getSpeciesPairs() const { return species_pairs_; }
-  const Matrix<Complex>& getSpeciesRho() const { return species_rho_; }
 
 private:
   StructureFactorEstimator(const StructureFactorInput& input, const ParticleSet& ions,
@@ -62,7 +50,7 @@ private:
   static const ParticleSet& getParticleSet(const PSPool& pool, const std::string& name);
   void allocate();
   void configurePhaseTables();
-  void computeRho(const ParticleSet& particles, Matrix<Complex>& rho, bool split_species);
+  void computeRho(const ParticleSet& particles, Matrix<Complex>& rho, bool allow_cache = true);
   bool cacheMatches(const ParticleSet& particles) const;
 
   StructureFactorInput input_;
@@ -76,14 +64,8 @@ private:
   std::unique_ptr<PhaseFactors1D<3, 64, Real>> phases_;
   VectorSoaContainer<Real, 3> position_tile_;
   Matrix<Complex> rho_scratch_;
-  Vector<Real> sfk_e_e_;
-  Vector<Complex> rhok_e_;
-  Matrix<Complex> species_pairs_;
-  Matrix<Complex> species_rho_;
   std::vector<TinyVector<int, 2>> pair_indices_;
   std::vector<int> populations_;
-  Vector<Real> normalized_total_;
-  std::array<std::size_t, 5> append_positions_{};
 
   friend class testing::StructureFactorAccess;
 };

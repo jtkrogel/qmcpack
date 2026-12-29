@@ -1442,7 +1442,7 @@ import os
 import sys
 from optparse import OptionParser
 
-from numpy import loadtxt, longdouble, sqrt, zeros
+from numpy import allclose, loadtxt, longdouble, sqrt, zeros
 
 can_plot = False
 try:
@@ -2093,6 +2093,12 @@ def read_command_line():
             help="Full sum of data takes on a fixed, non-stochastic value.  In this case, when checking against reference data, check that each block satisfies the fixed sum condition.  This is appropriate, e.g. for the electron density where the full sum of each block must equal the number of electrons.  Typically the appropriate value is inferred automatically and applied by default (in other cases default=%default).",
         )
         parser.add_option(
+            "--conservation",
+            action="store_true",
+            default=False,
+            help="Check versioned EnergyDensity particle and energy sums against runtime output.",
+        )
+        parser.add_option(
             "-m",
             "--make_ref",
             "--make_reference",
@@ -2185,12 +2191,18 @@ def read_command_line():
             )
         # end if
 
-        if options.npartial_sums == "none":
+        if options.conservation:
+            if options.quantity != "energydensity":
+                exit_fail("--conservation requires energydensity")
+            options.npartial_sums = 1
+        elif options.npartial_sums == "none":
             exit_fail("-c option is required")
         # end if
         options.npartial_sums = int(options.npartial_sums)
 
-        if options.reference_file != "none":
+        if options.conservation:
+            options.make_reference = False
+        elif options.reference_file != "none":
             if not os.path.exists(options.reference_file):
                 exit_fail(
                     f"reference file does not exist\nreference file provided: {options.reference_file}"
@@ -2253,6 +2265,70 @@ def read_command_line():
 # end def read_command_line
 
 
+def metadata_scalar(field):
+    value = array(field).item()
+    return value.decode() if isinstance(value, bytes) else value
+
+
+def versioned_observable(qstat, options):
+    """Map version-zero measurements to the existing reference quantities."""
+    metadata = qstat.output_metadata
+    if metadata_scalar(metadata.schema_version) != 0:
+        exit_fail("unsupported estimator schema version")
+    quantity = options.quantity
+    if quantity in ("spindensity", "1rdm", "obdm"):
+        if quantity in ("1rdm", "obdm") and "sum" in metadata:
+            channels = [("sum", metadata["sum"], qstat["sum"])]
+        else:
+            channels = []
+            for key, species in metadata.species.items():
+                if key not in qstat.species:
+                    continue
+                label = metadata_scalar(species.name)
+                label = {"up": "u", "down": "d"}.get(label, label)
+                channels.append((label, species, qstat.species[key]))
+        result = obj()
+        for name, species, measured in channels:
+            if "value" in measured:
+                result[name] = array(measured.value)
+            else:
+                # Reconstruct zero cross-sector entries for legacy dense reference sums.
+                size = len(species.basis_factors)
+                count = metadata_scalar(species.block_count)
+                first = array(measured.block_0.value)
+                blocks = zeros((len(first), size, size) + first.shape[3:])
+                for index in range(count):
+                    block = f"block_{index}"
+                    axes = array(species[block].matrix_axis_indices, dtype=int)
+                    blocks[:, axes[:, None], axes, ...] = array(measured[block].value)
+                result[name] = blocks
+        return result
+    if quantity == "momentum":
+        histories = [array(channel.value) for channel in qstat.species.values()]
+        return obj(tot=array(histories).sum(axis=0))
+    if quantity == "sh_coeff":
+        return obj(coeff=array(qstat.value))
+    if quantity == "energydensity":
+        voxels = array([channel.value for channel in qstat.species.values()]).sum(axis=0)
+        if options.conservation:
+            outside = array([channel.value for channel in qstat.outside.species.values()]).sum(axis=0)
+            combined = voxels.sum(axis=1) + outside
+            options.population = sum(metadata_scalar(channel.population) for channel in metadata.species.values())
+            if "fixed_species" in qstat:
+                combined[:, 2] += array([array(channel.value).sum(axis=1) for channel in qstat.fixed_species.values()]).sum(axis=0)
+            return obj(W=combined[:, 0, None], T=combined[:, 1, None], V=combined[:, 2, None])
+        if "fixed_species" in qstat:
+            # Older Cartesian reference data binned the fixed particle contributions.
+            for key, channel in qstat.fixed_species.items():
+                indices = metadata.fixed_species[key].grid_indices
+                for site, index in enumerate(indices):
+                    if index >= 0:
+                        voxels[:, index, 0] += 1
+                        voxels[:, index, 2] += channel.value[:, site]
+        return obj(W=voxels[..., 0], T=voxels[..., 1], V=voxels[..., 2])
+    exit_fail(f"unsupported versioned observable for {quantity}")
+
+
 def process_stat_file(options):
     vlog("processing stat.h5 file")
 
@@ -2312,36 +2388,36 @@ def process_stat_file(options):
         vlog(f"search paths:\n{str(qpaths).rstrip()}", n=2)
         qdata = obj()
         dfull = None
+        metadata = qstat.output_metadata if "output_metadata" in qstat else qstat
         direct_density = (
             options.quantity in ("1rdm", "obdm")
-            and "matrix_convention" in qstat
-            and array(qstat.matrix_convention).reshape(-1).tolist() in ([b"direct"], ["direct"])
+            and "matrix_convention" in metadata
+            and metadata_scalar(metadata.matrix_convention) == "direct"
         )
+        if "output_metadata" in qstat:
+            qstat._remove_hidden()
+            qdata = versioned_observable(qstat, options)
+            qpaths = obj(**{key: "" for key in qdata.keys()})
+        elif options.conservation:
+            exit_fail("--conservation requires versioned EnergyDensity output")
         for dname, dpath in qpaths.items():
-            packed = isinstance(dpath, tuple)
-            if packed:
-                dpath, dindex, dcount = dpath
-            # end if
-            if not qstat.path_exists(dpath):
-                exit_fail(
-                    f"{options.quantity} data not found in file {output_files.stat}\npath searched: {dpath}"
-                )
-            # end if
-            if not packed:
-                d = array(qstat.get_path(dpath), dtype=float)
-                if direct_density:
-                    # The established partial-sum reference files use the adjoint convention.
-                    d = d.swapaxes(1, 2).copy()
-                    if d.ndim == 4:
-                        d[..., 1] *= -1
-            else:
+            if dname in qdata:
+                d = array(qdata[dname], dtype=float)
+            elif isinstance(dpath, tuple):
+                path, index, count = dpath
                 if dfull is None:
-                    dfull = array(qstat.get_path(dpath), dtype=float)
-                    dfull.shape = dfull.shape[0], dfull.shape[1] // dcount, dcount
-                # end if
-                d = dfull[:, :, dindex]
-                d.shape = dfull.shape[0], dfull.shape[1]
-            # end if
+                    dfull = array(qstat.get_path(path), dtype=float)
+                    dfull = dfull.reshape(len(dfull), -1, count)
+                d = dfull[:, :, index]
+            else:
+                if not qstat.path_exists(dpath):
+                    exit_fail(f"{options.quantity} data not found in {output_files.stat}: {dpath}")
+                d = array(qstat.get_path(dpath), dtype=float)
+            if direct_density:
+                # The established partial-sum reference files use the adjoint convention.
+                d = d.swapaxes(1, 2).copy()
+                if d.ndim == 4:
+                    d[..., 1] *= -1
             qdata[dname] = d
             vlog(f"{dname} data found with shape {d.shape}", n=2)
             if len(d.shape) > 2:
@@ -2888,6 +2964,20 @@ def check_values_abs_err(options, values):
 # end def check_values_abs_err
 
 
+def check_energy_conservation(options, values):
+    eq = options.equilibration
+    scalar = load_scalar_file(options, "scalar").data
+    checks = {
+        "dynamic population": (values.W.data.full_sum[eq:], options.population),
+        "kinetic": (values.T.data.full_sum[eq:], scalar.Kinetic[eq:]),
+        "potential": (values.V.data.full_sum[eq:], scalar.LocalPotential[eq:]),
+    }
+    for label, (actual, reference) in checks.items():
+        if (not len(actual) or not allclose(actual, reference, rtol=2e-7, atol=1e-8)):
+            exit_fail(f"EnergyDensity {label} history disagrees with its reference")
+    exit_pass("EnergyDensity conserves dynamic population, kinetic energy and potential energy")
+
+
 # Main execution
 if __name__ == "__main__":
     # Read and interpret command line options.
@@ -2895,6 +2985,8 @@ if __name__ == "__main__":
 
     # Compute means of desired quantities from a stat.h5 file.
     values = process_stat_file(options)
+    if options.conservation:
+        check_energy_conservation(options, values)
 
     if options.make_reference:
         # Make reference files to create tests from.

@@ -23,6 +23,7 @@
 #include "QMCWaveFunctions/OrbitalSetTraits.h"
 #include "type_traits/DataLocality.h"
 #include <cstdint>
+#include <optional>
 #include "hdf/hdf_archive.h"
 #include <bitset>
 #include "InputSection.h"
@@ -127,6 +128,26 @@ public:
 
   bool hasParticleContext() const { return particle_context_known_; }
   void setParticleContext(bool spinor) { particle_context_known_ = true; particle_is_spinor_ = spinor; }
+  void setOutputParticles(const ParticleSet& particles)
+  {
+    if (!output_particles_)
+      output_particles_ = &particles;
+    if (!hasParticleContext())
+      setParticleContext(particles.isSpinor());
+  }
+
+  void setOutputTiling(const Tensor<int, 3>& matrix, const Tensor<Real, 3>& primitive_cell)
+  {
+    output_tile_matrix_ = matrix;
+    output_primitive_cell_ = primitive_cell;
+  }
+
+  void setOutputNames(std::string wavefunction, std::string hamiltonian)
+  {
+    output_wavefunction_ = std::move(wavefunction);
+    output_hamiltonian_ = std::move(hamiltonian);
+  }
+
   void writeParticleContext(hdf_archive& file) const
   {
     file.push("_context", true);
@@ -244,6 +265,75 @@ public:
   DataLocality get_data_locality() const { return data_locality_; }
 
 protected:
+  /// Register the instance identity and typed XML settings with the parent group open.
+  template<class INPUT>
+  void writeVersionedMetadata(hdf_archive& file,
+                              const INPUT& input,
+                              int schema_version,
+                              const std::string& representation) const
+  {
+    validateOutputIdentity(file, schema_version);
+    const bool continuing = file.is_group(my_name_);
+    if (continuing)
+    {
+      validateHistoryLayout(file);
+      if (output_particles_)
+        validateSpeciesMetadata(file, *output_particles_);
+    }
+    file.push(my_name_, true);
+    if (!continuing)
+    {
+      file.push("input", true);
+      input.writeHDF(file, false);
+      file.pop();
+    }
+
+    file.push("output_metadata", true);
+    file.write(my_type_, "type");
+    file.write(my_name_, "name");
+    file.write(schema_version, "schema_version");
+    file.write(representation, "representation");
+    if (!output_wavefunction_.empty())
+      file.write(output_wavefunction_, "wavefunction");
+    if (!output_hamiltonian_.empty())
+      file.write(output_hamiltonian_, "hamiltonian");
+    writeParticleContext(file);
+    if (output_particles_)
+    {
+      writeMeasurementCell(file, *output_particles_);
+      writeSpeciesMetadata(file, *output_particles_);
+    }
+    if (output_tile_matrix_)
+    {
+      file.write(*output_tile_matrix_, "tile_matrix");
+      file.write(output_primitive_cell_, "primitive_cell");
+      file.write(std::string("Bohr"), "primitive_cell_units");
+      file.write(std::string("simulation_cell=tile_matrix*primitive_cell"), "tile_matrix_convention");
+    }
+    file.pop();
+    file.pop();
+  }
+
+  /// With output_metadata open, write resolved context for the measured set.
+  static void writeMeasurementCell(hdf_archive& file, const ParticleSet& particles);
+
+  /// Store ordered and independently identified dynamic or fixed species metadata.
+  static void writeSpeciesMetadata(hdf_archive& file, const ParticleSet& particles, bool fixed = false);
+
+  static void writeSpeciesProperties(hdf_archive& file, const SpeciesSet& species, int group, int population);
+  void validateOutputIdentity(hdf_archive& file, int schema_version) const;
+  void validateHistoryLayout(hdf_archive& file) const;
+  void validateSpeciesMetadata(hdf_archive& file, const ParticleSet& particles, bool fixed = false) const;
+
+  template<class T>
+  void requireOutputField(hdf_archive& file, const std::string& field, const T& expected) const
+  {
+    T existing{};
+    if (!file.readEntry(existing, my_name_ + "/output_metadata/" + field) || !(existing == expected))
+      throw std::runtime_error(my_type_ + " " + my_name_ + ": changed output field " + field +
+                               " on continuation; use a new output series");
+  }
+
   /** Validate the whole local batch before any block sums or RNG state change.
    * Batched VMC/DMC weights are finite and nonnegative; individual zeros are valid.
    * Runtime faults can be rank-local and must not enter a communicator barrier.
@@ -277,6 +367,11 @@ protected:
   ///name of this object -- only used for debugging and h5 output
   std::string my_name_;
   std::string my_type_;
+  const ParticleSet* output_particles_ = nullptr;
+  std::optional<Tensor<int, 3>> output_tile_matrix_;
+  Tensor<Real, 3> output_primitive_cell_;
+  std::string output_wavefunction_;
+  std::string output_hamiltonian_;
   bool particle_context_known_ = false;
   bool particle_is_spinor_ = false;
 

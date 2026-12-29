@@ -15,18 +15,15 @@ SpinDensityNew::SpinDensityNew(SpinDensityInput&& input, const ParticleSet& part
 {
   if (particles.isSpinor())
     throw UniformCommunicateError("SpinDensity: spinor wavefunctions are unsupported");
+  setOutputParticles(particles);
 }
 
 SpinDensityNew::SpinDensityNew(SpinDensityInput&& input, const Lattice& simulation,
                                const SpeciesSet& species, DataLocality locality)
     : OperatorEstBase(locality, input.get_name(), std::string(SpinDensityInput::type_tag)),
       input_(std::move(input)), species_(species), species_size_(getSpeciesSize(species)), grid_(input_, simulation),
-      full_data_size_(input_.get_spin_resolved() ? checkedDataSize(species, grid_) + grid_.parameters().npoints : grid_.parameters().npoints), sparse_limit_(full_data_size_ * sizeof(Real) / sizeof(Entry))
+      full_data_size_(checkedDataSize(species, grid_)), sparse_limit_(full_data_size_ * sizeof(Real) / sizeof(Entry))
 {
-  if (full_data_size_ > static_cast<std::size_t>(std::numeric_limits<int>::max()))
-    throw UniformCommunicateError("SpinDensity: total and species data exceed supported output size");
-  if (input_.get_spin_resolved() && std::find(species_.speciesName.begin(), species_.speciesName.end(), "total") != species_.speciesName.end())
-    throw UniformCommunicateError("SpinDensity: species name total conflicts with the total output channel");
   if (input_.get_save_memory() && locality == DataLocality::crowd)
     data_locality_ = DataLocality::rank;
   if (data_locality_ != DataLocality::queue)
@@ -119,11 +116,7 @@ void SpinDensityNew::accumulate(const RefVector<MCPWalker>& walkers, const RefVe
     for (int species = 0; species < species_size_.size(); ++species)
       for (int i = 0; i < species_size_[species]; ++i, ++particle)
         if (const auto point = grid_.index(RectilinearGrid::Position(particles.R[particle]), bounds))
-        {
-          if (input_.get_spin_resolved())
-            accumulateToData(species * voxels + *point, weight);
-          accumulateToData((input_.get_spin_resolved() ? species_size_.size() * voxels : 0) + *point, weight);
-        }
+          accumulateToData(species * voxels + *point, weight);
   }
 }
 void SpinDensityNew::accumulateToData(std::size_t point, FullPrecRealType weight)
@@ -183,33 +176,41 @@ void SpinDensityNew::zero()
 }
 void SpinDensityNew::registerOperatorEstimator(hdf_archive& file)
 {
-  h5desc_.clear();
+  // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
+  constexpr int schema_version = 0;
+  validateOutputIdentity(file, schema_version);
   const auto& parameters = grid_.parameters();
-  file.push(my_name_, true);
-  writeMetadata(file, input_);
-  auto spin_treatment = input_.get_spin_treatment();
-  file.write(spin_treatment, "spin_treatment");
-  auto lattice = grid_.lattice();
-  auto corner = grid_.corner();
-  auto dimensions = parameters.grid;
-  std::string units = "weighted mean particle count per voxel; sum over voxels gives occupancy";
-  file.write(lattice.R, "cell");
-  file.write(corner, "corner");
-  file.write(dimensions, "grid");
-  file.write(units, "normalization");
-  std::string frame = grid_.hasCustomCell() && !grid_.isFolded() ? "fixed Cartesian" : "simulation reduced coordinates";
-  std::string geometry_role = "cell and corner are the reference geometry at file registration; reduced-coordinate grids co-move with later simulation-cell changes";
-  file.write(frame, "coordinate_frame");
-  file.write(geometry_role, "geometry_role");
-  file.write(species_size_, "species_populations");
-  file.pop();
-  for (int species = 0; species < (input_.get_spin_resolved() ? species_.size() : 0); ++species)
+  if (file.is_group(my_name_))
   {
-    h5desc_.emplace_back(hdf_path(my_name_) / species_.getSpeciesName(species));
+    requireOutputField(file, "grid", parameters.grid);
+    requireOutputField(file, "cell", grid_.lattice().R);
+    requireOutputField(file, "corner", grid_.corner());
+    requireOutputField(file, "boundary_conditions", grid_.boundaryConditions());
+  }
+
+  h5desc_.clear();
+  for (int species = 0; species < species_.size(); ++species)
+  {
+    h5desc_.emplace_back(hdf_path(my_name_) / "species" / std::to_string(species));
     h5desc_.back().set_dimensions({static_cast<int>(parameters.npoints)}, species * parameters.npoints);
   }
-  h5desc_.emplace_back(hdf_path(my_name_) / "total");
-  h5desc_.back().set_dimensions({static_cast<int>(parameters.npoints)},
-                              input_.get_spin_resolved() ? species_.size() * parameters.npoints : 0);
+  writeVersionedMetadata(file, input_, schema_version, "cartesian_histogram");
+  file.push(hdf_path(my_name_) / "output_metadata");
+  grid_.writeMetadata(file);
+  if (!output_particles_)
+  {
+    file.push("species", true);
+    for (int species = 0; species < species_.size(); ++species)
+    {
+      file.push(std::to_string(species), true);
+      writeSpeciesProperties(file, species_, species, species_size_[species]);
+      file.pop();
+    }
+    file.pop();
+  }
+  file.write(std::string("1"), "value_units");
+  file.write(std::string("1/Bohr^3"), "density_units");
+  file.write(std::string("voxel_integral"), "normalization");
+  file.pop();
 }
 } // namespace qmcplusplus

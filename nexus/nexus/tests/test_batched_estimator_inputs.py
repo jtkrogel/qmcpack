@@ -8,7 +8,7 @@ import pytest
 
 from ..qmcpack_input import (
     QIobj, onebodydensitymatrices, density_matrix_basis, momentumdistribution,
-    structurefactor, energydensity, measurement_grid, magnetizationdensity, generate_estimators_batched,
+    structurefactor, energydensity, magnetizationdensity, generate_estimators_batched,
     momentum, wavefunction, bspline_builder, sposet, make_collection,
 )
 from ..xmlreader import XMLreader
@@ -22,15 +22,12 @@ def parse(cls, text):
 
 def native_cases():
     return dict(
-        structure=structurefactor(type='StructureFactor',name='sf',target='e',spin_resolved=True,writerho=True,
+        structure=structurefactor(type='StructureFactor',name='sf',target='e',writerho=True,
                                   kpoints=np.array([[3,-1,0],[0,0,0],[2,1,-2]],dtype=int)),
         energy_top=energydensity(type='EnergyDensity',name='ed',grid=[4,3,2],cell=np.eye(3),corner=[0,0,0]),
-        energy_multi=energydensity(type='EnergyDensity',name='ed_multi',measurement_grids=[
-            measurement_grid(name='left',grid=[2,2,2],cell=np.diag([0.5,1,1]),corner=[0,0,0]),
-            measurement_grid(name='right',dr=[0.1,0.2,0.3],cell=np.diag([0.5,1,1]),corner=[0.5,0,0])]),
         magnetization=magnetizationdensity(type='MagnetizationDensity',name='mag',grid=[2,2,2],cell=np.eye(3),
                                           corner=[0,0,0],integrator='montecarlo',samples=8),
-        momentum=momentumdistribution(type='MomentumDistribution',name='nk',samples=8,kmax=2.5,spin_resolved=True),
+        momentum=momentumdistribution(type='MomentumDistribution',name='nk',samples=8,kmax=2.5),
         rdm_shared=onebodydensitymatrices(type='OneBodyDensityMatrices',name='shared',basis=['spo_up','spo_virtual'],
                                         integrator='density',samples=65,warmup=0,use_drift=True),
         rdm_species=onebodydensitymatrices(type='OneBodyDensityMatrices',name='separate',species_bases=[
@@ -84,15 +81,13 @@ def test_density_basis_conflicts_are_errors():
 def test_attribute_parameter_forms_are_canonical():
     est = parse(momentumdistribution,"<estimator type='MomentumDistribution' name='nk'>"
                 "<parameter name='samples'>8</parameter><parameter name='kmax'>2.5</parameter>"
-                "<parameter name='spin_resolved'>yes</parameter></estimator>")
+                "</estimator>")
     root = ET.fromstring(est.write())
     assert root.get('samples')=='8'
-    assert root.get('spin_resolved')=='yes'
     assert not root.findall('parameter')
     est = parse(structurefactor,"<estimator type='StructureFactor' name='sf'>"
-                "<parameter name='spin_resolved'>yes</parameter><parameter name='kmax'>2.5</parameter></estimator>")
+                "<parameter name='kmax'>2.5</parameter></estimator>")
     root = ET.fromstring(est.write())
-    assert root.get('spin_resolved')=='yes'
     assert root.find("parameter[@name='kmax']") is not None
     with pytest.raises(ValueError,match='Duplicate'):
         parse(momentumdistribution,"<estimator type='MomentumDistribution' samples='4'>"

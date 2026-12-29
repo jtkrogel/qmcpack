@@ -392,6 +392,11 @@ class XsfFile(StandardFile):
         self.filetype = 'xsf'
         while(i<len(lines)):
             line = lines[i].strip().lower()
+            if line.startswith('# qmcpack_grid_bconds '):
+                bconds = tuple(line.split()[-1])
+                if len(bconds) != 3 or any(b not in 'op' for b in bconds):
+                    raise ValueError('Invalid XSF grid boundary conditions')
+                self.grid_bconds = bconds
             if len(line)>0 and line[0]!='#':
                 tokens = line.split()
                 keyword = tokens[0]
@@ -624,7 +629,7 @@ class XsfFile(StandardFile):
 
     # test needed for axsf and bxsf
     def write_text(self):
-        c=''
+        c = '# qmcpack_grid_bconds ' + ''.join(self.grid_bconds) + '\n' if 'grid_bconds' in self else ''
         if self.filetype=='xsf':    # only write structure/datagrid if present
             if self.periodicity=='molecule' and 'elem' in self:
                 c += self.write_coord()
@@ -868,7 +873,7 @@ class XsfFile(StandardFile):
     #end def incorporate_structure
 
 
-    def add_density(self,cell,density,name='density',corner=None,grid=None,*,centered=False,add_ghost=False):
+    def add_density(self,cell,density,name='density',corner=None,grid=None,*,centered=False,add_ghost=False,grid_bconds=None):
         if corner is None:
             corner = np.zeros((3,),dtype=float)
         #end if
@@ -887,21 +892,21 @@ class XsfFile(StandardFile):
             corner += dc
         #end if
 
-        if add_ghost: # add ghost points to make a 'general' xsf grid
-            g = grid  # this is an extra shell of points in PBC
-            d = density
-            grid = g+1
-            density = np.zeros(tuple(grid),dtype=float)
-            density[:g[0],:g[1],:g[2]] = d[:,:,:] # volume copy
-            density[   -1,:g[1],:g[2]] = d[0,:,:] # face copies
-            density[:g[0],   -1,:g[2]] = d[:,0,:]
-            density[:g[0],:g[1],   -1] = d[:,:,0]
-            density[   -1,   -1,:g[2]] = d[0,0,:] # edge copies
-            density[   -1,:g[1],   -1] = d[0,:,0]
-            density[:g[0],   -1,   -1] = d[:,0,0]
-            density[   -1,   -1,   -1] = d[0,0,0] # corner copy
-            npe.reshape_inplace(density, tuple(grid))
-        #end if
+        if grid_bconds is not None:
+            if not centered or not add_ghost or len(grid_bconds) != 3 or any(b not in 'op' for b in grid_bconds):
+                raise ValueError('Explicit XSF grid boundaries require a centered histogram with a ghost plane on each axis')
+            grid_bconds = tuple(grid_bconds)
+            self.grid_bconds = grid_bconds
+        elif 'grid_bconds' in self:
+            del self.grid_bconds
+        if add_ghost:
+            # XSF volume files include one extra plane per axis. Periodic
+            # faces wrap, while open faces extend the adjacent voxel.
+            for axis, bcond in enumerate(grid_bconds or 'ppp'):
+                selection = [slice(None)] * 3
+                selection[axis] = slice(0, 1) if bcond == 'p' else slice(-1, None)
+                density = np.concatenate((density, density[tuple(selection)]), axis=axis)
+            grid = grid + 1
 
         self.data = obj()
         self.data[3] = obj()

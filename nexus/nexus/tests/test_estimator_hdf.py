@@ -28,6 +28,31 @@ def test_named_instances_round_trip(tmp_path):
         read_estimator_instances(path, name='missing')
 
 
+def test_versioned_instance_discovery(tmp_path):
+    path = tmp_path / 'mixed-stat.h5'
+    with h5py.File(path, 'w') as f:
+        new = f.create_group('arbitrary_name')
+        new['output_metadata/type'] = 'StructureFactor'
+        new['output_metadata/name'] = 'arbitrary_name'
+        new['output_metadata/schema_version'] = np.array([0], dtype=np.int32)
+        new['output_metadata/representation'] = 'reciprocal_vector'
+        new['input/writerho'] = True
+        f['old/type'] = 'StructureFactor'
+        f['old/name'] = 'old'
+        f['old/input/writerho'] = False
+    records = read_estimator_instances(path, estimator_type='StructureFactor')
+    assert set(records) == {'arbitrary_name', 'old'}
+    new = records['arbitrary_name']
+    assert new['schema_version'] == 0 and not new['legacy']
+    assert new['representation'] == 'reciprocal_vector'
+    assert isinstance(new['input']['writerho'], np.bool_) and new['input']['writerho']
+    assert records['old']['schema_version'] is None and records['old']['legacy']
+    with h5py.File(path, 'a') as f:
+        f['arbitrary_name/output_metadata/schema_version'][...] = -1
+    with pytest.raises(ValueError, match='Invalid schema_version'):
+        read_estimator_instances(path)
+
+
 def test_legacy_strings_and_missing_identity(tmp_path):
     assert decode_hdf_string(np.array([b'PairCorrelation'])) == 'PairCorrelation'
     assert decode_hdf_string(np.array([b'S', b'K', b'\0'])) == 'SK'
@@ -103,12 +128,23 @@ def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path):
     with h5py.File(path, 'w') as hdf:
         for name, blocked in [('dense', False), ('resolved', True)]:
             group = hdf.create_group(name)
-            group['type'] = 'OneBodyDensityMatrices'
-            group['name'] = name
             group['input/kpoint_resolved'] = blocked
-            group['matrix_convention'] = 'direct' if blocked else 'adjoint: sample formula'
-            reference = _density_manifest(group, 4)
-            channel = group.create_group('number_matrix/u')
+            if blocked:
+                metadata = group.create_group('output_metadata')
+                metadata['schema_version'] = 0
+                metadata['representation'] = 'orbital_basis'
+                channel = metadata.create_group('species/0')
+                channel['name'] = 'u'
+                channel['block_count'] = 2
+                history = group.create_group('species/0')
+            else:
+                metadata = group
+                channel = group.create_group('number_matrix/u')
+                history = channel
+            metadata['type'] = 'OneBodyDensityMatrices'
+            metadata['name'] = name
+            metadata['matrix_convention'] = 'direct' if blocked else 'adjoint: sample formula'
+            reference = _density_manifest(metadata, 4)
             channel['basis_manifest'] = reference
             channel['matrix_layout'] = 'kpoint_blocks' if blocked else 'dense'
             if blocked:
@@ -125,8 +161,9 @@ def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path):
                 channel['kpoints'] = [[0., 0., 0.], [.25, 0., 0.]]
                 channel['kpoint_cell'] = np.diag([2., 3., 4.])
                 for index, selected in enumerate(([0, 2, 3], [1])):
-                    channel[f'block_{index}/orbital_indices'] = selected
-                    channel[f'block_{index}/value'] = ragged[index]
+                    channel[f'block_{index}/matrix_axis_indices'] = selected
+                    channel[f'block_{index}/orbital_indices'] = ([10, 23, 15] if index == 0 else [-1])
+                    history[f'block_{index}/value'] = ragged[index]
             else:
                 channel['orbital_indices'] = [2, 0]
                 channel['value'] = np.stack((dense.real, dense.imag), axis=-1)
@@ -140,8 +177,10 @@ def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path):
     assert all('requested_sposet' not in axis for axis in block['axes'])
     assert block['axes'][0]['source_terms'][0]['source']['band_index'] == 11
     assert block['axes'][0]['source_terms'][0]['coefficient'] == pytest.approx(np.exp(.74j))
-    channel = records['resolved']['channels']['u']
+    channel = records['resolved']['channels']['0']
     assert [b['values'].shape for b in channel['blocks']] == [(2, 3, 3), (2, 1, 1)]
+    assert channel['species_name'] == 'u'
+    assert [b['orbital_indices'].tolist() for b in channel['blocks']] == [[10, 23, 15], [-1]]
     assert [[a['local_index'] for a in b['axes']] for b in channel['blocks']] == [[7, 11, 3], [2]]
     assert [[a['requested_sposet'] for a in b['axes']] for b in channel['blocks']] == [
         ['first', 'second', 'second'], ['first'],
@@ -161,7 +200,7 @@ def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path):
     np.testing.assert_array_equal(context['centers_bohr'], [[0., .5, 0.]])
     assert list(read_density_matrices(path, name='resolved')) == ['resolved']
     with h5py.File(path, 'a') as hdf:
-        hdf['resolved/number_matrix/u/basis_manifest'][...] = '/dense/orbital_manifest/basis_0'
+        hdf['resolved/output_metadata/species/0/basis_manifest'][...] = '/dense/orbital_manifest/basis_0'
     with pytest.raises(ValueError, match='manifest reference'):
         read_density_matrices(path)
 

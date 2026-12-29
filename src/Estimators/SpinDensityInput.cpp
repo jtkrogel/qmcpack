@@ -22,7 +22,6 @@ namespace qmcplusplus
 SpinDensityInput::SpinDensityInput(xmlNodePtr cur)
 {
   input_section_.readXML(cur);
-  readSpinResolved(input_section_);
   input_section_.setIfInInput(name_, "name");
   readGeometry(input_section_);
 }

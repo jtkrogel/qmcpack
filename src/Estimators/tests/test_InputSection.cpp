@@ -681,7 +681,7 @@ TEST_CASE("Nexus native estimator XML is accepted by C++ inputs", "[.][native_in
 {
   const char* directory = std::getenv("QMCPACK_ESTIMATOR_XML_CASES");
   REQUIRE(directory != nullptr);
-  for (const auto& label : {"structure", "energy_top", "energy_multi", "momentum", "magnetization", "rdm_shared", "rdm_species"})
+  for (const auto& label : {"structure", "energy_top", "momentum", "magnetization", "rdm_shared", "rdm_species"})
   {
     const auto path = std::filesystem::path(directory) / (std::string(label) + ".xml");
     CAPTURE(path);
@@ -691,7 +691,6 @@ TEST_CASE("Nexus native estimator XML is accepted by C++ inputs", "[.][native_in
     if (std::string(label) == "structure")
     {
       StructureFactorInput input(node);
-      REQUIRE(input.get_spin_resolved());
       REQUIRE(input.get_kpoints().size() == 3);
       CHECK(input.get_kpoints()[0][0] == 3);
       CHECK(input.get_kpoints()[2][2] == -2);
@@ -699,8 +698,7 @@ TEST_CASE("Nexus native estimator XML is accepted by C++ inputs", "[.][native_in
     else if (std::string(label).find("energy") == 0)
     {
       EnergyDensityInput input(node);
-      CHECK(input.usesDirectGrids());
-      CHECK(input.get_measurement_grids().size() == (std::string(label) == "energy_top" ? 1 : 2));
+      CHECK(input.get_geometry().get_grid() == TinyVector<int, 3>{4, 3, 2});
     }
     else if (std::string(label) == "magnetization")
     {
@@ -711,7 +709,6 @@ TEST_CASE("Nexus native estimator XML is accepted by C++ inputs", "[.][native_in
     else if (std::string(label) == "momentum")
     {
       MomentumDistributionInput input(node);
-      CHECK(input.get_spin_resolved());
       CHECK(input.get_samples() == 8);
     }
     else
@@ -752,7 +749,7 @@ TEST_CASE("Effective estimator input snapshots retain defaults and presence", "[
   archive.push("first", true);
   input.writeHDF(archive);
   archive.pop();
-  REQUIRE(document.parseFromString(R"(<estimator type="MomentumDistribution" name="second" spin_resolved="no"/>)"));
+  REQUIRE(document.parseFromString(R"(<estimator type="MomentumDistribution" name="second" kmax="3"/>)"));
   MomentumDistributionInput second(document.getRoot());
   archive.push("second", true);
   second.writeHDF(archive);
@@ -761,7 +758,7 @@ TEST_CASE("Effective estimator input snapshots retain defaults and presence", "[
   REQUIRE(archive.open("effective_input.h5"));
   int samples = 0;
   bool supplied = false;
-  bool resolved = true;
+  double cutoff = -1;
   std::string name;
   archive.read(samples, "first/samples");
   archive.read(name, "first/name");
@@ -769,11 +766,11 @@ TEST_CASE("Effective estimator input snapshots retain defaults and presence", "[
   CHECK(name == input.get_name());
   archive.read(supplied, "first/_provenance/samples");
   CHECK(supplied);
-  archive.read(supplied, "first/_provenance/spin_resolved");
+  archive.read(supplied, "first/_provenance/kmax");
   CHECK_FALSE(supplied);
-  archive.read(resolved, "first/spin_resolved");
-  CHECK(resolved == input.get_spin_resolved());
-  archive.read(supplied, "second/_provenance/spin_resolved");
+  archive.read(cutoff, "first/kmax");
+  CHECK(cutoff == input.get_kmax());
+  archive.read(supplied, "second/_provenance/kmax");
   CHECK(supplied);
   archive.read(samples, "second/samples");
   CHECK(samples == second.get_samples());
@@ -802,12 +799,10 @@ TEST_CASE("Nested estimator inputs serialize actual typed delegates", "[estimato
   archive.pop();
   archive.close();
   REQUIRE(archive.open("nested_effective_input.h5"));
-  double scale = 0;
+  TinyVector<int, 3> grid;
   std::string reference;
-  archive.read(scale, "ed0/spacegrid/0/axis/0/scale");
-  CHECK(scale == Approx(0.5));
-  archive.read(reference, "ed0/spacegrid/0/axis/0/p2");
-  CHECK(reference == "zero");
+  archive.read(grid, "ed0/grid");
+  CHECK(grid == TinyVector<int, 3>{40, 20, 20});
   archive.read(reference, "rdm/species_basis/0/species");
   CHECK(reference == "u");
   archive.read(reference, "rdm/integrator");
@@ -828,7 +823,7 @@ TEST_CASE("All public batched estimator inputs produce typed snapshots", "[estim
     R"(<estimator type="MomentumDistribution" name="momentum"/>)",
     R"(<estimator type="PairCorrelation" name="pairs"/>)",
     R"(<estimator type="OneBodyDensityMatrices"><parameter name="basis">a</parameter></estimator>)",
-    R"(<estimator type="EnergyDensity" name="energy" dynamic="e"><measurement_grid name="small"><parameter name="grid">2 3 4</parameter></measurement_grid></estimator>)",
+    R"(<estimator type="EnergyDensity" name="energy" dynamic="e"><parameter name="grid">2 3 4</parameter></estimator>)",
     R"(<estimator type="SelfHealingOverlap" name="coefficients"/>)"};
   hdf_archive archive;
   REQUIRE(archive.create("all_estimator_inputs.h5"));
@@ -869,8 +864,6 @@ TEST_CASE("All public batched estimator inputs produce typed snapshots", "[estim
         }
         else if constexpr (std::is_same_v<T, StructureFactorInput>)
         {
-          archive.read(flag, "spin_resolved");
-          CHECK(flag == input.get_spin_resolved());
           Matrix<int> points;
           REQUIRE(archive.readEntry(points, "kpoints"));
           CHECK(points.rows() == 2);
@@ -884,8 +877,9 @@ TEST_CASE("All public batched estimator inputs produce typed snapshots", "[estim
         }
         else if constexpr (std::is_same_v<T, EnergyDensityInput>)
         {
-          archive.read(flag, "ion_points");
-          CHECK(flag == input.get_ion_points());
+          TinyVector<int, 3> grid;
+          REQUIRE(archive.readEntry(grid, "grid"));
+          CHECK(grid == input.get_geometry().get_grid());
         }
         else if constexpr (std::is_same_v<T, OneBodyDensityMatricesInput>)
         {

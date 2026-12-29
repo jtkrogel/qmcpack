@@ -70,8 +70,8 @@ import nexus.numpy_extensions as npe
 import numpy as np
 from nexus import memory
 from nexus.developer import DevBase, obj
+from nexus.estimator_hdf import cartesian_density_geometry, indexed_species, read_estimator_instances
 from nexus.fileio import ChgcarFile, XsfFile
-from nexus.hdfreader import HDFreader
 from nexus.nexus_version import nexus_version
 from nexus.numerics import simplestats, simstats
 from nexus.qmcpack_input import QmcpackInput
@@ -237,6 +237,7 @@ class SingleDensity(QDBase):
                  extension = None,
                  density_cell   = None, # This is the cell region where the density was sampled. It can be different from the whole cell structure.
                  density_corner = None, # This is the reference corner for density_cell.
+                 grid_bconds = None,
                  ):
         # initialize class variables
         self.mean      = None
@@ -244,6 +245,7 @@ class SingleDensity(QDBase):
         self.grid      = None
         self.structure = None
         self.extension = ''
+        self.grid_bconds = grid_bconds
         self.density_cell   = None
         self.density_corner = None
         # read in data if provided
@@ -377,7 +379,7 @@ class SingleDensity(QDBase):
         #end if
         s = deepcopy(s)
         p = s.pos.ravel()
-        if p.min()>0 and p.max()<1.0:
+        if p.size and p.min()>0 and p.max()<1.0:
             s.pos_to_cartesian()
         #end if
         s.change_units('A')
@@ -393,24 +395,10 @@ class SingleDensity(QDBase):
 
         prefix = f'{prefix}{extension}'
 
-        c = 1
-        g = 1
-        t = 1
-
-        # mean
-        #f.add_density(cell,density,centered=c,add_ghost=g,transpose=t)
-        f.add_density(density_cell,density,corner=density_corner,centered=c,add_ghost=g)
-        f.write(prefix+'.xsf')
-
-        # mean + errorbar
-        #f.add_density(cell,density+density_err,centered=c,add_ghost=g,transpose=t)
-        f.add_density(density_cell,density+density_err,corner=density_corner,centered=c,add_ghost=g)
-        f.write(prefix+'+err.xsf')
-
-        # mean - errorbar
-        #f.add_density(cell,density-density_err,centered=c,add_ghost=g,transpose=t)
-        f.add_density(density_cell,density-density_err,corner=density_corner,centered=c,add_ghost=g)
-        f.write(prefix+'-err.xsf')
+        for suffix, values in (('', density), ('+err', density + density_err), ('-err', density - density_err)):
+            f.add_density(density_cell, values, corner=density_corner, centered=True, add_ghost=True,
+                          grid_bconds=self.grid_bconds)
+            f.write(f'{prefix}{suffix}.xsf')
     #end def write_xsf
 
 
@@ -431,11 +419,13 @@ class SingleDensity(QDBase):
         #end if
         s = deepcopy(s)
         p = s.pos.ravel()
-        if p.min()>0 and p.max()<1.0:
+        if p.size and p.min()>0 and p.max()<1.0:
             s.pos_to_cartesian()
         #end if
         s.change_units('A')
         cell   = s.axes
+        if self.grid_bconds is not None and 'o' in self.grid_bconds:
+            raise ValueError('CHGCAR requires a periodic density grid; use XSF for open grid directions')
         if self.density_cell is not None and not np.allclose(self.density_cell,cell):
             msg = 'cannot write CHGCAR with a density cell different from the simulation cell; use XSF output instead'
             raise ValueError(msg)
@@ -490,6 +480,8 @@ class StatFile(QDBase):
         self.density_results = None
         self.spin_density_data    = None
         self.spin_density_results = None
+        self.histograms = {}
+        self.histogram_source = None
 
         if filepath is not None:
             self.read(filepath)
@@ -522,27 +514,45 @@ class StatFile(QDBase):
                 )
             raise FileNotFoundError(msg)
         #end if
-        hdf = HDFreader(filepath)
-        if not hdf._success:
-            msg = (
-                'read failed for stat.h5 file\n'
-                f'file path: {filepath}'
-                )
-            raise RuntimeError(msg)
-        #end if
-        h5 = hdf.obj
-        h5._remove_hidden()
+        descriptions = read_estimator_instances(filepath)
         self.spin_density_data = obj()
         self.density_data = obj()
-        for name in h5.keys():
-            lname = name.lower()
-            if 'spin' in lname and 'density' in lname:
-                self.spin_density_data[name] = h5[name]
-            # Below if condition contains guards against EnergyDensity and OneBodyDensityMatrices in stat.h5
-            elif 'density' in lname and 'energy' not in lname and 'onebody' not in lname:
-                self.density_data[name] = h5[name]
-            #end if
-        #end for
+        self.histogram_source = filepath
+        with h5py.File(filepath, 'r') as archive:
+            for name, description in descriptions.items():
+                root = archive[name]
+                if not description['legacy']:
+                    if description['type'] != 'SpinDensity':
+                        continue
+                    if description['schema_version'] != 0:
+                        raise ValueError(f'Unsupported SpinDensity schema version for {name!r}')
+                    metadata = root['output_metadata']
+                    grid, cell, corner, periodic = cartesian_density_geometry(metadata)
+                    channels = obj()
+                    labels = {}
+                    for key, label in indexed_species(metadata['species']):
+                        data = root[f'species/{key}/value'][()]
+                        if data.ndim != 2 or data.shape[1] != np.prod(grid):
+                            raise ValueError(f'Invalid SpinDensity history at {name}/species/{key}')
+                        channels[label] = obj(value=data)
+                        labels[label] = key
+                    if len({len(channel.value) for channel in channels.values()}) != 1:
+                        raise ValueError(f'Inconsistent SpinDensity history lengths for {name!r}')
+                    self.histograms[name] = obj(
+                        grid=grid, density_cell=convert(cell, 'B', 'A'), density_corner=convert(corner, 'B', 'A'),
+                        grid_bconds=tuple('p' if p else 'o' for p in periodic), labels=labels)
+                    self.spin_density_data[name] = channels
+                    continue
+
+                kind = description['type']
+                lower_name = name.lower()
+                if kind == 'SpinDensity' or (kind is None and 'spin' in lower_name and 'density' in lower_name):
+                    self.spin_density_data[name] = obj({
+                        channel: obj(value=group['value'][()]) for channel, group in root.items()
+                        if isinstance(group, h5py.Group) and 'value' in group})
+                elif ('value' in root and 'density' in lower_name and 'energy' not in lower_name and
+                      'onebody' not in lower_name and 'magnetization' not in lower_name):
+                    self.density_data[name] = obj(value=root['value'][()])
         self.use_dens = False
         if len(self.spin_density_data)==0 and len(self.density_data)==0:
             msg = (
@@ -557,23 +567,27 @@ class StatFile(QDBase):
 
 
     def write(self,filepath):
-        h5 = h5py.File(filepath,'w')
-        if not self.use_dens:
-            for name,spin_density in self.spin_density_data.items():
-                h5_spin_density = h5.create_group(name)
-                for s,spin in spin_density.items():
-                    h5_spin = h5_spin_density.create_group(s)
-                    h5_v  = h5_spin.create_dataset('value'        ,data=spin.value        )
-                    #h5_v2 = h5_spin.create_dataset('value_squared',data=spin.value_squared)
-                #end for
-            #end for
-        else:
-            for name,density in self.density_data.items():
-                h5_density = h5.create_group(name)
-                h5_v  = h5_density.create_dataset('value'        ,data=density.value        )
-            #end for
-        #end if
-        h5.close()
+        with h5py.File(filepath, 'w') as h5:
+            if self.use_dens:
+                for name, density in self.density_data.items():
+                    h5.create_dataset(f'{name}/value', data=density.value)
+                return
+            for name, density in self.spin_density_data.items():
+                group = h5.create_group(name)
+                if name in self.histograms:
+                    with h5py.File(self.histogram_source, 'r') as source:
+                        source.copy(f'{name}/input', group)
+                        source.copy(f'{name}/output_metadata', group)
+                    metadata = group['output_metadata']
+                    for field in ('twist', 'twist_frame'):
+                        if field in metadata:
+                            del metadata[field]
+                    for label, channel in density.items():
+                        key = self.histograms[name].labels[label]
+                        group.create_dataset(f'species/{key}/value', data=channel.value)
+                else:
+                    for label, channel in density.items():
+                        group.create_dataset(f'{label}/value', data=channel.value)
     #end def write
 
 
@@ -585,6 +599,8 @@ class StatFile(QDBase):
         if not stat.use_dens:
             if self.spin_density_data is None:
                 self.spin_density_data = deepcopy(stat.spin_density_data)
+                self.histograms = deepcopy(stat.histograms)
+                self.histogram_source = stat.histogram_source
                 for spin_density in self.spin_density_data.values():
                     for spin in spin_density.values():
                         spin.value         *= weight
@@ -592,9 +608,21 @@ class StatFile(QDBase):
                     #end for
                 #end for
             else:
+                if set(self.spin_density_data.keys()) != set(stat.spin_density_data.keys()) or self.histograms.keys() != stat.histograms.keys():
+                    raise ValueError('SpinDensity instances differ across twist files')
+                for name, metadata in self.histograms.items():
+                    other = stat.histograms[name]
+                    if (metadata.labels != other.labels or metadata.grid_bconds != other.grid_bconds or
+                            any(not np.array_equal(metadata[key], other[key])
+                                for key in ('grid', 'density_cell', 'density_corner'))):
+                        raise ValueError(f'SpinDensity geometry or species differ across twist files for {name!r}')
                 for name,spin_density in self.spin_density_data.items():
                     sd = stat.spin_density_data[name]
+                    if set(spin_density.keys()) != set(sd.keys()):
+                        raise ValueError(f'SpinDensity species differ across twist files for {name!r}')
                     for s,spin in spin_density.items():
+                        if spin.value.shape != sd[s].value.shape:
+                            raise ValueError(f'SpinDensity histories differ across twist files for {name!r}')
                         spin.value         += weight*sd[s].value
                         #spin.value_squared += weight*sd[s].value_squared
                     #end for
@@ -634,6 +662,8 @@ class StatFile(QDBase):
 
 
     def get_density_metadata(self,name):
+        if name in self.histograms:
+            return self.histograms[name]
         opt = self.options
         metadata = None
         if opt.input_metadata is not None:
@@ -697,6 +727,19 @@ class StatFile(QDBase):
     #end def check_grid
 
 
+    @staticmethod
+    def spin_channels(spin_density, legacy):
+        blocks = {key: channel.value for key, channel in spin_density.items() if not legacy or key != 'total'}
+        if not blocks:
+            return {'total': spin_density.total.value}
+        if set(blocks) == {'u', 'd'}:
+            blocks['u+d'] = blocks['u'] + blocks['d']
+            blocks['u-d'] = blocks['u'] - blocks['d']
+        elif len(blocks) > 1 and 'sum' not in blocks:
+            blocks['sum'] = np.sum(list(blocks.values()), axis=0)
+        return blocks
+
+
     def analyze(self,equilibration=0,reblock_factor=None):
         if not self.has_data():
             msg = 'cannot analyze results, data is not present'
@@ -712,68 +755,15 @@ class StatFile(QDBase):
                     self.check_grid(name,g,data.value.shape[-1])
                     npe.reshape_inplace(data.value, (len(data.value),g[0],g[1],g[2]))
                 #end for
-                # reblock the data
-                if hasattr(spin_density, 'u'):
-                    u_data = reblock(
-                        spin_density.u.value,equilibration,reblock_factor,
-                        self.filepath)
-                #end if
-                if hasattr(spin_density, 'd'):
-                    d_data = reblock(
-                        spin_density.d.value,equilibration,reblock_factor,
-                        self.filepath)
-                #end if
-                # save the reblocked data
-                if hasattr(spin_density, 'u'):
-                    spin_density.u.clear()
-                    spin_density.u.value = u_data
-                #end if
-                if hasattr(spin_density, 'd'):
-                    spin_density.d.clear()
-                    spin_density.d.value = d_data
-                #end if
-                # make the single density means/errors
+                for channel in spin_density.values():
+                    channel.value = reblock(channel.value, equilibration, reblock_factor, self.filepath)
                 sres = obj()
-                density_cell   = metadata.density_cell
-                density_corner = metadata.density_corner
-                if hasattr(spin_density, 'u'):
-                    sres.u = SingleDensity(
-                        structure      = opt.structure,
-                        grid           = g,
-                        data           = u_data,
-                        extension      = '_u',
-                        density_cell   = density_cell,
-                        density_corner = density_corner,
-                        )
-                #end if
-                if hasattr(spin_density, 'd'):
-                    sres.d = SingleDensity(
-                        structure      = opt.structure,
-                        grid           = g,
-                        data           = d_data,
-                        extension      = '_d',
-                        density_cell   = density_cell,
-                        density_corner = density_corner,
-                        )
-                #end if
-                if (hasattr(spin_density, 'u')) and (hasattr(spin_density, 'd')):
-                    sres.tot = SingleDensity(
-                        structure      = opt.structure,
-                        grid           = g,
-                        data           = u_data+d_data,
-                        extension      = '_u+d',
-                        density_cell   = density_cell,
-                        density_corner = density_corner,
-                        )
-                    sres.pol = SingleDensity(
-                        structure      = opt.structure,
-                        grid           = g,
-                        data           = u_data-d_data,
-                        extension      = '_u-d',
-                        density_cell   = density_cell,
-                        density_corner = density_corner,
-                        )
-                #end if
+                for label, data in self.spin_channels(spin_density, name not in self.histograms).items():
+                    extension = label if '/' not in label else 'species_' + metadata.labels[label]
+                    sres[label] = SingleDensity(
+                        structure=opt.structure, grid=g, data=data, extension='_' + extension,
+                        density_cell=metadata.density_cell, density_corner=metadata.density_corner,
+                        grid_bconds=metadata.grid_bconds if 'grid_bconds' in metadata else None)
                 self.spin_density_results[name] = sres
             #end for
         else:
@@ -864,10 +854,7 @@ class StatFile(QDBase):
                 rmax = None
             #end if
             prefix = f'{self.file_prefix}.{name}_lineplot_{sdim}'
-            data  = {'u':spin_density.u.value,
-                     'd': spin_density.d.value,
-                     'u+d': spin_density.u.value+spin_density.d.value,
-                     'u-d': spin_density.u.value-spin_density.d.value}
+            data = self.spin_channels(spin_density, name not in self.histograms)
             for key,datum in data.items():
                 if permute:
                     datum = datum.transpose(permutation)

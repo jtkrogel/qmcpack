@@ -1301,7 +1301,7 @@ by default; explicitly disabling it is unsupported by the batched estimator.
 An estimator-owned reciprocal grid can be selected independently of the
 Hamiltonian long-range cutoff::
 
-  <estimator type="StructureFactor" name="sk_measure" spin_resolved="yes"
+  <estimator type="StructureFactor" name="sk_measure"
              writerho="yes">
     <parameter name="kmax">6.0</parameter>
     <parameter name="include_k0">no</parameter>
@@ -1315,31 +1315,29 @@ lists order vectors by squared norm and then integer components. Omitting both
 retains the Hamiltonian's existing grid and ordering. Explicit grids do not
 change the Hamiltonian cutoff. Structure-factor vectors are transfers ``G``
 without the wavefunction twist. Only periodic directions can have nonzero
-reciprocal indices. A cutoff selecting no vectors is rejected.
+reciprocal indices. Set ``kmax`` or ``kpoints`` if the inherited grid includes
+an open-axis reciprocal component. A cutoff selecting no vectors is rejected.
 
-With ``rho_a(G) = sum(i in species a) exp(+i G.r_i)``, output under the estimator
-instance name contains the weighted block means:
+For ``rho_i(G) = sum(p in species i) exp(+i*G.r_p)``, the block histories are
+``species/i/j/value``, with ``i <= j``. A diagonal history has shape
+``[block,k]``. A cross-species history has shape ``[block,k,2]`` and contains
+the real and imaginary parts of ``mean(conj(rho_i)*rho_j)``. The reverse pair
+is its complex conjugate. Recover the total power by adding the diagonals and
+twice the real parts of the cross moments. Divide by particle count for
+per-particle ``S(G)``. Connected correlations subtract products of ensemble
+density means from the second moments.
 
-* ``sfk_e_e``: the legacy raw ``|sum_a rho_a|^2``.
-* ``total``: ``sfk_e_e / N``.
-* ``rhok_e``: complex total density, when ``writerho="yes"``.
-* ``species_pair``: complex ``conj(rho_a) rho_b`` for ``a <= b``, when
-  ``spin_resolved="yes"``. The reverse pair is its complex conjugate.
-* ``species_rho``: complex species means, when both options are enabled.
+With ``writerho="yes"``, ``rho/species/i/value[block,k,2]`` contains the first
+moment of the corresponding density. With ``writeionion="yes"``, the fixed
+source has ``fixed_species/i/rho/value[k,2]`` without a block axis. Charge
+structure factors can use the species charges recorded with these channels.
+The same number-density definition applies to a whole spinor state.
 
-Species names, populations, pair indices, reciprocal integer/Cartesian vectors,
-units, phase sign and normalization are recorded as metadata. Complex data has
-a final real/imaginary axis. Species-pair moments have no population divisor;
-they reconstruct the total raw moment by summing diagonal moments and twice
-the real parts of cross moments. Empty species contribute zero. These are
-collinear species correlations; continuous-spin matrix observables are not
-provided. Connected correlations can be formed from ensemble density means,
-without centering individual configurations.
-
-``writeionion="yes"`` also records static ``rhok_ion[species,k]`` number-density
-moments and ``sfk_ion_ion = |sum_species rhok_ion|^2``, with ion species names
-and populations. Charge-weighted combinations can be formed from the individual
-species density moments and the configured ionic charges.
+The ``output_metadata`` group contains ``kpoints`` in ``1/Bohr``,
+``kpoints_integer``, and the cell used to define the reciprocal grid.
+Species identities are indexed under ``output_metadata/species`` and
+``output_metadata/fixed_species``. Nexus also reads earlier StructureFactor
+layouts.
 
 Static structure factor, ``SkAll``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1535,53 +1533,39 @@ open simulations require an explicit cell. A nonfolded explicit cell is fixed
 in Cartesian space. Explicit commensurate folding requires fully periodic
 boundary conditions and retains extensive supercell count and energy.
 
-For several independent grids, place the same parameters inside named
-``measurement_grid`` children. Top-level geometry, named children, and legacy
-``spacegrid`` definitions cannot be mixed. The direct runtime uses plain affine
-geometry and contiguous field arrays. Existing ``spacegrid`` input retains its
-separate compatibility backend, including spherical/cylindrical geometry.
+Each estimator instance uses one grid. Its input places the geometry parameters
+directly under the estimator element. A ``spacegrid``, a ``measurement_grid``
+child, and the old ``ion_points`` setting are invalid for the batched estimator.
 
-Every direct voxel contains weighted block means of ``W`` (particle count),
-``T`` (kinetic energy in Hartree), and ``V`` (potential energy in Hartree).
-The denominator includes every measured walker, including walkers outside a
-partial cell. With ``ion_points="no"``, static ions contribute count and their
-Hamiltonian energy partition to spatial grids. With ``ion_points="yes"``,
-ions accumulate only in a separate point field. Missing energy categories
-contribute zero. Electron/ion potential partitions are supplied by Hamiltonian
-listeners and are summed without duplication.
+For each dynamic species ``i``, ``species/i/value[block,voxel,3]`` and
+``outside/species/i/value[block,3]`` contain weighted means of ``W`` (particle
+count), ``T`` (kinetic energy), and ``V`` (potential energy). The denominator
+includes every measured walker. The energy fields are in ``Ha``. With a fixed
+set, ``fixed_species/i/value[block,particle]`` stores the potential energy of
+each fixed particle. ``output_metadata/fixed_species/i`` holds its positions,
+original particle indices, and grid indices, with ``-1`` for positions outside.
 
-Direct HDF datasets under the configured estimator name are:
+The allocation follows the Hamiltonian's per-particle listeners. Pair
+interactions divide between their participants, one-body contributions stay
+with their particle, and fixed-site listener shares go to the fixed histories.
+The indexed ``output_metadata/hamiltonian_terms`` entries identify contributing
+terms and the dynamic or fixed listener fields they supplied. Exact walker
+measurement counts are stored as unsigned 64-bit integers in
+``variables/nsamples``.
 
-* ``grids/name/value``: ``(blocks, voxels, 3)`` W/T/V arrays, with C-order voxel
-  indexing from the recorded grid shape.
-* ``grids/name/outside``: each grid's independent outside W/T/V totals.
-* ``outside/value``: totals outside the union of all spatial grids.
-* ``ions/value``: ``(blocks, ions, 3)`` when point-ion output is requested.
-* ``variables/nsamples``: exact unsigned 64-bit measurement counts per block.
-
-Each grid records its shape, cell, corner, coordinate frame and reference voxel
-volume. Cell/corner metadata describe the geometry when the file is registered;
-reduced-coordinate grids co-move with later simulation-cell changes. Values
-are integrated voxel quantities. For fixed geometry, physical densities are
-obtained by dividing by voxel volume. Overlapping grids are independent
-measurements; conservation checks use one grid plus its outside and optional
-ion-point field, or a disjoint spatial partition plus union-outside totals.
-
-The Nexus analyzer exposes each direct grid's W/T/V/E statistics and computes
-spatial integrals for each block before estimating errors, preserving covariance
-between voxels. It reads direct geometry without invoking the legacy SpaceGrid
-analyzer. The compatibility backend retains its established ``spacegridN/value``
-paths and writes actual outside/point-ion block accumulators.
-
+The Nexus analyzer integrates each block before estimating errors to retain
+voxel and species covariance. Summing each dynamic inside and outside channel
+and all fixed energies recovers the measured Hamiltonian terms. Each voxel
+contains an integral. Divide by its volume to obtain a density for fixed
+geometry.
 
 Batched momentum distribution
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The CPU batched estimator accepts an independent reciprocal cutoff and optional
-collinear species channels::
+The CPU batched estimator measures occupations on an independently specified
+reciprocal grid::
 
-  <estimator type="MomentumDistribution" name="momentum" samples="40"
-             kmax="4.0" spin_resolved="yes"/>
+  <estimator type="MomentumDistribution" name="momentum" samples="40" kmax="4.0"/>
 
 ``samples`` must be positive. ``kmax`` is a Cartesian sphere radius in inverse
 Bohr. ``kmax0``, ``kmax1``, and ``kmax2`` instead bound the coefficients along
@@ -1592,22 +1576,18 @@ The full simulation cell must be periodic. Empty requested grids are errors.
 The integer list includes zero when it satisfies the requested cutoff, and the
 wavefunction twist shifts every Cartesian point by the twist wavevector.
 
-The output is ``name/value[block,k]`` (default name ``nofk``), in occupations per
-k point with no additional division by particle count or volume. The estimator
-samples ``Re[exp(+i*k.(r_i-r')) * Psi_i(r')/Psi]`` uniformly over the simulation
-cell. ``spin_resolved=yes`` adds ``name/species/index/value[block,k]`` in the
-ParticleSet species order; these channels sum to the total, including fully
-polarized and empty-species cases. Species names and populations, Cartesian and
-integer k points, twist, units, and phase/normalization conventions are recorded.
-Total occupations also support spinor wavefunctions by keeping each electron's
-spin fixed during a spatial ratio. Species channels require a collinear state;
-noncollinear momentum spin matrices are outside this interface.
+Each species writes ``species/i/value[block,k]`` in the ParticleSet group
+order, with occupations per k point. The integrand is
+``Re[exp(+i*k.(r_i-r'))*Psi_i(r')/Psi]``, sampled uniformly over the simulation
+cell. A spinor measurement holds the electron spin fixed during each spatial
+ratio and reports the occupation of the whole spinor species. The reciprocal
+points, integer indices, twist and species identities are in
+``output_metadata``.
 
-Nexus ``MomentumDistributionQMC.read_stat_h5(...,name='momentum')`` selects a
-named instance. It detects the new type metadata and retains legacy ``nofk``
-loading. Multiple instances require an explicit name. Species blocks are loaded
-with their names (``up/down`` map to ``u/d``); ``pol`` is formed from the blockwise
-``u-d`` difference so its error retains covariance.
+Nexus ``MomentumDistributionQMC.read_stat_h5(...,name='momentum')`` selects an
+instance by type and name. It reads older ``nofk`` files and reconstructs the
+summed occupation from the species histories. For up and down channels, it
+forms the blockwise difference before estimating the polarization error.
 
 Production-orbital phase validation is available in
 ``tests/estimator/momentum_phase_validation.py``. Its generated CPU inputs use
@@ -1625,9 +1605,9 @@ Batched magnetization density
 ``MagnetizationDensity`` requires a complex spinor calculation. It measures
 voxel integrals of the Pauli x, y and z operators, with auxiliary-spin measure
 ``ds/(2*pi)``. No angular-momentum factor of one half or magnetic-moment
-conversion is applied. The output remains interleaved
-``name/value[block,3*voxel+component]``; cell, grid, coordinate frame, spin measure
-and integration metadata are recorded under the configured name.
+conversion is applied. ``species/0/value[block,voxel,3]`` uses the same voxel
+order as SpinDensity. The component axis is ordered x, y, z. The quadrature and
+geometry are recorded in ``output_metadata``.
 
 ``integrator=simpsons`` uses an odd number of points, at least three (default
 nine), including both spin-interval endpoints. Even point counts are rejected
@@ -1726,33 +1706,27 @@ below for convergence controls and finite-window limitations. The old
 removed; they do not impose an additional volume scale. Spinors use the
 normalized spin measure ``ds/(2*pi)``.
 
-Default dense output is ``name/number_matrix/species/value``, with shape
-``[Monte_Carlo_blocks,B_species,B_species]`` and a final axis of length two
-when the measured basis requires complex arithmetic. A real trial build can
-therefore write complex measurement data. Requested ``spin_summed=yes`` uses
-``total`` instead of species channels. Optional k-point blocking is described
-below. The output records ``matrix_convention = "direct"``. Its row ``a`` and
-column ``b`` accumulate ``conj(phi_a(x)) * (Psi_i(x)/Psi) * weight(x) * phi_b(r_i)``.
-Earlier files contain the adjoint of this matrix. An append requires the same
-matrix convention as the existing history. Use a new output series when
-continuing from an adjoint file. Finite-sample mixed-estimator data retain their
-measured elements. Each species
-records its SPO list and normalization factors; the root group records the
-integration measure, proposal, measurement cell and populations. Density sampling
-also records the fixed target/source reference configurations under
-``proposal_reference``; the recorded snapshot applies to every production MPI
-rank. Nexus retains
-different species dimensions and separates this metadata from block arrays.
+Dense output uses ``species/i/value[block,row,column]``. Complex measurements
+add a final axis of length two, including cases that use a real trial build and
+a complex measurement basis. A requested ``species_summed=yes`` writes the
+shared-basis matrix under ``sum/value``. In ``output_metadata``,
+``matrix_convention="direct"`` identifies the stored row ``a`` and column ``b``
+accumulator ``conj(phi_a(x))*(Psi_i(x)/Psi)*weight(x)*phi_b(r_i)``.
+
+Metadata records the SPO lists and normalization factors per channel. The
+integration domain, measure, and sampling type (``integrator``) are common to
+the instance. Density sampling also records its proposal and the fixed
+rank-zero target/source reference configuration in ``proposal_reference``.
+Continuation assumes the selected basis is unchanged. An incompatible output
+shape, version or matrix convention requires a new series.
 
 Nexus inputs use ``onebodydensitymatrices(...,species_bases=[
 density_matrix_basis(species='u',sposets='spo_up'),
 density_matrix_basis(species='d',sposets='spo_down')])`` for the native child
 form. A shared ``basis=['spo_up','spo_virtual']`` remains supported. Batched
 generation preserves supplied SPO names and named instances, while an SPO
-object can still request construction of an additional basis set. Direct energy
-grids use ``energydensity(...,measurement_grids=[measurement_grid(...)])`` or
-top-level geometry. These direct objects do not use the legacy energy-grid
-generator. Generated native XML is round-trip tested against the C++ parsers.
+object can still request construction of an additional basis set. For batched EnergyDensity, use ``energydensity(...,grid=[20,20,20])`` or
+supply ``dr`` and the applicable cell geometry. Generated native XML is round-trip tested against the C++ parsers.
 
 Energy density estimator
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2737,13 +2711,16 @@ existing determinant-ratio API, with no change to determinant evaluation.
 For ``Psi = J * Phi`` and ``Phi = sum_i c_i D_i``, the weighted block observable
 is ``conj(D_i / Phi) / abs(J)^2``. Current correlation-component amplitudes are
 read for each measured walker. A fully polarized one-species expansion is
-supported. Complex values retain the flat interleaved real/imaginary layout.
+supported. ``value[block,determinant]`` adds a final real/imaginary component
+axis in complex builds.
 
-Output is ``name/value``, with ``name="sh_coeff"`` when no name is specified.
-Independent named instances have independent datasets. Type, coefficient indices,
-normalization and packing convention are written as metadata. Analysis commands
-using a configured name can select it with ``check_stats.py -q sh_coeff,name``.
-
+The default instance name is ``sh_coeff``. ``output_metadata/coefficient_indices``
+identifies the retained CI expansion order. For HDF5 input,
+``source_file``, ``source_group`` and ``source_indices`` identify the
+occupation file, the ``/MultiDet`` group, and the zero-based input determinant
+rows retained after the CI cutoff. An inline expansion records
+``source_kind="inline"``. Analysis commands can select a named instance with
+``check_stats.py -q sh_coeff,name``.
 
 Batched 1RDM orbital normalization
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2844,48 +2821,54 @@ describe the effective measurement basis. Unsupported mixed periodic/open
 boundaries are rejected. PBC retains the full-cell proposal with configurable
 ``density_fraction`` (default 0.95).
 
-Batched estimator spin selection
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Batched estimator HDF5 schema
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For collinear wavefunctions, ``spin_resolved`` defaults to ``yes`` for
-StructureFactor, MomentumDistribution, SpinDensity, PairCorrelation,
-and EnergyDensity. The boolean may be an attribute or a parameter. Explicit
-``no`` selects the unresolved observable.
+Each named instance has an ``input`` group for typed estimator XML settings
+and an ``output_metadata`` group for the measurement layout and resolved
+context. The input provenance records whether settings were supplied and
+preserves the requested value when the implementation applies a different
+effective value. Booleans are stored as HDF5 false/true enum values.
+``output_metadata`` contains ``type``, ``name``, ``representation`` and the
+estimator's integer ``schema_version``, starting at zero. A missing version
+identifies earlier output. Multiple instances require distinct names.
 
-For spinor wavefunctions omit ``spin_resolved`` entirely: either explicit value
-is rejected. StructureFactor selects total number-density correlations,
-MomentumDistribution selects total spin-traced occupations, PairCorrelation
-selects spatial pairs, and EnergyDensity selects total W/T/V with one electron
-species. SpinDensity rejects spinor wavefunctions. The shared spinor basis and
-density integrator remain required for OneBodyDensityMatrices.
-MagnetizationDensity and SelfHealingOverlap do not accept this option.
+``species/i`` identifies a dynamic particle species and ``fixed_species/i``
+identifies a species in the estimator's optional fixed set. Their names and
+populations are recorded at corresponding paths under ``output_metadata``.
+This group also identifies the selected particle set, wavefunction,
+Hamiltonian, simulation cell and boundary conditions, when available.
+Periodic simulations record the reduced simulation-cell twist. When a
+primitive cell can be identified from the orbitals, ``tile_matrix``
+relates it to the simulation cell. For an appended VMC/DMC history,
+``qmc_sections`` records half-open scalar-series block ranges for each
+method. Start a new series when continuing an incompatible layout.
 
-SpinDensity always writes ``total/value``; resolved mode additionally writes
-species occupancy. Unresolved PairCorrelation normalizes distinct electron
-pairs by ``N*(N-1)/2``. Source particle sets and their chemical species retain
-separate channels.
+SpinDensity reports ``species/i/value[block,voxel]``. It requires a
+collinear particle set. PairCorrelation uses ``species/i/j/value[block,bin]``
+for dynamic pairs with ``i <= j``. It optionally writes
+``fixed_species/i/j/value[block,bin]`` with the fixed species index first.
+The population in the corresponding metadata counts the available distinct
+pairs, ``N_i*(N_i-1)/2`` for a same-species dynamic pair and ``N_i*N_j``
+for different species or sets. These populations give the weights for
+reconstructing a combined radial distribution. Spinor pair measurements use
+the same spatial distances with one spinor species.
 
-OneBodyDensityMatrices uses ``spin_summed=yes/no`` instead of
-``spin_resolved``. The default is ``no``: write separate species matrices and
-no additional total. Explicit ``yes`` writes only ``number_matrix/total`` and
-requires an explicitly shared ``basis`` parameter. That parameter may contain
-several SPO names in the requested order. Species-specific basis children,
-even identical lists, cannot be used with ``spin_summed=yes``. For spinor
-wavefunctions omit ``spin_summed`` entirely; either explicit value is rejected,
-and the estimator measures the whole spinor without spin projection.
+SpinDensity, MagnetizationDensity and EnergyDensity use
+``representation="cartesian_histogram"``. The cell vectors are rows in
+``cell``, the corner and lattice lengths are in ``Bohr``, and voxels are
+flattened in C order. ``bin_edges/0``, ``bin_edges/1`` and ``bin_edges/2``
+are fractional cell coordinates including the endpoints zero and one.
+Compute bin centers from adjacent edge averages. ``boundary_conditions``
+describes whether each grid edge wraps or clips. It is separate from
+``simulation_boundary_conditions``.
 
-EnergyDensity writes total W/T/V in the first three field columns, followed
-by electron species triples in resolved mode. The ``fields`` dataset labels
-all columns, including outside arrays. The electron interaction allocation is
-the Hamiltonian per-particle listener allocation: symmetric half-pair shares
-for pair interactions and one-body contributions on their electron. Ionic
-listener shares remain in total fields or separate ion-point output and are
-excluded from electron species fields. Spin-orbit listener contributions
-remain part of the total spinor potential energy.
-
-Resolved PairCorrelation also writes the total AA distribution using pair-population
-weights. The name ``total`` identifies aggregate density and explicitly
-requested spin-summed matrix output.
+Whole-spinor measurements use the single ``species/0`` channel for the
+applicable spatial observables. The optional ``species_summed=yes`` setting
+applies to the collinear 1RDM and requires an explicitly shared ``basis``.
+The default writes separate species matrices. Omit this option for whole-spinor
+1RDM measurements. Batched estimator inputs reject the former
+``spin_resolved`` option.
 
 Batched 1RDM k-point blocks and readers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2915,19 +2898,24 @@ Sampled basis vectors and wavefunction ratios are shared across sectors where
 possible; those costs need not shrink with matrix storage. Unequal block sizes
 are stored separately::
 
-  /rdm/number_matrix/u/kpoints                 [N_sectors,3]
-  /rdm/number_matrix/u/kpoint_cell             [3,3]
-  /rdm/number_matrix/u/block_0/orbital_indices  [B_0]
-  /rdm/number_matrix/u/block_0/value            [MC_blocks,B_0,B_0,(2)]
-  /rdm/number_matrix/u/block_1/orbital_indices  [B_1]
-  /rdm/number_matrix/u/block_1/value            [MC_blocks,B_1,B_1,(2)]
+  /rdm/output_metadata/species/0/kpoints                        [N_sectors,3]
+  /rdm/output_metadata/species/0/kpoint_cell                    [3,3]
+  /rdm/output_metadata/species/0/block_0/orbital_indices        [B_0]
+  /rdm/output_metadata/species/0/block_0/matrix_axis_indices    [B_0]
+  /rdm/species/0/block_0/value                                 [MC_blocks,B_0,B_0,(2)]
+  /rdm/species/0/block_1/value                                 [MC_blocks,B_1,B_1,(2)]
 
-Row ``i`` in ``kpoints`` identifies ``block_i``. Lattice vectors in
-``kpoint_cell`` are rows in Bohr; k-vectors are reciprocal coordinates including
-``2*pi`` with translation phase ``exp(+i*2*pi*k.n)``. Each channel has its own
-block list. ``orbital_indices`` maps each row and column to its basis manifest;
-dense output carries the same map. No block padding is applied. The final
-real/imaginary axis is present only when ``complex_output`` is true.
+Row ``i`` in ``kpoints`` identifies ``block_i``. The ``kpoint_cell`` lattice
+vectors are rows in Bohr. K-vectors use reduced reciprocal coordinates,
+with translation phase ``exp(+i*2*pi*dot(kpoint,n))``. Each channel has its
+own sector list. ``matrix_axis_indices`` selects axes from its basis manifest.
+``orbital_indices`` gives the zero-based order in the original source file for
+each axis, independent of blocking or selection. ES-HDF indices are ordered
+by k-point, spin, then band. Gaussian coefficient indices use the row of the
+identified dataset. An axis without a unique source orbital is recorded as
+``-1`` and identified by its full manifest expansion. Dense channels record
+both mappings directly under the channel metadata. Complex histories add
+a final axis containing the real and imaginary parts in that order.
 
 Nexus ``estimator_hdf.read_density_matrices(path, name='rdm')`` returns an
 instance record with ``channels``. Each channel contains a ``blocks`` list;
@@ -2986,7 +2974,9 @@ trial orbital is added. Equality of the two contributor norms is derived from
 their non-self-conjugate translation sector in a checked commensurate cell.
 Unsupported or incomplete constructions are diagnosed.
 
-``<instance>/orbital_manifest`` has a versioned schema. Each ``basis_i`` records
+``<instance>/output_metadata/orbital_manifest`` has its own version.
+``transformation_applied=true`` identifies the transformation already used in
+the measured basis. Each ``basis_i`` records
 source file/dataset/band references, both real contributors, normalization
 domains and derivations, selected native indices, measured-axis roles, and a
 sparse contributor-to-axis transformation. Coefficients have real/imaginary

@@ -18,7 +18,6 @@ MomentumDistributionInput::MomentumDistributionInput(xmlNodePtr cur)
 {
   // This results in checkParticularValidity being called on MomentumDistributionInput
   input_section_.readXML(cur);
-  readSpinResolved(input_section_);
 
   auto setIfInInput = [&](auto& var, const std::string& tag) -> bool { return input_section_.setIfInInput(var, tag); };
   setIfInInput(name_, "name");
@@ -27,6 +26,11 @@ MomentumDistributionInput::MomentumDistributionInput(xmlNodePtr cur)
   setIfInInput(kmax0_, "kmax0");
   setIfInInput(kmax1_, "kmax1");
   setIfInInput(kmax2_, "kmax2");
+  input_section_.recordEffective("samples", samples_);
+  input_section_.recordEffective("kmax", kmax_);
+  input_section_.recordEffective("kmax0", kmax0_);
+  input_section_.recordEffective("kmax1", kmax1_);
+  input_section_.recordEffective("kmax2", kmax2_);
   if (samples_ <= 0)
     throw UniformCommunicateError("MomentumDistribution input: samples must be positive");
   for (const Real cutoff : {kmax_, kmax0_, kmax1_, kmax2_})

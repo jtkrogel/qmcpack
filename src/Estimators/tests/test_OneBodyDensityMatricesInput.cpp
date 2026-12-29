@@ -176,18 +176,18 @@ TEST_CASE("1RDM spin sum input preserves absence and blocks explicit spinor sele
     for (bool parameter : {false, true})
     {
       Libxml2Document doc;
-      const auto attribute = option.empty() || parameter ? "" : " spin_summed='"+option+"'";
-      const auto child = option.empty() || !parameter ? "" : "<parameter name='spin_summed'>"+option+"</parameter>";
+      const auto attribute = option.empty() || parameter ? "" : " species_summed='"+option+"'";
+      const auto child = option.empty() || !parameter ? "" : "<parameter name='species_summed'>"+option+"</parameter>";
       REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'"+attribute+"><parameter name='basis'>a b</parameter>"+child+"</estimator>"));
       OneBodyDensityMatricesInput input(doc.getRoot());
-      CHECK(input.get_spin_summed()==(option=="yes"));
-      CHECK(input.has_spin_summed()==!option.empty());
+      CHECK(input.get_species_summed()==(option=="yes"));
+      CHECK(input.has_species_summed()==!option.empty());
       input.resolveSpin(false,"rdm");
-      CHECK(input.separateSpinChannels()==(option!="yes"));
+      CHECK(input.separateSpeciesChannels()==(option!="yes"));
       if (option.empty())
       {
         input.resolveSpin(true,"rdm");
-        CHECK_FALSE(input.separateSpinChannels());
+        CHECK(input.separateSpeciesChannels());
         CHECK(input.is_automatic_spinor());
       }
       else CHECK_THROWS_AS(input.resolveSpin(true,"rdm"),UniformCommunicateError);
