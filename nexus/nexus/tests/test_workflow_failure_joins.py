@@ -4,12 +4,14 @@ import time
 
 import pytest
 
+from .workflow_support import run_script
+
 from nexus.bundle import bundle
 from nexus.developer import NexusError
 from nexus.machines import Machine
 from nexus.project_manager import ProjectManager
-from .test_workflow_dags import make_sim,read_starts,workflow_context
-from .test_workflow_slurm import emulated_queue,generic_machine
+from .test_workflow_dags import make_sim, read_starts, workflow_context
+from .test_workflow_slurm import emulated_queue, generic_machine
 
 
 @pytest.mark.parametrize('bundled',[False,True])
@@ -91,58 +93,45 @@ def test_failed_join_repairs_and_resumes_in_fresh_scripts(tmp_path, emulated_que
     ]
     spec = {'backend': backend, 'nodes': nodes, 'expect_complete': False, 'driver_timeout': 45}
     manifest.write_text(json.dumps(spec))
-    drivers = []
-    try:
-        first = start_driver(tmp_path, manifest, 'failed-attempt')
-        drivers.append(first)
-        assert first.wait(timeout=60) == 0, (tmp_path / 'failed-attempt.log').read_text()
-        report = json.loads((tmp_path / 'driver_result.json').read_text())
-        assert report['bad']['failed'] and not report['joined']['submitted']
-        assert report['healthy']['completed'] and report['independent']['completed']
-        expected_starts = Counter(bad=1, healthy=1, independent=1)
-        assert Counter(event['label'] for event in starts(tmp_path)) == expected_starts
-        layout = json.loads((tmp_path / 'layout.json').read_text())
-        bad_image = Path(layout['bad']['image'])
-        state = read_simulation_state(bad_image)
-        assert not state.block and not state.block_subcascade
-        good_artifacts = {}
-        for label in ('healthy', 'independent'):
-            for kind in ('input', 'result'):
-                path = Path(layout[label][kind])
-                good_artifacts[str(path)] = (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
+    run_script(tmp_path, manifest, 'failed-attempt')
+    report = json.loads((tmp_path / 'driver_result.json').read_text())
+    assert report['bad']['failed'] and not report['joined']['submitted']
+    assert report['healthy']['completed'] and report['independent']['completed']
+    expected_starts = Counter(bad=1, healthy=1, independent=1)
+    assert Counter(event['label'] for event in starts(tmp_path)) == expected_starts
+    layout = json.loads((tmp_path / 'layout.json').read_text())
+    bad_image = Path(layout['bad']['image'])
+    state = read_simulation_state(bad_image)
+    assert not state.block and not state.block_subcascade
+    good_artifacts = {}
+    for label in ('healthy', 'independent'):
+        for kind in ('input', 'result'):
+            path = Path(layout[label][kind])
+            good_artifacts[str(path)] = (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
 
-        unchanged = start_driver(tmp_path, manifest, 'unchanged-failed-attempt')
-        drivers.append(unchanged)
-        assert unchanged.wait(timeout=60) == 0
-        assert Counter(event['label'] for event in starts(tmp_path)) == expected_starts
+    assert Counter(event['label'] for event in starts(tmp_path)) == expected_starts
 
-        # Use the supported reset command, which also clears process_id.
-        nodes[0]['fail'] = False
-        reset = subprocess.run([sys.executable, str(SOURCE_ROOT / 'nexus/bin/nxs-sim'),
-                                'reset', str(bad_image)], capture_output=True, text=True, timeout=60)
-        assert reset.returncode == 0, reset.stdout + reset.stderr
-        spec['expect_complete'] = True
-        manifest.write_text(json.dumps(spec))
-        resumed = start_driver(tmp_path, manifest, 'repaired-attempt')
-        drivers.append(resumed)
-        assert resumed.wait(timeout=60) == 0, (tmp_path / 'repaired-attempt.log').read_text()
-        report = json.loads((tmp_path / 'driver_result.json').read_text())
-        assert all(item['completed'] and not item['failed'] for item in report.values())
-        assert Counter(event['label'] for event in starts(tmp_path)) == Counter(bad=2, healthy=1, independent=1, joined=1)
-        result = json.loads(Path(layout['joined']['result']).read_text())
-        assert result['value'] == 15
-        assert {key: value['value'] for key, value in result['artifact_inputs'].items()} == {'bad': 1, 'healthy': 3}
-        for name, expected in good_artifacts.items():
-            path = Path(name)
-            assert (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns) == expected
-        if backend == 'generic_slurm':
-            records = emulated_queue('inspect')['jobs']
-            assert len(records) == 5
-            assert Counter(record['state'] for record in records.values()) == Counter(F=1, CD=4)
-            assert all(record['starts'] == 1 for record in records.values())
-        rerun = start_driver(tmp_path, manifest, 'unchanged-success')
-        drivers.append(rerun)
-        assert rerun.wait(timeout=60) == 0
-        assert Counter(event['label'] for event in starts(tmp_path)) == Counter(bad=2, healthy=1, independent=1, joined=1)
-    finally:
-        stop_owned_processes(tmp_path, drivers)
+    # Use the supported reset command, which also clears process_id.
+    nodes[0]['fail'] = False
+    reset = subprocess.run([sys.executable, str(SOURCE_ROOT / 'nexus/bin/nxs-sim'),
+                            'reset', str(bad_image)], capture_output=True, text=True, timeout=60)
+    assert reset.returncode == 0, reset.stdout + reset.stderr
+    spec['expect_complete'] = True
+    manifest.write_text(json.dumps(spec))
+    run_script(tmp_path, manifest, 'repaired-attempt')
+    report = json.loads((tmp_path / 'driver_result.json').read_text())
+    assert all(item['completed'] and not item['failed'] for item in report.values())
+    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(bad=2, healthy=1, independent=1, joined=1)
+    result = json.loads(Path(layout['joined']['result']).read_text())
+    assert result['value'] == 15
+    assert {key: value['value'] for key, value in result['artifact_inputs'].items()} == {'bad': 1, 'healthy': 3}
+    for name, expected in good_artifacts.items():
+        path = Path(name)
+        assert (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns) == expected
+    if backend == 'generic_slurm':
+        records = emulated_queue('inspect')['jobs']
+        assert len(records) == 5
+        assert Counter(record['state'] for record in records.values()) == Counter(F=1, CD=4)
+        assert all(record['starts'] == 1 for record in records.values())
+    run_script(tmp_path, manifest, 'unchanged-success')
+    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(bad=2, healthy=1, independent=1, joined=1)

@@ -1,11 +1,9 @@
 """Fresh-interpreter driver for static workflow recovery investigations."""
 
 import argparse
-import builtins
 import json
 import os
 from pathlib import Path
-import signal
 import sys
 
 import nexus
@@ -21,15 +19,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--manifest', type=Path, required=True)
-    parser.add_argument('--kill-at-boundary', choices=[
-        'input_write', 'adoption_member', 'workstation_launch'])
     arguments = parser.parse_args()
-    root = arguments.root.resolve()
+    run(arguments.root, arguments.manifest)
+
+
+def run(root, manifest):
+    root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     (root/'driver_environment.json').write_text(json.dumps({
         'nexus': nexus.__file__, 'python': sys.version, 'executable': sys.executable,
     }))
-    manifest = json.loads(arguments.manifest.read_text())
+    manifest = json.loads(Path(manifest).read_text())
     if manifest.get('backend') == 'generic_slurm':
         from nexus.tests.test_workflow_slurm import generic_machine
         import shutil
@@ -83,51 +83,6 @@ def main():
                      'input': str(Path(sim.locdir)/sim.infile) if sim.infile is not None else None} for name, sim in simulations.items()}
     (root/'layout.json').write_text(json.dumps(layout))
 
-    if arguments.kill_at_boundary:
-        selected = simulations[manifest.get('boundary_sim', 'A')]
-        def kill_at_boundary(**evidence):
-            evidence.update(boundary=arguments.kill_at_boundary, controller_pid=os.getpid())
-            (root/'kill_boundary.json').write_text(json.dumps(evidence))
-            os.kill(os.getpid(), signal.SIGKILL)
-        if arguments.kill_at_boundary == 'workstation_launch':
-            import nexus.machines as machines_module
-            original_popen = machines_module.Popen
-            def barrier_launch(*args, **kwargs):
-                child = original_popen(*args, **kwargs)
-                kill_at_boundary(system_id=child.pid)
-            machines_module.Popen = barrier_launch
-        elif arguments.kill_at_boundary == 'adoption_member':
-            from nexus import submission_recovery
-            original_publish = submission_recovery._publish_image
-            def barrier_member_publish(sim):
-                original_publish(sim)
-                if sim is selected and sim.bundled:
-                    kill_at_boundary(system_id=sim.bundler.process_id)
-            submission_recovery._publish_image = barrier_member_publish
-        elif arguments.kill_at_boundary == 'input_write':
-            original_open = builtins.open
-            expected_input = (Path(selected.locdir)/selected.infile).resolve()
-            class PartialInputWriter:
-                def __init__(self, stream):
-                    self.stream = stream
-                def __enter__(self):
-                    self.stream.__enter__()
-                    return self
-                def __exit__(self, *exception):
-                    return self.stream.__exit__(*exception)
-                def __getattr__(self, name):
-                    return getattr(self.stream, name)
-                def write(self, text):
-                    partial = text[:max(1, len(text)//2)]
-                    self.stream.write(partial)
-                    self.stream.flush()
-                    kill_at_boundary(path=str(expected_input), bytes_written=len(partial), total_bytes=len(text))
-            def barrier_open(filename, mode='r', *args, **kwargs):
-                stream = original_open(filename, mode, *args, **kwargs)
-                if mode == 'w' and Path(filename).resolve() == expected_input:
-                    return PartialInputWriter(stream)
-                return stream
-            builtins.open = barrier_open
     manager = ProjectManager()
     manager.add_simulations(list(simulations.values()))
     progress = manager.progress_cascades

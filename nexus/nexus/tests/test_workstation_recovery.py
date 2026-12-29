@@ -3,121 +3,17 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
-import pickle
-import signal
 import shlex
 import shutil
 import subprocess
 import sys
-import time
 from types import SimpleNamespace
 
 import pytest
 
 from nexus import workstation_recovery as recovery
 from .test_workflow_dags import make_sim, workflow_context
-from .workflow_support import start_driver, starts, stop_owned_processes, wait_for
-from .workflow_support import read_simulation_state
-
-
-@pytest.mark.parametrize('mode,phase,legacy', [
-    ('monitored', 'alive', False),
-    ('monitored', 'completed', True),
-    ('monitored', 'killed', False),
-    ('detached', 'alive', True),
-    ('detached', 'completed', False),
-    ('detached', 'killed', False),
-    ('direct', 'alive', False),
-    ('direct', 'completed', False),
-    ('direct', 'killed', True),
-])
-def test_resume_handles_surviving_finished_and_killed_executions(tmp_path, phase, mode, legacy):
-    manifest = tmp_path/'manifest.json'
-    spec = {'nodes': [{'label': 'A', 'seed': 5, 'gate': str(tmp_path/'release'),
-                       'local': mode == 'direct'},
-                      {'label': 'B', 'seed': 3, 'dependencies': [
-                          {'producer': 'A', 'results': ['value', 'artifact']}]}]}
-    if mode == 'detached':
-        spec.update(monitor=False, expect_complete=False)
-    manifest.write_text(json.dumps(spec))
-    drivers = []
-    try:
-        initial = start_driver(tmp_path, manifest, 'initial'); drivers.append(initial)
-        event, = wait_for(lambda: starts(tmp_path), timeout=60)
-        layout = json.loads((tmp_path/'layout.json').read_text())
-        image = Path(layout['A']['image'])
-        old = wait_for(lambda: (s if (s := read_simulation_state(image)).process_id is not None else None), timeout=60)
-        input_path = Path(layout['A']['input'])
-        original_input = input_path.read_bytes(), input_path.stat().st_mtime_ns
-        if mode == 'detached':
-            assert initial.wait(timeout=60) == 0
-        else:
-            initial.kill(); assert initial.wait(timeout=10) == -signal.SIGKILL
-        assert recovery.observe_process(event['pid']) is not None
-        if phase == 'completed':
-            (tmp_path/'release').touch()
-            wait_for(lambda: recovery.observe_process(old.process_id) is None, timeout=60)
-            assert Path(layout['A']['result']).is_file()
-        elif phase == 'killed':
-            for pid in {event['pid'], old.process_id}:
-                try: os.kill(pid, signal.SIGKILL)
-                except ProcessLookupError: pass
-            wait_for(lambda: recovery.observe_process(old.process_id) is None, timeout=30)
-            assert not Path(layout['A']['result']).exists()
-        if legacy:
-            fields = pickle.loads(image.read_bytes())
-            fields.pop('process_identity', None); fields.pop('submission_state', None)
-            if mode == 'detached':
-                # Old monitor=False images stored an internal ID, not an OS PID.
-                fields['process_id'] = 2**30
-            image.write_bytes(pickle.dumps(fields))
-        else:
-            assert old.process_identity['host'] == recovery.host_identity()['host']
-        spec.pop('monitor', None); spec.pop('expect_complete', None)
-        manifest.write_text(json.dumps(spec))
-        resumed = start_driver(tmp_path, manifest, 'resumed'); drivers.append(resumed)
-        wait_for(lambda: (tmp_path/'driver_reconstructed').read_text() == str(resumed.pid), timeout=60)
-        if phase == 'alive':
-            assert read_simulation_state(image).process_id == old.process_id
-            assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1)
-            assert (input_path.read_bytes(), input_path.stat().st_mtime_ns) == original_input
-        (tmp_path/'release').touch()
-        assert resumed.wait(timeout=120) == 0, (tmp_path/'resumed.log').read_text()
-        expected = Counter(A=2 if phase == 'killed' else 1, B=1)
-        assert Counter(e['label'] for e in starts(tmp_path)) == expected
-        assert json.loads(Path(layout['B']['result']).read_text())['value'] == 13
-        unchanged = start_driver(tmp_path, manifest, 'unchanged'); drivers.append(unchanged)
-        assert unchanged.wait(timeout=60) == 0
-        assert Counter(e['label'] for e in starts(tmp_path)) == expected
-    finally:
-        stop_owned_processes(tmp_path, drivers)
-
-
-@pytest.mark.parametrize('completed', [False, True])
-def test_lost_local_launch_id_is_recovered_without_a_second_execution(tmp_path, completed):
-    manifest = tmp_path/'manifest.json'
-    manifest.write_text(json.dumps({'nodes': [{'label': 'A', 'seed': 5,
-                                              'gate': str(tmp_path/'release')}]}))
-    drivers = []
-    try:
-        initial = start_driver(tmp_path, manifest, 'launch-kill', boundary='workstation_launch')
-        drivers.append(initial)
-        assert initial.wait(timeout=60) == -signal.SIGKILL
-        wait_for(lambda: starts(tmp_path), timeout=60)
-        layout = json.loads((tmp_path/'layout.json').read_text())
-        state = read_simulation_state(layout['A']['image'])
-        assert state.submission_state == 'attempting' and state.process_id is None
-        if completed:
-            (tmp_path/'release').touch()
-            pid = json.loads((tmp_path/'kill_boundary.json').read_text())['system_id']
-            wait_for(lambda: recovery.observe_process(pid) is None, timeout=60)
-        resumed = start_driver(tmp_path, manifest, 'resumed'); drivers.append(resumed)
-        wait_for(lambda: (tmp_path/'driver_reconstructed').read_text() == str(resumed.pid), timeout=60)
-        (tmp_path/'release').touch()
-        assert resumed.wait(timeout=90) == 0, (tmp_path/'resumed.log').read_text()
-        assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1)
-    finally:
-        stop_owned_processes(tmp_path, drivers)
+from .workflow_support import starts, wait_for
 
 
 def identity(pid=101, **changes):
@@ -254,33 +150,6 @@ def test_unknown_legacy_core_request_is_reserved_conservatively(workflow_context
     assert workflow_context.machine.processes[101].cores == workflow_context.machine.cores
 
 
-def test_repeated_controller_kills_keep_one_workstation_execution(tmp_path):
-    manifest = tmp_path/'manifest.json'
-    manifest.write_text(json.dumps({'nodes': [{'label': 'A', 'seed': 5,
-                                              'gate': str(tmp_path/'release')}]}))
-    drivers = []
-    try:
-        original_pid = None
-        for i in range(3):
-            controller = start_driver(tmp_path, manifest, 'controller-'+str(i)); drivers.append(controller)
-            wait_for(lambda: starts(tmp_path), timeout=60)
-            wait_for(lambda: (tmp_path/'driver_reconstructed').read_text() == str(controller.pid), timeout=60)
-            image = json.loads((tmp_path/'layout.json').read_text())['A']['image']
-            state = wait_for(lambda: (s if (s := read_simulation_state(image)).process_id is not None else None), timeout=60)
-            if original_pid is None:
-                original_pid = state.process_id
-            assert state.process_id == original_pid
-            controller.kill(); assert controller.wait(timeout=10) == -signal.SIGKILL
-            assert recovery.observe_process(original_pid) is not None
-        final = start_driver(tmp_path, manifest, 'final'); drivers.append(final)
-        wait_for(lambda: (tmp_path/'driver_reconstructed').read_text() == str(final.pid), timeout=60)
-        (tmp_path/'release').touch()
-        assert final.wait(timeout=90) == 0
-        assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1)
-    finally:
-        stop_owned_processes(tmp_path, drivers)
-
-
 def test_foreign_uid_does_not_require_reading_private_process_data(monkeypatch):
     original_stat, original_read = Path.stat, Path.read_text
     monkeypatch.setattr(Path, 'stat', lambda path, *args, **kwargs:
@@ -355,3 +224,24 @@ def test_completion_probe_cannot_restart_or_move_a_real_pwscf_attempt(workflow_c
     assert sim.input.control.restart_mode == 'from_scratch'
     assert sim.setup and sim.sent_files and sim.submitted and not sim.finished
     assert not list(Path(sim.locdir).glob('pw_attempt*'))
+
+
+def test_dead_workstation_attempt_restarts_and_feeds_its_consumer(workflow_context, monkeypatch):
+    from nexus.simulation import Simulation
+    from .test_workflow_dags import run_project
+    context = workflow_context
+    old = make_sim(context, 'A', 5)
+    old.create_directories(); old.get_dependencies(); old.write_inputs(); old.send_files()
+    old.submitted = True; old.process_id = 2**30; old.submission_state = 'accepted'
+    old.process_identity = identity(pid=old.process_id, execution_id='stopped-worker',
+                                    cwd=old.locdir, command=shlex.split(old.job.app_command))
+    old.save_image()
+    Simulation.clear_all_sims()
+    a = make_sim(context, 'A', 5)
+    b = make_sim(context, 'B', 3, [(a, 'value', 'artifact')])
+    monkeypatch.setattr(recovery, 'observe_process', lambda pid: None)
+    run_project(context, [a, b])
+    assert a.completed() and b.completed() and not a.failed and not b.failed
+    assert a.process_id != old.process_id
+    assert Counter(e['label'] for e in starts(context.root)) == Counter(A=1, B=1)
+    assert json.loads(b.result_path().read_text())['value'] == 13

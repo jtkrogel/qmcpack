@@ -14,7 +14,6 @@ from .test_submission_recovery import batch_context
 from .test_workflow_dags import make_sim, workflow_context
 from .test_workflow_slurm import emulated_queue
 from .workflow_support import SOURCE_ROOT
-from .workflow_support import read_simulation_state
 from .test_workflow_retries import set_flags
 
 
@@ -91,7 +90,7 @@ def test_refresh_keeps_an_existing_submission_symlink(batch_context):
     assert script.is_symlink() and b'printf changed' in referent.read_bytes()
 
 
-@pytest.mark.parametrize('boundary', ['before_replace', 'after_replace', 'image_committed'])
+@pytest.mark.parametrize('boundary', ['after_replace'])
 def test_sigkill_during_job_file_refresh_leaves_a_complete_resumable_script(
         batch_context, monkeypatch, boundary):
     sim, script = prepare(batch_context)

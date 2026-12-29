@@ -19,6 +19,8 @@ from .workflow_support import WorkflowInput, WorkflowSimulation
 
 @pytest.fixture
 def workflow_context(tmp_path, monkeypatch):
+    # Polling behavior is independent of forced whole-interpreter collection.
+    monkeypatch.setattr('gc.collect', lambda: 0)
     # Logging handlers own locks/streams and must be restored by identity.
     config = {name: (getattr(nexus_config, name) if name == 'main_log_handler'
                      else deepcopy(getattr(nexus_config, name)))

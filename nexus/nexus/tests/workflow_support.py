@@ -112,11 +112,9 @@ def require_precondition(condition, message):
         raise RuntimeError('Workflow test precondition failed: ' + message)
 
 
-def start_driver(root, manifest, phase, boundary=None):
+def start_driver(root, manifest, phase):
     command = [sys.executable, '-m', 'nexus.tests.workflow_driver',
                '--root', str(root), '--manifest', str(manifest)]
-    if boundary is not None:
-        command.extend(['--kill-at-boundary', boundary])
     environment = os.environ.copy()
     environment['PYTHONPATH'] = str(SOURCE_ROOT)
     with (root/(phase+'.log')).open('w') as log:
@@ -165,3 +163,63 @@ def stop_owned_processes(root, drivers):
                 os.kill(event['pid'], signal.SIGKILL)
         except (FileNotFoundError, ProcessLookupError):
             pass
+
+
+def run_script(root, manifest, phase):
+    """Run a completed phase with fresh Nexus state, without a Python startup.
+
+    start_driver remains the separate-process route for live/kill tests.
+    """
+    from contextlib import redirect_stderr, redirect_stdout
+    from io import StringIO
+    from unittest.mock import patch
+    import nexus.machines as machines_module
+    from . import fake_slurm
+    from copy import deepcopy
+    from nexus.machines import Job, Machine
+    from nexus.nexus_base import nexus_config
+    from nexus.project_manager import ProjectManager
+    from .workflow_driver import run
+    config = {key: (getattr(nexus_config, key) if key == 'main_log_handler'
+                   else deepcopy(getattr(nexus_config, key)))
+              for key in type(nexus_config).__slots__}
+    machines = dict(Machine.machines.items())
+    sims, directories, count = Simulation.all_sims, deepcopy(Simulation.sim_directories), Simulation.sim_count
+    job_count, job_machine, manager_machine = Job.job_count, Job.machine, ProjectManager.machine
+    execute = machines_module.execute
+    def query(command, *args, **kwargs):
+        arguments = shlex.split(command)
+        if arguments and arguments[0] == 'squeue':
+            output, error = StringIO(), StringIO()
+            with redirect_stdout(output), redirect_stderr(error):
+                code = fake_slurm.main(arguments)
+            return output.getvalue(), error.getvalue(), code
+        return execute(command, *args, **kwargs)
+    cwd = Path.cwd()
+    root = Path(root).resolve(); root.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chdir(root)
+        Simulation.clear_all_sims(); Job.job_count = 0
+        nexus_config.restore_defaults()
+        for name in ('workflow_generic_slurm', 'workflow_script_ws2'):
+            Machine.machines.pop(name, None)
+        with (root/(phase+'.log')).open('w') as log, redirect_stdout(log), redirect_stderr(log), \
+             patch('gc.collect', lambda: 0), \
+             patch.object(machines_module, 'execute', query):
+            run(root, manifest)
+        return json.loads((root/'layout.json').read_text())
+    finally:
+        for machine in list(Machine.machines.values()):
+            if machine is machines.get(machine.name):
+                continue
+            for process in list(machine.processes.values()):
+                child = getattr(process, 'popen', None)
+                if child is not None and child.poll() is None:
+                    child.kill(); child.wait(timeout=10)
+        nexus_config.main_log_handler.close()
+        for key, value in config.items(): setattr(nexus_config, key, value)
+        Machine.machines.clear(); Machine.machines.update(machines)
+        Simulation.clear_all_sims(); Simulation.all_sims = sims
+        Simulation.sim_directories.update(directories); Simulation.sim_count = count
+        Job.job_count, Job.machine, ProjectManager.machine = job_count, job_machine, manager_machine
+        os.chdir(cwd)

@@ -144,8 +144,8 @@ def query(arguments):
     return 0
 
 
-def main():
-    command, *arguments = sys.argv[1:]
+def main(argv=None):
+    command, *arguments = sys.argv[1:] if argv is None else argv
     if command == 'sbatch':
         return submit(arguments)
     if command == 'run-job':

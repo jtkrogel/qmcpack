@@ -1,10 +1,12 @@
 """Sequential controller handoff under the single-ProjectManager contract."""
 from collections import Counter
 import json
+import signal
 from pathlib import Path
 
-from .workflow_support import start_driver, starts, stop_owned_processes, wait_for
-from .workflow_support import read_simulation_state
+from .workflow_support import (
+    start_driver, starts, stop_owned_processes, wait_for, read_simulation_state,
+)
 
 
 def test_sequential_controllers_preserve_one_surviving_execution(tmp_path):
@@ -15,8 +17,15 @@ def test_sequential_controllers_preserve_one_surviving_execution(tmp_path):
     try:
         original_id = None
         for phase in ['first-controller', 'second-controller']:
+            spec['monitor'] = phase == 'second-controller'
+            manifest.write_text(json.dumps(spec))
             controller = start_driver(tmp_path, manifest, phase); drivers.append(controller)
-            assert controller.wait(timeout=120) == 0
+            if phase == 'first-controller':
+                assert controller.wait(timeout=120) == 0
+            else:
+                wait_for(lambda: (tmp_path/'driver_reconstructed').read_text() == str(controller.pid), timeout=60)
+                controller.kill()
+                assert controller.wait(timeout=10) == -signal.SIGKILL
             wait_for(lambda: starts(tmp_path), timeout=60)
             layout = json.loads((tmp_path/'layout.json').read_text())
             saved = read_simulation_state(layout['A']['image'])

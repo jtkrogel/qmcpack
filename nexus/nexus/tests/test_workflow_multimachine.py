@@ -6,12 +6,12 @@ import shutil
 
 import pytest
 
+from .workflow_support import run_script, starts
+
 from nexus import submission_recovery as recovery
 from nexus.project_manager import ProjectManager
 from .test_submission_recovery import batch_context
 from .test_workflow_dags import make_sim, workflow_context
-from .workflow_support import starts, stop_owned_processes
-from .test_workflow_retries import run_script
 from .test_workflow_slurm import emulated_queue
 
 
@@ -21,24 +21,20 @@ def test_copied_completed_producer_uses_the_new_root_for_new_consumers(tmp_path,
     source.mkdir()
     manifest = source/'manifest.json'
     manifest.write_text(json.dumps({'results': results, 'nodes': [{'label': 'A', 'seed': 2}]}))
-    drivers = []
-    try:
-        run_script(source, manifest, 'original', drivers)
-        shutil.copytree(source, target)
-        shutil.rmtree(source)
-        manifest = target/'manifest.json'
-        manifest.write_text(json.dumps({'nodes': [
-            {'label': 'B', 'seed': 3, 'dependencies': [
-                {'producer': 'A', 'results': ['value', 'artifact']}]},
-            {'label': 'A', 'seed': 2}]}))
-        layout = run_script(target, manifest, 'continued', drivers)
-        result = json.loads(Path(layout['B']['result']).read_text())
-        assert result['value'] == 7
-        assert result['artifact_inputs']['A']['path'] == layout['A']['result']
-        assert Counter(event['label'] for event in starts(target)) == Counter(A=1, B=1)
-        assert not source.exists()
-    finally:
-        stop_owned_processes(target if target.exists() else source, drivers)
+    run_script(source, manifest, 'original')
+    shutil.copytree(source, target)
+    shutil.rmtree(source)
+    manifest = target/'manifest.json'
+    manifest.write_text(json.dumps({'nodes': [
+        {'label': 'B', 'seed': 3, 'dependencies': [
+            {'producer': 'A', 'results': ['value', 'artifact']}]},
+        {'label': 'A', 'seed': 2}]}))
+    layout = run_script(target, manifest, 'continued')
+    result = json.loads(Path(layout['B']['result']).read_text())
+    assert result['value'] == 7
+    assert result['artifact_inputs']['A']['path'] == layout['A']['result']
+    assert Counter(event['label'] for event in starts(target)) == Counter(A=1, B=1)
+    assert not source.exists()
 
 
 @pytest.mark.parametrize('backend', ['workstation', 'generic_slurm'])
@@ -47,20 +43,16 @@ def test_changed_script_path_is_fresh_even_with_the_same_identifier(
     manifest = tmp_path/'manifest.json'
     spec = {'backend': backend, 'nodes': [{'label': 'A', 'seed': 2}, {'label': 'C', 'seed': 7}]}
     manifest.write_text(json.dumps(spec))
-    drivers = []
-    try:
-        layout = run_script(tmp_path, manifest, 'old-path', drivers)
-        old_result = Path(layout['A']['result'])
-        old_bytes = old_result.read_bytes()
-        spec['nodes'][0].update(path='new_A', seed=31)
-        manifest.write_text(json.dumps(spec))
-        layout = run_script(tmp_path, manifest, 'new-path', drivers)
-        assert Path(layout['A']['result']) != old_result
-        assert json.loads(Path(layout['A']['result']).read_text())['value'] == 31
-        assert old_result.read_bytes() == old_bytes
-        assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=2, C=1)
-    finally:
-        stop_owned_processes(tmp_path, drivers)
+    layout = run_script(tmp_path, manifest, 'old-path')
+    old_result = Path(layout['A']['result'])
+    old_bytes = old_result.read_bytes()
+    spec['nodes'][0].update(path='new_A', seed=31)
+    manifest.write_text(json.dumps(spec))
+    layout = run_script(tmp_path, manifest, 'new-path')
+    assert Path(layout['A']['result']) != old_result
+    assert json.loads(Path(layout['A']['result']).read_text())['value'] == 31
+    assert old_result.read_bytes() == old_bytes
+    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=2, C=1)
 
 
 def test_inactive_batch_state_never_enters_reconciliation(batch_context, monkeypatch):
@@ -98,25 +90,20 @@ def test_workstation_to_cluster_switch_can_add_a_bundle_and_consumer(
     ]
     manifest = source/'manifest.json'
     manifest.write_text(json.dumps({'nodes': nodes, 'expect_complete': False}))
-    drivers = []
-    try:
-        run_script(source, manifest, 'desktop', drivers)
-        assert Counter(event['label'] for event in starts(source)) == Counter(A=1, B=1, R=1, S=1)
-        shutil.copytree(source, target)
-        shutil.rmtree(source)
-        for node in nodes: node['block'] = False
-        nodes.insert(0, {'label': 'D', 'seed': 17, 'dependencies': [
-            {'producer': 'Q1', 'results': ['value']},
-            {'producer': 'Q2', 'results': ['artifact']}]})
-        manifest = target/'manifest.json'
-        manifest.write_text(json.dumps({'backend': 'generic_slurm', 'nodes': nodes,
-            'bundles': [{'label': 'bundle', 'members': ['Q1', 'Q2'], 'serial': serial}]}))
-        layout = run_script(target, manifest, 'cluster', drivers)
-        assert json.loads(Path(layout['D']['result']).read_text())['value'] == 62
-        assert Counter(event['label'] for event in starts(target)) == Counter(A=1, B=1, R=1, S=1, Q1=1, Q2=1, D=1)
-        jobs = emulated_queue('inspect')['jobs']
-        assert len(jobs) == 2 and {row['name'] for row in jobs.values()} == {'bundle', 'D'}
-        run_script(target, manifest, 'unchanged', drivers)
-        assert len(emulated_queue('inspect')['jobs']) == 2
-    finally:
-        stop_owned_processes(target if target.exists() else source, drivers)
+    run_script(source, manifest, 'desktop')
+    assert Counter(event['label'] for event in starts(source)) == Counter(A=1, B=1, R=1, S=1)
+    shutil.copytree(source, target)
+    shutil.rmtree(source)
+    for node in nodes: node['block'] = False
+    nodes.insert(0, {'label': 'D', 'seed': 17, 'dependencies': [
+        {'producer': 'Q1', 'results': ['value']},
+        {'producer': 'Q2', 'results': ['artifact']}]})
+    manifest = target/'manifest.json'
+    manifest.write_text(json.dumps({'backend': 'generic_slurm', 'nodes': nodes,
+        'bundles': [{'label': 'bundle', 'members': ['Q1', 'Q2'], 'serial': serial}]}))
+    layout = run_script(target, manifest, 'cluster')
+    assert json.loads(Path(layout['D']['result']).read_text())['value'] == 62
+    assert Counter(event['label'] for event in starts(target)) == Counter(A=1, B=1, R=1, S=1, Q1=1, Q2=1, D=1)
+    jobs = emulated_queue('inspect')['jobs']
+    assert len(jobs) == 2 and {row['name'] for row in jobs.values()} == {'bundle', 'D'}
+    assert len(emulated_queue('inspect')['jobs']) == 2

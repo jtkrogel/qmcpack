@@ -4,7 +4,8 @@ import json
 
 import pytest
 
-from .workflow_support import require_precondition, start_driver, starts, stop_owned_processes
+from .workflow_support import run_script, require_precondition, starts
+
 from .test_workflow_dags import workflow_context
 
 
@@ -13,27 +14,17 @@ def test_blocking_prepared_simulation_prevents_submission(tmp_path):
     node = {'label': 'A', 'seed': 5}
     manifest.write_text(json.dumps({'nodes': [node], 'stages': ['setup'],
                                     'expect_complete': False}))
-    drivers = []
-    try:
-        prepared = start_driver(tmp_path, manifest, 'prepared')
-        drivers.append(prepared)
-        require_precondition(prepared.wait(timeout=60) == 0, 'single-node preparation')
-        require_precondition(starts(tmp_path) == [], 'setup must not execute the application')
-        node['block'] = True
-        manifest.write_text(json.dumps({'nodes': [node], 'expect_complete': False}))
-        blocked = start_driver(tmp_path, manifest, 'blocked')
-        drivers.append(blocked)
-        assert blocked.wait(timeout=60) == 0, (tmp_path/'blocked.log').read_text()
-        assert starts(tmp_path) == [], 'Restoring old state ignored the new block request'
-        assert not json.loads((tmp_path/'driver_result.json').read_text())['A']['submitted']
-        node['block'] = False
-        manifest.write_text(json.dumps({'nodes': [node]}))
-        unblocked = start_driver(tmp_path, manifest, 'unblocked')
-        drivers.append(unblocked)
-        assert unblocked.wait(timeout=60) == 0
-        assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1)
-    finally:
-        stop_owned_processes(tmp_path, drivers)
+    run_script(tmp_path, manifest, 'prepared')
+    require_precondition(starts(tmp_path) == [], 'setup must not execute the application')
+    node['block'] = True
+    manifest.write_text(json.dumps({'nodes': [node], 'expect_complete': False}))
+    run_script(tmp_path, manifest, 'blocked')
+    assert starts(tmp_path) == [], 'Restoring old state ignored the new block request'
+    assert not json.loads((tmp_path/'driver_result.json').read_text())['A']['submitted']
+    node['block'] = False
+    manifest.write_text(json.dumps({'nodes': [node]}))
+    run_script(tmp_path, manifest, 'unblocked')
+    assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1)
 
 
 @pytest.mark.parametrize('field', ['block', 'block_subcascade'])
