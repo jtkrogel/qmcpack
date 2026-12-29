@@ -12,31 +12,34 @@ terms, including the spin-orbit ECP when present.
 
 Reproduction
 ------------
-Use a Python with numpy, scipy and h5py for the fixture/analysis scripts. Nexus
-reader checks additionally need the repository's supported Python and dependencies.
-For example, from the lane workspace:
+Use a Python with NumPy, SciPy, and h5py for the fixture and analysis scripts.
+Nexus reader checks also need the repository's supported Python and dependencies.
+The `make_*.py` scripts prepare inputs and `make_restart.py` prepares a
+restart from an existing checkpoint. Run simulations separately and pass the
+saved run directory to the corresponding analysis script. For example, to
+check CI output from the initial and restarted runs:
 
-    taskset -c 4,6,14,15 env OPENBLAS_NUM_THREADS=1 /usr/bin/python3 \
-      qmcpack/tests/estimators/spin_contract/run_ci_matrix.py \
-      builds/complex/bin/qmcpack_complex runs/reproduce_ci
+    python tests/estimators/spin_contract/analyze_ci.py RUN_DIR
 
-This runs actual one-/two-electron CI with table, precomputed-table and adjoint
-algorithms, independent seeds, VMC/DMC transitions and checkpoint restarts.
-The two-electron eigenstate includes the independent nontrivial spatial-pair
-reference. Every run retains input/binary identities and full block histories.
+Use `analyze_collinear.py` for collinear estimator comparisons,
+`analyze_spinor_reference.py` for spinor reference comparisons, and
+`analyze_energy.py` for EnergyDensity conservation.
 
-The complete CPU configuration sweep is sequential and enforces the lane mask,
-build -j2 and at most four rank-times-thread workers:
+To check saved setup rejections:
 
-    taskset -c 4,5,6,7,14,15 env OPENBLAS_NUM_THREADS=1 /usr/bin/python3 \
-      qmcpack/tests/estimators/spin_contract/validate_matrix.py "$PWD" --resume
+    python tests/estimators/spin_contract/negative_inputs.py REJECTION_DIR
 
-It distinguishes MPI=OFF/OMP=OFF true serial, MPI-only, OpenMP-only and hybrid
-builds, in real/complex and full/mixed precision. Logs, binary/cache hashes,
-actual linked libraries, cases, statistics and completion status are retained.
-A profile is marked passed only after all its listed commands succeed. MPI
-initialization requires local runtime sockets; execute it in an environment
-that permits those sockets.
+The directory contains a `results.json` list with `type`, `option`, `form`,
+and `exit` fields for each case. Each `TYPE-OPTION-FORM` subdirectory contains
+its `run.log`. The complete set covers the six estimators with both values
+of `spin_resolved` in attribute and parameter form, plus
+`SpinDensity-omitted-absent`. The checker uses the recorded exit status and
+the fatal diagnostic, and rejects any case that produced a `stat.h5` file.
+
+The original CPU validation used true serial, MPI-only, OpenMP-only, and
+hybrid builds in real and complex arithmetic and in full and mixed precision.
+The saved run records retain the input and binary identities and full block
+histories.
 
 The matrix periodic fixtures additionally use --periodic-boundary: their Gaussian
 center lies on a cell face, so accepted moves cross both faces. Checkpoint-based
@@ -61,12 +64,9 @@ use the same rank and thread configuration as the positive runs.
 
 The 0.01 Ha exact harmonic-shell **block** guard remains strict. The CI analyzer
 records every block history, mean/error, arithmetic precision and guard result
-before returning failure. `run_ci_matrix.py --record-mixed-conditioning` can
-finish the other cases after a mixed-precision block-guard failure only when
-all overlap/pair references and the unchanged mean-energy guard pass. Such a
-case is retained as a failed diagnostic, not a strict pass. The configuration
-matrix records completion separately from strict success and exits nonzero after
-all profiles if any conditioning limit remains.
+before returning failure. The archived mixed-precision sweep retained energy
+block-guard failures after checking overlap and pair references and the
+mean-energy guard. The sweep records completion separately from strict success.
 
 An observed two-electron mixed/OMP case has one VMC block at 25.012791081 Ha,
 versus the exact 25 Ha. Its mean is 25.000101481 +/- 0.000099919 Ha; all four
