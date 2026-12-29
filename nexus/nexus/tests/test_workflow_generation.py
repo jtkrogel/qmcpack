@@ -41,12 +41,14 @@ def test_preparation_does_not_publish_fictional_completion(tmp_path, emulated_qu
             assert process.wait(timeout=120) == 0, (tmp_path/(phase+'.log')).read_text()
             assert not starts(tmp_path) and not emulated_queue('inspect')['jobs']
             layout = json.loads((tmp_path/'layout.json').read_text())
-            for row in layout.values():
+            for name, row in layout.items():
                 state = read_simulation_state(row['image'])
                 assert state.setup and state.sent_files
                 assert not any([state.submitted, state.finished, state.failed, state.got_output, state.analyzed])
                 assert state.process_id is None and state.submission_state is None and state.process_identity is None
-                assert not hasattr(state, '_dependencies_deferred')
+                # Durable preparation state is needed across interpreters;
+                # only the named-result consumer awaits real dependency data.
+                assert state._dependencies_deferred is (name == 'C')
         spec.pop('generate_only', None); spec.pop('stages', None); spec.pop('expect_complete')
         manifest.write_text(json.dumps(spec))
         for phase in ['execute', 'unchanged']:
@@ -54,6 +56,7 @@ def test_preparation_does_not_publish_fictional_completion(tmp_path, emulated_qu
             assert process.wait(timeout=120) == 0, (tmp_path/(phase+'.log')).read_text()
             assert Counter(row['label'] for row in starts(tmp_path)) == Counter(A=1, B=1, C=1)
             assert json.loads(Path(layout['C']['result']).read_text())['value'] == 18
+            assert not read_simulation_state(layout['C']['image'])._dependencies_deferred
         if backend == 'generic_slurm':
             assert len(emulated_queue('inspect')['jobs']) == (3 if bundle_mode == 'none' else 2)
     finally:

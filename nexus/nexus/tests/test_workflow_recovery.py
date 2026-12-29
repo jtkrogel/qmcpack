@@ -33,7 +33,7 @@ def start_driver(root, manifest, phase, kill_image=False, boundary=None):
     environment = os.environ.copy()
     environment['PYTHONPATH'] = str(SOURCE_ROOT)
     with (root/(phase+'.log')).open('w') as log:
-        return subprocess.Popen(command, cwd=SOURCE_ROOT, env=environment,
+        return subprocess.Popen(command, cwd=root, env=environment,
                                 stdout=log, stderr=subprocess.STDOUT,
                                 start_new_session=True)
 

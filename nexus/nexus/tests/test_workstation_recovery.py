@@ -130,10 +130,46 @@ def test_reused_pid_cannot_be_attached(workflow_context, monkeypatch):
 
 def test_foreign_host_is_not_treated_as_the_local_pid(workflow_context, monkeypatch):
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
-    sim.process_id = 101; sim.process_identity = identity(host='different-host')
+    sim.process_id = 101; sim.process_identity = identity(host='different-host', boot='another-boot')
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: pytest.fail('Foreign-host PID inspected locally'))
-    with pytest.raises(RuntimeError, match='belongs to host'):
-        recovery.restore(sim)
+    assert not recovery.restore(sim)
+    assert not workflow_context.machine.processes
+
+
+def test_hostname_change_does_not_reject_a_verified_local_process(workflow_context, monkeypatch):
+    sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
+    sim.process_id = 101; sim.process_identity = identity(host='old-hostname')
+    monkeypatch.setattr(recovery, 'observe_process', lambda pid: identity())
+    assert recovery.restore(sim)
+    assert workflow_context.machine.processes[101].job is sim.job
+
+
+@pytest.mark.parametrize('blocked', [False, True])
+@pytest.mark.parametrize('complete', [False, True])
+def test_copied_workstation_state_never_requires_the_former_host(
+        workflow_context, monkeypatch, blocked, complete):
+    context = workflow_context
+    sim = make_sim(context, 'A', 5); sim.create_directories()
+    sim.get_dependencies(); sim.write_inputs(); sim.send_files()
+    sim.submitted = True
+    sim.process_id = 2**30
+    sim.process_identity = identity(pid=sim.process_id, host='former-workstation', boot='different-boot')
+    if complete:
+        with (Path(sim.locdir)/sim.outfile).open('w') as out, (Path(sim.locdir)/sim.errfile).open('w') as err:
+            subprocess.run([sys.executable, str(Path(__file__).with_name('workflow_worker.py')),
+                            sim.infile, sim.result_path().name], cwd=sim.locdir,
+                           stdout=out, stderr=err, check=True, timeout=30)
+    sim.save_image()
+    sim.block = blocked
+    sim.reconstruct_cascade()
+    if blocked:
+        assert not context.machine.processes and not context.machine.waiting
+        assert not sim.finished and not sim.job.finished
+    else:
+        from .test_workflow_dags import run_project
+        run_project(context, [sim])
+        assert sim.completed() and not sim.failed
+        assert Counter(event['label'] for event in starts(context.root)) == Counter(A=1)
 
 
 def test_recovered_processes_reserve_original_cores_and_do_not_use_waitpid(workflow_context, monkeypatch):

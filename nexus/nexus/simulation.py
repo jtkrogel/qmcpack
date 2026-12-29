@@ -65,6 +65,7 @@
 #====================================================================#
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import shutil
@@ -74,8 +75,10 @@ import tempfile
 import traceback
 import uuid
 from collections.abc import Collection, Mapping
-from copy import deepcopy
+from contextlib import chdir
+from copy import copy, deepcopy
 from datetime import datetime
+from functools import partial
 from inspect import signature
 from os import PathLike
 from pathlib import Path
@@ -271,6 +274,8 @@ class Simulation(NexusCore):
         'process_id',
         'submission_state',
         'process_identity',
+        'submission_script_hash',
+        '_dependencies_deferred',
         # Properties of the executable
         'app_name',
         'app_props',
@@ -467,6 +472,8 @@ class Simulation(NexusCore):
         self.process_id     = None
         self.submission_state = None # Legacy/unknown until registered for batch submission.
         self.process_identity = None
+        self.submission_script_hash = None
+        self._dependencies_deferred = False
 
         if infile is None:
             self.infile  = self.identifier + self.infile_extension
@@ -640,6 +647,7 @@ class Simulation(NexusCore):
     def reset_indicators(self):
         self.submission_state = None
         self.process_identity = None
+        self._dependencies_deferred = False
         # Explicit reset starts a new execution; old receipts are history.
         if getattr(self,'job',None) is not None and self.job.batch_mode:
             for directory in {self.imlocdir,self.imremdir}:
@@ -972,7 +980,9 @@ class Simulation(NexusCore):
                 #end for
             #end for
             if not self.finished:
-                self._dependencies_deferred = True
+                self._dependencies_deferred = any(
+                    name != 'other' for dep in self.dependencies.values()
+                    for name in dep.result_names)
         else:
             for dep in self.dependencies.values():
                 sim = dep.sim
@@ -998,7 +1008,8 @@ class Simulation(NexusCore):
                 real_results = any(name != 'other' for dep in self.ordered_dependencies
                                    for name in dep.results)
                 unstarted = not self.submitted or self.job.status == self.job.states.waiting
-                if real_results and unstarted and (self.setup or self.sent_files):
+                if (real_results and unstarted and self._dependencies_deferred
+                        and (self.setup or self.sent_files)):
                     # Persist invalidation before touching generated input: a
                     # kill during refresh must retry writing and staging it.
                     self.setup = self.sent_files = False
@@ -1022,7 +1033,7 @@ class Simulation(NexusCore):
                         #end if
                     #end for
                 #end for
-                self.__dict__.pop('_dependencies_deferred', None)
+                self._dependencies_deferred = False
             #end if
         #end if
         if self.renew_app_command:
@@ -1079,7 +1090,7 @@ class Simulation(NexusCore):
     #end def save_image
 
 
-    def load_image(self, imagepath: StrPath | None = None) -> None:
+    def load_image(self, imagepath: StrPath | None = None, *, preserve_paths=False) -> bool:
         if imagepath is None:
             imagepath = os.path.join(self.imlocdir, self.sim_image)
 
@@ -1087,15 +1098,41 @@ class Simulation(NexusCore):
             sim_img = NexusUnpickler(img).load()
 
         sim_img = vars(sim_img) if not isinstance(sim_img, dict) else sim_img
+        preserved = set()
+        if preserve_paths:
+            if os.path.normpath(sim_img['path']) != os.path.normpath(self.path):
+                return False
+            preserved.update(('path', 'locdir', 'remdir', 'resdir',
+                              'imlocdir', 'imremdir', 'imresdir'))
+            # Retained analysis may use an older results layout. Locate that
+            # cache relative to the relocated run, never the former host root.
+            if sim_img['analyzed'] and not os.path.isfile(
+                    os.path.join(self.imresdir, sim_img['analyzer_image'])):
+                cache_dir = os.path.normpath(os.path.join(self.locdir,
+                    os.path.relpath(sim_img['imresdir'], sim_img['locdir'])))
+                if os.path.isfile(os.path.join(cache_dir, sim_img['analyzer_image'])):
+                    self.imresdir = cache_dir
+                    self.resdir = os.path.normpath(os.path.join(self.locdir,
+                        os.path.relpath(sim_img['resdir'], sim_img['locdir'])))
+            unstarted = (not sim_img['submitted']
+                         or sim_img.get('submission_state') == 'waiting'
+                         or (not sim_img['finished'] and sim_img.get('process_id') is None
+                             and sim_img.get('submission_state') is None))
+            if unstarted:
+                preserved.update(('app_name', 'app_props'))
         for key in Simulation.save_fields:
+            if key in preserved and key in self:
+                continue
             # Current script controls override old images, including blocks
             # propagated from current ancestors. Restore them only when loading
             # into an object that does not already define these controls.
             if key in ('block','block_subcascade') and key in self:
                 continue
-            if key in ('submission_state', 'process_identity'):
+            if key in ('submission_state', 'process_identity', 'submission_script_hash'):
                 # Older dict and object images predate submission checkpoints.
                 self[key] = sim_img.get(key)
+            elif key == '_dependencies_deferred':
+                self[key] = sim_img.get(key, False)
             elif key == "timestamps":
                 if key in sim_img:
                     self[key] = obj(sim_img[key])
@@ -1107,6 +1144,7 @@ class Simulation(NexusCore):
         # Update process id for backwards compatibility
         if 'process_id' not in self:
             self.process_id = self.job.system_id
+        return True
     #end def load_image
 
 
@@ -1174,9 +1212,7 @@ class Simulation(NexusCore):
             infile = os.path.join(self.locdir,self.infile)
             self.input.write(infile)
         #end if
-        if not nexus_config.dynamic:
-            submission_recovery.prepare_recorder(self)
-        self.job.write(file=True)
+        self.write_job(force=True)
         self.setup = True
         self.record_timestamp('setup')
         if save_image:
@@ -1200,6 +1236,67 @@ class Simulation(NexusCore):
             #end try
         #end if
     #end def write_inputs
+
+
+    def write_job(self, *, force=False):
+        """Prepare only Nexus-generated job files; retain manual overrides."""
+        machine = self.job.get_machine()
+        if nexus_config.dynamic or not self.job.batch_mode or self.job.local:
+            if force:
+                self.job.write(file=True)
+            return False
+        target = Path(self.job.directory) / machine.submission_file(self.job)
+        if target.is_symlink():
+            target = target.resolve()
+        previous = target.read_bytes() if target.exists() else None
+        if not force and previous is not None:
+            digest = 'sha256:' + hashlib.sha256(previous).hexdigest()
+            if digest != self.submission_script_hash:
+                return False
+        if not nexus_config.dynamic:
+            submission_recovery.prepare_recorder(self)
+        rendering = copy(self.job)
+        # Header writers may supply defaults on the Job being rendered.
+        rendering.env = None if self.job.env is None else self.job.env.copy()
+        for name in ('app_options', 'run_options', 'sub_options'):
+            rendering[name] = deepcopy(self.job[name])
+        text = rendering.write(file=False)
+        content = text.encode()
+        self.job.subfile = rendering.subfile
+        digest = 'sha256:' + hashlib.sha256(content).hexdigest()
+        if content != previous:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.nexus-job-',
+                                                 delete=False) as stream:
+                    temporary = Path(stream.name)
+                    stream.write(content)
+                    stream.flush()
+                mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o600
+                if machine.executable_subfile:
+                    mode |= stat.S_IXUSR
+                temporary.chmod(mode)
+                os.replace(temporary, target)
+            finally:
+                if temporary is not None:
+                    temporary.unlink(missing_ok=True)
+        self.submission_script_hash = digest
+        return content != previous
+
+
+    def prepare_submission(self, *, directory):
+        """Recheck activation and generated job files immediately before dispatch."""
+        if self.block or self.finished:
+            return False
+        with chdir(directory):
+            if self.write_job():
+                self.save_image()
+        return True
+
+
+    def bind_submission_preparation(self):
+        self.job._prepare_submission = partial(self.prepare_submission, directory=os.getcwd())
 
 
     def send_files(self,*,enter=True):
@@ -1269,6 +1366,7 @@ class Simulation(NexusCore):
                 n=3,
             )
             if not self.skip_submit:
+                self.bind_submission_preparation()
                 if submission_recovery.checkpoints_enabled(self):
                     submission_recovery.bind_checkpoint(self)
                     self.submission_state = 'waiting'
@@ -1377,8 +1475,10 @@ class Simulation(NexusCore):
             #end if
         #end for
         results_image = os.path.join(self.imresdir,self.sim_image)
-        if os.path.exists(results_image):
+        if nexus_config.dynamic and os.path.exists(results_image):
             self.load_image(results_image)
+        # Static execution is controlled by the reconstructed local state.
+        # A staged image can predate completion or explicit user flag edits.
         #end if
         if self.finished:
             self.enter(self.locdir,changedir=False,msg=f"(Sim #{self.simid})")
@@ -1571,8 +1671,8 @@ class Simulation(NexusCore):
     def reconstruct_cascade(self):
         imagefile = os.path.join(self.imlocdir,self.sim_image)
         if os.path.exists(imagefile) and not self.loaded:
-            self.load_image()
-            batch_recovery = (self.job.batch_mode and not self.job.local
+            loaded_image = self.load_image(preserve_paths=True)
+            batch_recovery = (loaded_image and self.job.batch_mode and not self.job.local
                               and not nexus_config.dynamic and not nexus_config.generate_only
                               and SimStage.submit in nexus_config.stages)
             if batch_recovery:
@@ -1580,7 +1680,8 @@ class Simulation(NexusCore):
                     submission_recovery.bind_checkpoint(self)
                 # A member's external execution is owned by its bundle. Only
                 # actual submission owners can be reconciled or reentered.
-                if not self.bundled and not self.completed():
+                if not self.bundled and not self.finished and not self.block:
+                    self.bind_submission_preparation()
                     self._submission_recovery_pending = True
                     self.job.system_id = self.process_id
             else:
@@ -1597,8 +1698,9 @@ class Simulation(NexusCore):
                     recovered = False
                     if isinstance(machine, Workstation) and not nexus_config.dynamic and not nexus_config.generate_only:
                         workstation_recovery.bind_checkpoint(self)
-                        recovered = workstation_recovery.restore(self)
-                    if not recovered:
+                        recovered = workstation_recovery.restore(self, observe_only=self.block)
+                    if not recovered and not self.block:
+                        self.bind_submission_preparation()
                         self.job.system_id = self.process_id # load process id of job
                         self.job.reenter_queue()
                 #end if

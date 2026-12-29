@@ -1397,6 +1397,9 @@ class Workstation(Machine):
                 raise ValueError(msg)
             #end if
             if job.cores<=cores_available:
+                prepare = getattr(job, '_prepare_submission', None)
+                if prepare is not None and not prepare():
+                    continue
                 iid = job.internal_id
                 self.waiting.remove(iid)
                 self.running.add(iid)
@@ -2189,9 +2192,12 @@ class Supercomputer(Machine):
         remove = []
         for iid in self.waiting:
             if queue_slots_available>0:
+                job = self.jobs[iid]
+                prepare = getattr(job, '_prepare_submission', None)
+                if prepare is not None and not prepare():
+                    continue
                 remove.append(iid)
                 self.running.add(iid)
-                job = self.jobs[iid]
                 self.submit_job(job)
                 queue_slots_available -= 1
             else:

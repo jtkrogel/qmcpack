@@ -51,6 +51,7 @@ def main():
     ProjectManager.machine = machine
     nexus_config.local_directory = str(root)
     nexus_config.remote_directory = str(root)
+    nexus_config.results = manifest.get('results', nexus_config.results)
     nexus_config.sleep = 0.01
     nexus_config.quiet = True
     nexus_config.monitor = manifest.get('monitor', True)
@@ -62,7 +63,7 @@ def main():
     for entry in manifest['nodes']:
         label = entry['label']
         simulations[label] = WorkflowSimulation(
-            identifier=label, path=label,
+            identifier=label, path=entry.get('path', label),
             job=job(machine=machine.name, cores=entry.get('cores', 1), serial=True,
                     local=entry.get('local', False)),
             input=WorkflowInput(label, entry['seed'], root/'events.jsonl',

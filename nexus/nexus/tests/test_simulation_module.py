@@ -747,6 +747,8 @@ def test_init():
         process_id           = None,
         submission_state     = None,
         process_identity     = None,
+        submission_script_hash = None,
+        _dependencies_deferred = False,
         restartable          = False,
         remdir               = './runs/',
         resdir               = './runs/',
@@ -2269,10 +2271,13 @@ a    = $a
     # their bound simulation is not a change made by a no-op progression.
     checkpoint = s.job._workstation_checkpoint
     sbef.job._workstation_checkpoint = checkpoint
+    preparation = s.job._prepare_submission
+    sbef.job._prepare_submission = preparation
 
     s.progress()
 
     assert s.job._workstation_checkpoint is checkpoint
+    assert s.job._prepare_submission is preparation
     assert(object_eq(s,sbef))
 
     Simulation.clear_all_sims()

@@ -606,7 +606,7 @@ def submission_owners(manager):
         pending.extend(sim.dependents.values())
         if sim.is_bundle:
             pending.extend(sim.sims)
-        if not sim.bundled and sim.job.batch_mode and not sim.job.local:
+        if not sim.bundled and sim.job.batch_mode and not sim.job.local and not sim.block:
             owners.append(sim)
     return owners
 
@@ -631,7 +631,13 @@ def reconcile_submissions(manager):
         if sim.simid in pending_ids or getattr(sim, '_submission_recovery_unresolved', False):
             continue
         failed = sim.failed or (sim.is_bundle and any(member.failed for member in sim.sims))
-        if not failed:
+        # A killed replacement adoption may have reset the failed member but
+        # not yet published the owner's new ID. The old finished owner must
+        # still discover that replacement, without requeueing ordinary finished
+        # simulations that only need output or analysis.
+        unfinished_bundle = (sim.is_bundle and sim.finished
+                             and any(not member.finished for member in sim.sims))
+        if not failed and not unfinished_bundle:
             continue
         if now < getattr(sim, '_submission_passive_retry_at', 0.0):
             continue

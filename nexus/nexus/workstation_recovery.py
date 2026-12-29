@@ -78,7 +78,7 @@ def observe_process(pid):
 
 def same_execution(saved, observed):
     return (observed is not None and all(saved.get(key) == observed.get(key)
-            for key in ('host', 'boot', 'pid', 'start', 'uid')))
+            for key in ('boot', 'pid', 'start', 'uid')))
 
 
 def matches_job(job, observed):
@@ -176,24 +176,22 @@ def outputs_complete(sim):
     return probe.finished and not probe.failed
 
 
-def restore(sim):
+def restore(sim, *, observe_only=False):
     """Adopt a verified execution or completed outputs; otherwise retain rerun."""
     machine, job = sim.job.get_machine(), sim.job
     saved = sim.process_identity or {}
-    if saved.get('host') not in (None, host_identity()['host']):
-        raise RuntimeError('Workstation execution belongs to host '+saved['host']
-                           +'; resume there, or reset after confirming it has ended')
-    current = observe_process(sim.process_id)
+    different_boot = saved.get('boot') is not None and saved['boot'] != host_identity()['boot']
+    current = None if different_boot else observe_process(sim.process_id)
     if saved.get('start') is not None:
         observed = current if same_execution(saved, current) else None
     else:
         observed = current if matches_job(job, current) else None
-    if observed is None and (saved.get('execution_id') is not None
+    if observed is None and not different_boot and (saved.get('execution_id') is not None
             or (saved.get('start') is None and sim.submission_state != 'waiting')):
         observed = discover_execution(job, saved)
     if observed is None and not (sim.process_id is not None or sim.submission_state == 'attempting'):
         return False
-    complete = observed is None and outputs_complete(sim)
+    complete = observed is None and not observe_only and outputs_complete(sim)
     if observed is None and not complete:
         return False
     machine.process_job(job)
