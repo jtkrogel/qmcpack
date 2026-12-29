@@ -55,6 +55,10 @@ def test_query_failure_preserves_active_job_across_adapters(observed_job, monkey
 @pytest.mark.parametrize('observed_job', ['qstat', 'qstata', 'llq', 'bjobs', 'sacct', 'flux'], indirect=True)
 def test_successful_empty_observation_allows_departure_across_adapters(observed_job, monkeypatch):
     backend, machine, job = observed_job
+    # Accounting absence alone is incomplete; confirm departure in a configured
+    # live view. Other adapters already provide that view as their primary query.
+    if backend == 'sacct':
+        machine.queue_fallback_command = 'site-live-queue'
     output = '{"jobs":[]}' if backend == 'flux' else ''
     monkeypatch.setattr('nexus.machines.execute', lambda *args, **kwargs: (output, '', 0))
     machine.query_queue()
@@ -108,8 +112,12 @@ def test_invalid_response_preserves_observation_and_can_recover(observed_job, in
 
 
 @pytest.mark.parametrize('observed_job', list(QUEUE_ROWS), indirect=True)
-def test_valid_header_only_response_allows_departure(observed_job):
+def test_valid_header_only_response_allows_departure(observed_job, monkeypatch):
     backend, machine, job = observed_job
+    if backend == 'sacct':
+        # Header-only accounting, unlike a live queue, cannot prove departure.
+        machine.queue_fallback_command = 'site-live-queue'
+        monkeypatch.setattr('nexus.machines.execute', lambda command: ('', '', 0))
     machine.query_queue(out=QUEUE_HEADERS[backend])
     assert job.finished and job.system_id not in machine.processes
 

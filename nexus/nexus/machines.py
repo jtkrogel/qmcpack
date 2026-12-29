@@ -61,6 +61,7 @@ import numpy as np
 
 from .submission_recovery import (
     lookup_submissions as lookup_submission_identities,
+    default_submission_query,
     recording_command,
     scalar_job_id,
 )
@@ -1584,6 +1585,10 @@ class Supercomputer(Machine):
 
     aprun_options = frozenset({'n','d'})
 
+    # Exact optional site commands, not executable names to receive native flags.
+    queue_query_command = None
+    queue_fallback_command = None
+
     required_inputs = (
         'nodes',
         'procs_per_node',
@@ -1639,11 +1644,8 @@ class Supercomputer(Machine):
         self.cores = self.cores_per_proc*self.procs
         self.ram   = self.ram_per_node*self.nodes
 
-        # 'complete' is the only actively used status so far
-        #   At least one queue state should correspond to 'complete',
-        #   though even this is not strictly necessary.
-        #   In general if a pid is missing from the queue,
-        #   that job is assumed to be complete.
+        # Live queues establish departure by absence; accounting retains terminal
+        # history and may temporarily lack an allocation record.
 
         self.system_queue = obj()
         self.initialize_job_states()
@@ -1701,7 +1703,25 @@ class Supercomputer(Machine):
                                  COMPLETING = 'exiting',
                                  CONFIGURING = 'waiting',
                                  FAILED = 'failed',
-                                 PREMEEMPTED = 'failed',
+                                 PREEMPTED = 'failed',
+                                 PREMEEMPTED = 'failed', # legacy spelling retained
+                                 BOOT_FAIL = 'failed',
+                                 DEADLINE = 'failed',
+                                 OUT_OF_MEMORY = 'failed',
+                                 REQUEUED = 'requeued',
+                                 REQUEUE_FED = 'requeue_fed',
+                                 REQUEUE_HOLD = 'requeue_hold',
+                                 RESV_DEL_HOLD = 'held',
+                                 REVOKED = 'revoked',
+                                 SIGNALING = 'signaling',
+                                 SPECIAL_EXIT = 'special_exit',
+                                 STAGE_OUT = 'stage_out',
+                                 STOPPED = 'stopped',
+                                 EXPEDITING = 'waiting',
+                                 POWER_UP_NODE = 'configuring',
+                                 LAUNCH_FAILED = 'launch_failed',
+                                 RECONFIG_FAIL = 'reconfig_fail',
+                                 UPDATE_DB = 'updating',
                                  PENDING = 'waiting',
                                  NODE_FAIL = 'failed',
                                  RESIZING = 'resizing',
@@ -1719,7 +1739,18 @@ class Supercomputer(Machine):
                                  RS = 'resizing',
                                  R = 'running',
                                  S = 'suspended',
-                                 TO = 'failed'
+                                 TO = 'failed',
+                                 BF = 'failed',
+                                 DL = 'failed',
+                                 OOM = 'failed',
+                                 RQ = 'requeued',
+                                 RF = 'requeue_fed',
+                                 RH = 'requeue_hold',
+                                 RV = 'revoked',
+                                 SI = 'signaling',
+                                 SE = 'special_exit',
+                                 SO = 'stage_out',
+                                 ST = 'stopped'
                                  )
         elif self.queue_querier=='llq':
             self.job_states=dict(I  = 'idle',
@@ -1923,71 +1954,91 @@ class Supercomputer(Machine):
     #end def post_process_job
 
 
-    def query_queue(self,out=None):
+    def get_queue_query_command(self):
+        """Return the exact site override, or the existing backend command.
+
+        A queue_query_command override receives no automatically appended flags.
+        Override parse_queue_output as well if the site's response format differs.
+        """
+        if self.queue_query_command is not None:
+            return self.queue_query_command
+        commands = {'qstat':'qstat -a', 'qstata':'qstat', 'llq':'llq', 'bjobs':'bjobs',
+                    'sacct':'sacct --allocations --noheader --parsable2 --format=JobIDRaw,State%64',
+                    'test_query':None}
+        if self.queue_querier=='squeue':
+            if self.user is False:
+                extra = ''
+            elif self.user is not None:
+                extra = ' -u '+quote(self.user)
+            else:
+                extra = ' --user=$USER'
+            return 'squeue'+extra
+        return commands[self.queue_querier]
+
+
+    def _run_queue_query(self,command):
+        output,error,returncode = execute(command)
+        # LSF documents this nonzero code for a valid empty live queue.
+        empty_lsf = (self.queue_querier=='bjobs' and returncode==255
+                     and (output+error).strip().rstrip('.')=='No unfinished job found')
+        if empty_lsf:
+            return ''
+        if returncode!=0:
+            raise RuntimeError(f'{command} queue query failed ({returncode}): {error or output}')
+        return output
+
+
+    def _queue_job_lines(self,output,backend):
+        """Validate rows and known headers before publishing an observation."""
+        widths = {'qstat':(11,), 'qstata':(6,), 'sacct':(6,7), 'llq':(7,8)}
+        header_words = {'qstat':{'user','username'}, 'qstata':{'user'},
+                        'squeue':{'partition','st'}, 'sacct':{'state'},
+                        'llq':{'owner'}, 'bjobs':{'stat'}}
+        lines = []
+        for line in output.splitlines():
+            tokens = line.split()
+            if not tokens or set(''.join(tokens))<=set('-='):
+                continue
+            lowered = {token.lower() for token in tokens}
+            if (tokens[0].lower() in ('job','jobid','job_id','id')
+                    and lowered & header_words[backend]):
+                continue
+            if backend=='qstat':
+                if len(tokens)==1 and tokens[0].endswith(':'):
+                    continue
+                if {token.lower().replace("'",'') for token in tokens}<={'reqd','elap'}:
+                    continue
+            if backend=='llq' and len(tokens)>2 and tokens[1:3]==['job','step(s)']:
+                continue
+            if backend=='bjobs' and line.strip().rstrip('.')=='No unfinished job found':
+                continue
+            spid = tokens[0]
+            if '.' in spid:
+                spid = str(scalar_job_id('llq',spid)) if backend=='llq' else spid.split('.')[0]
+            # Recognize array/heterogeneous identifiers belonging to other
+            # queue users without changing existing scalar-ID ownership.
+            scalar_id = spid.split('_')[0].split('+')[0].split('[')[0]
+            if not scalar_id.isdigit():
+                raise ValueError(f'Unrecognized {backend} queue record: {line}')
+            valid_width = (len(tokens)>=8 if backend in ('squeue','bjobs')
+                           else len(tokens) in widths[backend])
+            if not valid_width:
+                raise ValueError(f'Malformed {backend} queue record: {line}')
+            lines.append(line)
+        return lines
+
+
+    def parse_queue_output(self,out,*,backend=None):
+        """Parse a complete response into integer IDs and normalized states.
+
+        Site subclasses can override this method without replacing execution,
+        transactional publication, or process tracking. Invalid output must raise.
+        """
+        if backend is None:
+            backend = self.queue_querier
         queue = obj()
-
-        def query(command):
-            output,error,returncode = execute(command)
-            # LSF can report a valid empty queue with exit code 255 when
-            # LSB_BJOBS_CONSISTENT_EXIT_CODE is enabled.
-            empty_lsf = (self.queue_querier=='bjobs' and returncode==255
-                         and (output+error).strip().rstrip('.')=='No unfinished job found')
-            if empty_lsf:
-                return ''
-            if returncode!=0:
-                raise RuntimeError(f'{self.queue_querier} queue query failed ({returncode}): {error or output}')
-            return output
-
-        def job_lines(output):
-            """Validate rows and known headers before publishing an observation."""
-            widths = {'qstat':(11,), 'qstata':(6,), 'sacct':(6,7), 'llq':(7,8)}
-            header_words = {'qstat':{'user','username'}, 'qstata':{'user'},
-                            'squeue':{'partition','st'}, 'sacct':{'state'},
-                            'llq':{'owner'}, 'bjobs':{'stat'}}
-            lines = []
-            for line in output.splitlines():
-                tokens = line.split()
-                if not tokens or set(''.join(tokens))<=set('-='):
-                    continue
-                lowered = {token.lower() for token in tokens}
-                if (tokens[0].lower() in ('job','jobid','job_id','id')
-                        and lowered & header_words[self.queue_querier]):
-                    continue
-                if self.queue_querier=='qstat':
-                    if len(tokens)==1 and tokens[0].endswith(':'):
-                        continue
-                    if {token.lower().replace("'",'') for token in tokens}<={'reqd','elap'}:
-                        continue
-                if self.queue_querier=='llq' and len(tokens)>2 and tokens[1:3]==['job','step(s)']:
-                    continue
-                if self.queue_querier=='bjobs' and line.strip().rstrip('.')=='No unfinished job found':
-                    continue
-                spid = tokens[0]
-                if '.' in spid:
-                    spid = str(scalar_job_id('llq',spid)) if self.queue_querier=='llq' else spid.split('.')[0]
-                # Recognize array/heterogeneous identifiers belonging to other
-                # queue users without changing existing scalar-ID ownership.
-                scalar_id = spid.split('_')[0].split('+')[0].split('[')[0]
-                if not scalar_id.isdigit():
-                    raise ValueError(f'Unrecognized {self.queue_querier} queue record: {line}')
-                valid_width = (len(tokens)>=8 if self.queue_querier in ('squeue','bjobs')
-                               else len(tokens) in widths[self.queue_querier])
-                if not valid_width:
-                    raise ValueError(f'Malformed {self.queue_querier} queue record: {line}')
-                lines.append(line)
-            return lines
-        if self.query_with_username and self.user is None:
-            msg = (
-                f'querying queue on machine "{self.name}" requires user name\n'
-                'please provide username via the "user" keyword in settings'
-                )
-            raise RuntimeError(msg)
-        #end if
-        if self.queue_querier=='qstat':
-            if out is None:
-                out = query('qstat -a')
-            #end if
-            lines = job_lines(out)
+        if backend=='qstat':
+            lines = self._queue_job_lines(out,backend)
             for line in lines:
                 tokens=line.split()
                 if len(tokens)>0:
@@ -2008,11 +2059,8 @@ class Supercomputer(Machine):
                     #end if
                 #end if
             #end for
-        elif self.queue_querier=='qstata':
-            if out is None:
-                out = query('qstat')
-            #end if
-            lines = job_lines(out)
+        elif backend=='qstata':
+            lines = self._queue_job_lines(out,backend)
             for line in lines:
                 tokens=line.split()
                 if len(tokens)>0:
@@ -2028,18 +2076,8 @@ class Supercomputer(Machine):
                     #end if
                 #end if
             #end for
-        elif self.queue_querier=='squeue': # contributed by Ryan McAvoy
-            if out is None:
-                if isinstance(self.user,bool) and self.user==False:
-                    extra = ''
-                elif self.user is not None:
-                    extra = f' -u {self.user}'
-                else:
-                    extra = ' --user=$USER'
-                #end if
-                out = query('squeue'+extra)
-            #end if
-            lines = job_lines(out)
+        elif backend=='squeue': # contributed by Ryan McAvoy
+            lines = self._queue_job_lines(out,backend)
             for line in lines:
                 tokens=line.split()
                 if len(tokens)>0:
@@ -2063,49 +2101,10 @@ class Supercomputer(Machine):
                     #end if
                 #end if
             #end for
-        elif self.queue_querier=='sacct': # contributed by Ryan McAvoy
-            if out is None:
-                out = query('sacct')
-            #end if
-            lines = job_lines(out)
-            for line in lines:
-                tokens=line.split()
-                if len(tokens)>0:
-                    if '.' in tokens[0]:
-                        spid = tokens[0].split('.')[0]
-                    else:
-                        spid = tokens[0]
-                    #endif
-                    if spid.isdigit() and len(tokens)==6:  #if account is empty, only 6 tokens.
-
-                        pid = int(spid)
-                        jid,name,loc,cores,status,exit_code = tokens
-                        status = status.split('+')[0]  ## get rid of '+' in the end
-                        if status in self.job_states:
-                            queue[pid] = self.job_states[status]
-                        else:
-                            msg = 'job state '+status+' is unrecognized'
-                            raise RuntimeError(msg)
-                        #end if
-                    elif spid.isdigit() and len(tokens)==7:
-
-                        pid = int(spid)
-                        jid,name,loc,uname,cores,status,exit_code = tokens
-                        status = status.split('+')[0]  ## get rid of '+' in the end
-                        if status in self.job_states:
-                            queue[pid] = self.job_states[status]
-                        else:
-                            msg = 'job state '+status+' is unrecognized'
-                            raise RuntimeError(msg)
-                        #end if
-                    #end if
-                #end if
-            #end for
-        elif self.queue_querier=='llq':
-            if out is None:
-                out = query('llq')
-            #end if
-            lines = job_lines(out)
+        elif backend=='sacct':
+            queue = self._parse_sacct_output(out)
+        elif backend=='llq':
+            lines = self._queue_job_lines(out,backend)
             for line in lines:
                 tokens=line.split()
                 if len(tokens)>0:
@@ -2130,11 +2129,8 @@ class Supercomputer(Machine):
                     #end if
                 #end if
             #end for
-        elif self.queue_querier=='bjobs':
-            if out is None:
-                out = query('bjobs')
-            #end if
-            lines = job_lines(out)
+        elif backend=='bjobs':
+            lines = self._queue_job_lines(out,backend)
             for line in lines:
                 tokens=line.split()
                 if len(tokens)>0:
@@ -2151,25 +2147,182 @@ class Supercomputer(Machine):
                     #end if
                 #end if
             #end for
-        elif self.queue_querier=='test_query': # for testing
+        elif backend=='test_query': # for testing
             # pretend that all jobs have finished
             for pid in self.processes.keys():
                 queue[pid] = 'complete'
             #end for
         else:
-            msg = 'ability to query queue with '+self.queue_querier+' has not yet been implemented'
+            msg = 'ability to query queue with '+backend+' has not yet been implemented'
             raise NotImplementedError(msg)
         #end if
+        return queue
+
+
+    def _parse_sacct_output(self,output):
+        """Allocation rows alone control liveness; steps retain identity only."""
+        queue = obj()
+        steps = set()
+        for line in output.splitlines():
+            tokens = line.split()
+            if not tokens or set(''.join(tokens))<=set('-='):
+                continue
+            if '|' in line:
+                fields = [field.strip() for field in line.split('|')]
+                if fields==['JobIDRaw','State'] or fields==['JobID','State']:
+                    continue
+                if len(fields)!=2:
+                    raise ValueError('Malformed sacct allocation record: '+line)
+                native,status = fields
+            else:
+                if tokens[0].lower() in ('jobid','jobidraw') and 'State' in tokens:
+                    continue
+                # Legacy default output may annotate a cancellation's owner.
+                if len(tokens)>=4 and tokens[-4:-2]==['CANCELLED','by']:
+                    tokens[-4:-1] = ['CANCELLED']
+                if len(tokens) not in (6,7):
+                    raise ValueError('Malformed sacct allocation record: '+line)
+                native,status = tokens[0],tokens[-2]
+            base,dot,suffix = native.partition('.')
+            if not base.isascii() or not base.isdigit():
+                scalar = base.split('_')[0].split('+')[0].split('[')[0]
+                if scalar.isascii() and scalar.isdigit() and any(c in base for c in '_+['):
+                    continue # unrelated array/heterogeneous record, not a scalar ID
+                raise ValueError('Invalid sacct job ID: '+native)
+            pid = int(base)
+            if pid<=0 or (dot and not suffix):
+                raise ValueError('Invalid sacct job ID: '+native)
+            if dot:
+                steps.add(pid)
+                continue
+            if status.startswith('CANCELLED by ') and status[len('CANCELLED by '):].isdigit():
+                status = 'CANCELLED'
+            status = status.rstrip('+')
+            if status not in self.job_states:
+                raise ValueError('Unrecognized sacct allocation state: '+status)
+            state = self.job_states[status]
+            if pid in queue:
+                # Slurm retains historical RESIZING rows even without --duplicates.
+                # Its current non-resize record is authoritative in either order.
+                if state=='resizing':
+                    continue
+                if queue[pid] not in ('resizing',state):
+                    raise ValueError(f'Conflicting sacct allocation states for {pid}')
+            queue[pid] = state
+        for pid in steps-queue.keys():
+            # Preserve unknown owners for optional submission-identity recovery.
+            queue[pid] = 'unknown'
+        return queue
+
+
+    def parse_queue_fallback_output(self,output):
+        """Optional current-queue fallback; override for a site's own columns."""
+        return Supercomputer.parse_queue_output(self,output,backend='squeue')
+
+
+    def get_accounting_query_command(self,ids):
+        """Optional native lookup outside the default accounting time window.
+
+        Site command overrides receive no implicit --jobs option. They can
+        override this method to provide a supported lookup, or use a live fallback.
+        """
+        if self.queue_query_command is not None:
+            return None
+        return self.get_queue_query_command()+' --jobs='+','.join(str(pid) for pid in sorted(ids))
+
+
+    def _resolve_missing_allocations(self,queue,ids=None,*,query_accounting=False):
+        ids = set(self.processes) if ids is None else set(ids)
+        missing = ids-queue.keys()
+        missing.update(pid for pid,state in queue.items() if state=='unknown')
+        if query_accounting and missing & ids:
+            command = self.get_accounting_query_command(missing & ids)
+            if command is not None:
+                observed = self.parse_queue_output(self._run_queue_query(command))
+                self._validate_queue_snapshot(observed)
+                for pid in missing:
+                    if pid in observed:
+                        queue[pid] = observed[pid]
+                missing = ids-queue.keys()
+                missing.update(pid for pid,state in queue.items() if state=='unknown')
+        if missing and self.queue_fallback_command is not None:
+            fallback = self.parse_queue_fallback_output(
+                self._run_queue_query(self.queue_fallback_command))
+            self._validate_queue_snapshot(fallback)
+            for pid in missing:
+                if pid in fallback:
+                    queue[pid] = fallback[pid]
+                else:
+                    queue.pop(pid,None) # absence in a valid live view is meaningful
+            missing = set()
+        for pid in missing:
+            previous = self.system_queue.get(pid,'unknown')
+            queue[pid] = previous if self.queue_job_active(pid) else 'unknown'
+        owned_missing = missing & ids
+        if owned_missing and owned_missing!=getattr(self,'_missing_accounting_ids',set()):
+            self.warn('Accounting has no allocation record for tracked jobs '
+                      + ', '.join(str(pid) for pid in sorted(owned_missing))
+                      + '; retaining active tracking until allocation evidence arrives. '
+                      'A site may configure queue_fallback_command for a current-queue view.')
+        self._missing_accounting_ids = owned_missing
+
+
+    def observe_accounting_jobs(self,ids):
+        """Reconstructed owners have saved IDs before entering process tracking.
+
+        Observe those IDs before recovery interprets a missing accounting row as
+        departure. Batched native --jobs also finds held and older completed jobs.
+        """
+        if self.queue_querier!='sacct' or not set(ids)-self.system_queue.keys():
+            return
+        queue = obj(self.system_queue)
+        self._resolve_missing_allocations(queue,ids,query_accounting=True)
+        self._validate_queue_snapshot(queue)
+        self.system_queue.clear()
+        self.system_queue.update(queue)
+
+
+    @staticmethod
+    def _validate_queue_snapshot(queue):
+        for pid,state in queue.items():
+            if (not isinstance(pid,int) or isinstance(pid,bool) or pid<=0
+                    or not isinstance(state,str) or not state):
+                raise ValueError('Queue parsers must return positive integer IDs and nonempty states')
+
+
+    def queue_job_active(self,pid):
+        """Accounting history may retain terminated allocations indefinitely.
+
+        This is scheduler liveness, never a scientific success/failure decision.
+        Other adapters retain their existing transient live-queue semantics.
+        """
+        state = self.system_queue.get(pid)
+        return (state is not None and state!='complete'
+                and not (self.queue_querier=='sacct' and state=='failed'))
+
+
+    def query_queue(self,out=None):
+        if self.query_with_username and self.user is None:
+            raise RuntimeError(f'querying queue on machine "{self.name}" requires user name\n'
+                               'please provide username via the "user" keyword in settings')
+        query_accounting = out is None
+        if out is None:
+            command = self.get_queue_query_command()
+            out = '' if command is None else self._run_queue_query(command)
+        queue = self.parse_queue_output(out)
+        self._validate_queue_snapshot(queue)
+        if self.queue_querier=='sacct':
+            self._resolve_missing_allocations(queue,query_accounting=query_accounting)
+        # Only publish after all required queries/parsers have succeeded.
         self.system_queue.clear()
         self.system_queue.update(queue)
         return self.update_processes()
-    #end def query_queue
 
 
     def update_processes(self):
         done = []
         for pid,process in self.processes.items():
-            if pid not in self.system_queue or self.system_queue[pid]=='complete' or nexus_config.generate_only:
+            if not self.queue_job_active(pid) or nexus_config.generate_only:
                 job = process.job
                 job.status = job.states.finished
                 job.finished = True
@@ -2291,6 +2444,17 @@ class Supercomputer(Machine):
         #end if
         return env
     #end def setup_environment
+
+
+    def submission_query(self):
+        """Optional live-identity (exact command, parser), or None if unsupported.
+
+        Custom queue commands do not implicitly support native metadata options.
+        A site can override this method to supply its own identity response.
+        """
+        if self.queue_query_command is not None:
+            return None
+        return default_submission_query(self)
 
 
     def lookup_submissions(self):

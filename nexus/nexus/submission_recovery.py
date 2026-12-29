@@ -261,8 +261,8 @@ def parse_flux_identity(output):
     return tuple(jobs)
 
 
-def lookup_submissions(machine, execute):
-    """Read optional full identity metadata without modifying the ordinary queue."""
+def default_submission_query(machine):
+    """Default native identity query; sites may replace it on Supercomputer."""
     backend = identity_backend(machine)
     user = recovery_user(machine)
     readers = {
@@ -273,14 +273,24 @@ def lookup_submissions(machine, execute):
         'llq': ('llq -l', parse_loadleveler_identity),
         'flux': (f'flux jobs --json -a -c 0 -u {quote(user)}', parse_flux_identity),
     }
-    active_ids = {pid for pid, state in machine.system_queue.items() if state != 'complete'}
-    if not active_ids:
+    return readers.get(backend)
+
+
+def lookup_submissions(machine, execute):
+    """Read optional full identity metadata without modifying the ordinary queue."""
+    backend = identity_backend(machine)
+    user = recovery_user(machine)
+    active_ids = {pid for pid in machine.system_queue if machine.queue_job_active(pid)}
+    # Empty accounting is not proof of an empty live queue. In particular, held
+    # or recently accepted jobs can be absent until their allocation is recorded.
+    if not active_ids and backend != 'sacct':
         return LookupResult(LookupStatus.COMPLETE)
-    if backend not in readers:
-        return LookupResult(LookupStatus.UNSUPPORTED,
-                            message=f'{backend} does not expose verified submission-directory metadata')
-    command, parser = readers[backend]
     try:
+        reader = machine.submission_query()
+        if reader is None:
+            return LookupResult(LookupStatus.UNSUPPORTED,
+                                message=f'{backend} does not expose verified submission-directory metadata')
+        command, parser = reader
         output, error, rc = execute(command)
         if backend == 'bjobs' and rc in (0, 255) and (output + error).strip().rstrip('.') == 'No unfinished job found':
             return LookupResult(LookupStatus.COMPLETE)
@@ -288,8 +298,11 @@ def lookup_submissions(machine, execute):
             return LookupResult(LookupStatus.UNAVAILABLE,
                                 message=f'{command} failed ({rc}): {error or output}')
         jobs = parser(output)
-        # Match within this machine/user and the successfully observed queue.
-        jobs = tuple(job for job in jobs if job.user == user and job.system_id in active_ids)
+        # Other backends filter by their live snapshot. The configured sacct
+        # identity reader queries the current queue, which can positively expose
+        # jobs absent from accounting. Keep this evidence separate from that view.
+        jobs = tuple(job for job in jobs if job.user == user
+                     and (backend == 'sacct' or job.system_id in active_ids))
         represented = {job.system_id for job in jobs}
         # A successful but empty detail view cannot disprove the ordinary queue.
         if machine.query_with_username and active_ids and not represented:
@@ -306,7 +319,7 @@ def matching_jobs(sim, lookup):
 
 
 def active_in_queue(machine, system_id):
-    return system_id in machine.system_queue and machine.system_queue[system_id] != 'complete'
+    return machine.queue_job_active(system_id)
 
 
 def native_system_id(machine, native, execute=None):
@@ -650,6 +663,15 @@ def reconcile_submissions(manager):
     candidates = pending + watches
     if not candidates:
         return
+    # Owners reconstructed from sim.p are not in machine.processes yet. Missing
+    # accounting rows cannot establish departure for their known scheduler IDs.
+    accounting = {}
+    for sim in pending:
+        machine = sim.job.get_machine()
+        if machine.queue_querier=='sacct' and sim.process_id is not None:
+            accounting.setdefault(machine.name,(machine,set()))[1].add(sim.process_id)
+    for machine,ids in accounting.values():
+        machine.observe_accounting_jobs(ids)
     from .machines import execute
     lookups = {}
     proposals = []
@@ -683,7 +705,9 @@ def reconcile_submissions(manager):
             continue
         if matches:
             job = matches[0]
-            proposals.append((sim, job.system_id, active_in_queue(machine, job.system_id),
+            # Lookup jobs are verified live identities, including allocations
+            # not yet visible in an accounting snapshot.
+            proposals.append((sim, job.system_id, True,
                               job.system_id != known or sim.failed or not sim.submitted))
             continue
         scan = scan_receipts(sim, execute)
