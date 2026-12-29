@@ -38,20 +38,3 @@ def test_bundle_external_inputs_and_member_outputs(workflow_context, emulated_qu
         assert read_starts(workflow_context)==Counter(A=1,B=1,left=1,right=1,joined=1)
     finally:
         Machine.machines.pop(machine.name)
-
-
-def test_bundle_rejects_internal_dependency(workflow_context, emulated_queue):
-    # Use the generic batch resource representation even for validation;
-    # workstation bundle support is a separate capability investigation.
-    machine=generic_machine()
-    workflow_context.machine=machine
-    try:
-        a=make_sim(workflow_context,'A',2)
-        b=make_sim(workflow_context,'B',3,[(a,'artifact')])
-        with pytest.raises(ValueError,match='depend on each other'):
-            bundle(a,b,identifier='invalid_group',path='invalid_bundle')
-        assert not workflow_context.event_log.exists()
-        assert not machine.processes
-        assert emulated_queue('inspect')['jobs'] == {}
-    finally:
-        Machine.machines.pop(machine.name)

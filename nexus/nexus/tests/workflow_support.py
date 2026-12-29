@@ -1,6 +1,10 @@
 """Observable non-scientific simulations for static workflow regression tests."""
 
 import json
+import os
+import signal
+import subprocess
+import time
 import pickle
 from types import SimpleNamespace
 import shlex
@@ -98,3 +102,66 @@ def read_simulation_state(path):
         saved = pickle.load(stream)
     fields = saved if isinstance(saved, dict) else vars(saved)
     return SimpleNamespace(**fields)
+
+
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
+
+
+def require_precondition(condition, message):
+    if not condition:
+        raise RuntimeError('Workflow test precondition failed: ' + message)
+
+
+def start_driver(root, manifest, phase, boundary=None):
+    command = [sys.executable, '-m', 'nexus.tests.workflow_driver',
+               '--root', str(root), '--manifest', str(manifest)]
+    if boundary is not None:
+        command.extend(['--kill-at-boundary', boundary])
+    environment = os.environ.copy()
+    environment['PYTHONPATH'] = str(SOURCE_ROOT)
+    with (root/(phase+'.log')).open('w') as log:
+        return subprocess.Popen(command, cwd=root, env=environment,
+                                stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+
+
+def wait_for(predicate, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            value = predicate()
+        except (FileNotFoundError, json.JSONDecodeError, EOFError, pickle.UnpicklingError):
+            value = False
+        if value:
+            return value
+        time.sleep(0.01)
+    raise TimeoutError('Expected driver/application state was not reached')
+
+
+def starts(root):
+    path = root/'events.jsonl'
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def stop_owned_processes(root, drivers):
+    # Release applications before stopping drivers. A SIGKILL test must not
+    # leave applications waiting forever if an assertion or timeout fails.
+    (root/'release').touch()
+    for driver in drivers:
+        if driver.poll() is None:
+            try:
+                driver.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                driver.kill()
+                driver.wait(timeout=5)
+    for event in starts(root):
+        process_path = Path('/proc')/str(event['pid'])/'cmdline'
+        try:
+            command = process_path.read_bytes()
+            working_directory = (process_path.parent/'cwd').resolve()
+            if b'workflow_worker.py' in command and working_directory.is_relative_to(root.resolve()):
+                os.kill(event['pid'], signal.SIGKILL)
+        except (FileNotFoundError, ProcessLookupError):
+            pass

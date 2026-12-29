@@ -17,7 +17,7 @@ from .workflow_support import read_simulation_state
 
 from nexus.machines import Supercomputer
 from .test_workflow_dags import exercise_graph, workflow_context
-from .test_workflow_recovery import start_driver, starts, stop_owned_processes, wait_for
+from .workflow_support import start_driver, starts, stop_owned_processes, wait_for
 
 
 class GenericSlurm(Supercomputer):

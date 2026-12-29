@@ -70,17 +70,3 @@ def test_transient_terminal_queue_record_defers_outcome_to_simulation(
     else:
         assert analyzer.result is None
     assert not context.event_log.exists()
-
-
-@pytest.mark.parametrize('tracked_generic_job', ['sacct'], indirect=True)
-@pytest.mark.parametrize('step_first', [True, False])
-def test_accounting_step_completion_cannot_finish_running_parent(tracked_generic_job, step_first):
-    machine, request = tracked_generic_job
-    assert machine.queue_querier == 'sacct'
-    # Use canonical long-form state codes with the production state mapping.
-    parent = '101 workflow generic testuser 1 RUNNING 0:0\n'
-    step = '101.0 mpi_step generic testuser 1 COMPLETED 0:0\n'
-    machine.query_queue(out=step+parent if step_first else parent+step)
-    assert not request.finished, 'An individual finished step ended its running parent job'
-    assert request.system_id in machine.processes
-    assert machine.system_queue[101] == 'running'

@@ -3,7 +3,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from .test_workflow_recovery import start_driver, starts, stop_owned_processes, wait_for
+from .workflow_support import start_driver, starts, stop_owned_processes, wait_for
 from .workflow_support import read_simulation_state
 
 

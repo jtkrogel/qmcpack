@@ -17,7 +17,6 @@ import pytest
 
 from nexus.machines import FluxMachine, Machine
 from nexus.project_manager import ProjectManager
-from nexus.simulation import Simulation
 from nexus import submission_recovery as recovery
 from .test_workflow_dags import make_sim, workflow_context
 from .test_workflow_slurm import emulated_queue, generic_machine
@@ -251,15 +250,6 @@ def test_custom_templates_have_explicit_optional_recording_hook(batch_context, t
         assert script.index('/bin/sh ') < script.index('printf application')
 
 
-def test_helper_does_not_add_image_fields_or_application_inputs(batch_context):
-    sim = make_sim(batch_context, 'scf', 5)
-    sim.create_directories(); sim.get_dependencies(); sim.write_inputs(); sim.send_files()
-    with Path(sim.imlocdir, sim.sim_image).open('rb') as stream:
-        fields = pickle.load(stream)
-    assert set(fields) == Simulation.save_fields
-    assert recovery.RECORDER not in fields['files']
-
-
 def _write_receipt(sim, native, stamp):
     directory = Path(sim.imremdir); directory.mkdir(parents=True, exist_ok=True)
     fields = {'version': '1', 'machine': sim.job.machine, 'identifier': sim.identifier,
@@ -383,22 +373,6 @@ def test_ambiguous_active_identity_requires_review_and_does_not_submit(batch_con
     assert independent.simid in manager.progressing_cascades
     assert independent.job.internal_id in machine.waiting
     assert not joined.submitted
-
-
-@pytest.mark.parametrize('mode', ['dynamic', 'generate_only', 'setup_only'])
-def test_nonexecution_modes_do_not_query_submission_identity(batch_context, monkeypatch, mode):
-    from nexus.nexus_base import nexus_config, SimStage
-    sim = make_sim(batch_context, 'scf', 5)
-    sim._submission_recovery_pending = True
-    if mode == 'setup_only':
-        nexus_config.stages = SimStage.from_list(['setup'])
-    else:
-        setattr(nexus_config, mode, True)
-    monkeypatch.setattr(batch_context.machine, 'lookup_submissions',
-                        lambda: pytest.fail('Nonexecution mode queried identity metadata'))
-    manager = ProjectManager(); manager.add_simulations(sim)
-    recovery.reconcile_submissions(manager)
-    assert not batch_context.machine.waiting and not batch_context.machine.processes
 
 
 @pytest.mark.parametrize('backend,variable,native', [

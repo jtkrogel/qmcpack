@@ -10,7 +10,7 @@ from nexus import submission_recovery as recovery
 from nexus.project_manager import ProjectManager
 from .test_submission_recovery import batch_context
 from .test_workflow_dags import make_sim, workflow_context
-from .test_workflow_recovery import starts, stop_owned_processes
+from .workflow_support import starts, stop_owned_processes
 from .test_workflow_retries import run_script
 from .test_workflow_slurm import emulated_queue
 

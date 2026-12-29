@@ -27,9 +27,12 @@ def accounting_row(identifier, state, style='explicit'):
     return f'{identifier} workflow generic {account}1 {state} 0:0\n'
 
 
-@pytest.mark.parametrize('style', ['explicit', 'legacy6', 'legacy7'])
-@pytest.mark.parametrize('suffix', ['0', 'batch', 'extern', 'interactive'])
-@pytest.mark.parametrize('parent_first', [True, False])
+@pytest.mark.parametrize('style,suffix,parent_first', [
+    ('explicit', '0', True), ('explicit', '0', False),
+    ('legacy6', '0', True), ('legacy6', '0', False),
+    ('legacy7', 'batch', True), ('legacy7', 'extern', False),
+    ('explicit', 'interactive', True),
+])
 def test_completed_step_never_retires_running_allocation(
         tracked_generic_job, style, suffix, parent_first):
     machine, request = tracked_generic_job

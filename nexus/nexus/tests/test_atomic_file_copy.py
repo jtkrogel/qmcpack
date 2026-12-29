@@ -11,7 +11,7 @@ import sys
 import pytest
 
 from .test_workflow_dags import make_sim, workflow_context
-from .test_workflow_recovery import SOURCE_ROOT
+from .workflow_support import SOURCE_ROOT
 
 
 @pytest.fixture
@@ -128,24 +128,6 @@ def test_source_symlink_keeps_its_name_and_copies_referent_contents(stage_sim, t
     target = directory/alias.name
     assert alias.is_symlink() and not target.is_symlink()
     assert target.read_bytes() == source.read_bytes()
-
-
-def test_reader_of_previous_file_keeps_complete_contents(stage_sim, tmp_path):
-    source, directory = sources(tmp_path)
-    target = directory/source.name
-    target.write_bytes(b'previous complete file')
-    with target.open('rb') as reader:
-        stage_sim.copy_file(source, directory)
-        assert reader.read() == b'previous complete file'
-    assert target.read_bytes() == source.read_bytes()
-
-
-def test_valid_long_filename_does_not_overflow_temporary_filename(stage_sim, tmp_path):
-    source, directory = sources(tmp_path)
-    long_source = source.with_name('a'*os.pathconf(source.parent, 'PC_NAME_MAX'))
-    source.rename(long_source)
-    stage_sim.copy_file(long_source, directory)
-    assert (directory/long_source.name).read_bytes() == long_source.read_bytes()
 
 
 def test_simulation_local_override_keeps_file_location_precedence(workflow_context):

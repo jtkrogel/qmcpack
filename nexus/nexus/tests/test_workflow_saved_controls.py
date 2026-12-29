@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from .test_workflow_recovery import require_precondition, start_driver, starts, stop_owned_processes
+from .workflow_support import require_precondition, start_driver, starts, stop_owned_processes
 from .test_workflow_dags import workflow_context
 
 

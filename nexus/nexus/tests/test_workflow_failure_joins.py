@@ -77,7 +77,7 @@ def test_failed_join_repairs_and_resumes_in_fresh_scripts(tmp_path, emulated_que
     from pathlib import Path
     import subprocess
     import sys
-    from .test_workflow_recovery import SOURCE_ROOT, start_driver, starts, stop_owned_processes
+    from .workflow_support import SOURCE_ROOT, start_driver, starts, stop_owned_processes
     from .workflow_support import read_simulation_state
 
     manifest = tmp_path / 'manifest.json'

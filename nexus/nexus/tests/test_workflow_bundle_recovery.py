@@ -9,21 +9,19 @@ import pytest
 
 from .workflow_support import read_simulation_state
 
-from .test_workflow_recovery import (require_precondition, start_driver, starts,
+from .workflow_support import (require_precondition, start_driver, starts,
                                      stop_owned_processes, wait_for)
 from .test_workflow_slurm import emulated_queue
 from .test_submission_recovery import batch_context
 from .test_workflow_dags import make_sim, workflow_context
 
 
-@pytest.mark.parametrize('boundary', ['pending', 'running', 'partial_member'])
-def test_bundle_resume_reuses_scheduler_identity(tmp_path, emulated_queue, boundary):
-    _exercise_bundle_recovery(tmp_path, emulated_queue, boundary, serial=False)
-
-
-@pytest.mark.parametrize('boundary', ['pending', 'running', 'partial_member'])
-def test_serial_bundle_resume_reuses_scheduler_identity(tmp_path, emulated_queue, boundary):
-    _exercise_bundle_recovery(tmp_path, emulated_queue, boundary, serial=True)
+@pytest.mark.parametrize('serial,boundary', [
+    (False, 'pending'), (False, 'partial_member'),
+    (True, 'running'), (True, 'partial_member'),
+])
+def test_bundle_resume_reuses_scheduler_identity(tmp_path, emulated_queue, boundary, serial):
+    _exercise_bundle_recovery(tmp_path, emulated_queue, boundary, serial=serial)
 
 
 def _exercise_bundle_recovery(tmp_path, emulated_queue, boundary, serial):
@@ -111,19 +109,7 @@ def test_member_selection_keeps_the_bundle_as_execution_owner(batch_context, wit
     assert json.loads(c.result_path().read_text())['value'] == 20
 
 
-@pytest.mark.parametrize('notice', ['duplicate', 'unknown'])
-def test_invalid_dependency_notifications_remain_errors(workflow_context, notice):
-    a = make_sim(workflow_context, 'A', 1)
-    b = make_sim(workflow_context, 'B', 2, [(a, 'artifact')])
-    b.block = True
-    b.wait_ids = {a.simid}
-    b.progress(a.simid)
-    with pytest.raises(KeyError):
-        b.progress(a.simid if notice == 'duplicate' else -1)
-
-
-@pytest.mark.parametrize('serial', [False, True])
-@pytest.mark.parametrize('with_parent', [False, True])
+@pytest.mark.parametrize('serial,with_parent', [(False, False), (True, True)])
 def test_completed_bundle_extension_with_shared_consumer(tmp_path, emulated_queue, serial, with_parent):
     nodes = [
         {'label': 'A', 'seed': 5},

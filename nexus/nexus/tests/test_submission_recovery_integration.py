@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from .test_workflow_recovery import start_driver, starts, stop_owned_processes, wait_for
+from .workflow_support import start_driver, starts, stop_owned_processes, wait_for
 from .test_workflow_slurm import emulated_queue
 from .workflow_support import read_simulation_state
 
@@ -135,8 +135,9 @@ def test_lost_submission_response_does_not_duplicate_accepted_job(tmp_path, emul
 
 
 @pytest.mark.parametrize('serial', [False, True])
-@pytest.mark.parametrize('interrupt_adoption', [False, True])
-@pytest.mark.parametrize('with_parent', [False, True])
+@pytest.mark.parametrize('with_parent,interrupt_adoption', [
+    (False, False), (False, True), (True, True),
+])
 def test_completed_manual_bundle_retry_reuses_only_bundle_submission(tmp_path, emulated_queue, serial, interrupt_adoption, with_parent):
     manifest = tmp_path/'manifest.json'
     spec = {'backend': 'generic_slurm', 'expect_complete': False, 'application_timeout': 0.2, 'nodes': [

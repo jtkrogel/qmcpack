@@ -12,7 +12,7 @@ from nexus.project_manager import ProjectManager
 from nexus.nexus_base import nexus_config
 from .test_submission_recovery import batch_context
 from .test_workflow_dags import make_sim, workflow_context
-from .test_workflow_recovery import start_driver, starts, stop_owned_processes, wait_for
+from .workflow_support import start_driver, starts, stop_owned_processes, wait_for
 from .test_workflow_slurm import emulated_queue
 from .workflow_support import read_simulation_state
 

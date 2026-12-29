@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from .test_workflow_recovery import SOURCE_ROOT, starts
+from .workflow_support import SOURCE_ROOT, starts
 
 FIXTURES=Path(__file__).with_name('historical_workflow_files')
 CASES=[prefix+'_'+boundary for prefix in ('pre_package','pre_timestamps')

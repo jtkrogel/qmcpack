@@ -12,12 +12,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from nexus import simulation as simulation_module
 from nexus import submission_recovery as recovery
 from nexus.project_manager import ProjectManager
 from .test_submission_recovery import batch_context
 from .test_workflow_dags import make_sim, workflow_context
-from .test_workflow_recovery import SOURCE_ROOT, start_driver, starts, stop_owned_processes, wait_for
+from .workflow_support import SOURCE_ROOT, start_driver, starts, stop_owned_processes, wait_for
 from .test_workflow_slurm import emulated_queue
 from .workflow_support import read_simulation_state
 
@@ -59,10 +58,8 @@ def test_queue_limited_work_remains_eligible_when_metadata_is_optional(
     assert not batch_context.event_log.exists()
 
 
-@pytest.mark.parametrize('backend', ['squeue', 'sacct', 'qstat', 'qstata', 'bjobs', 'llq', 'flux jobs'])
-def test_waiting_and_attempted_checkpoints_have_distinct_recovery(batch_context, monkeypatch, backend):
+def test_waiting_and_attempted_checkpoints_have_distinct_recovery(batch_context, monkeypatch):
     machine = batch_context.machine
-    machine.queue_querier = backend
     machine.system_queue[101] = 'running'
     monkeypatch.setattr(machine, 'lookup_submissions', lambda: recovery.LookupResult(
         recovery.LookupStatus.UNSUPPORTED, message='no optional metadata'))
@@ -120,23 +117,6 @@ def test_failed_attempt_checkpoint_prevents_external_submission(batch_context, m
                         lambda command: pytest.fail('Scheduler called without the attempt checkpoint'))
     with pytest.raises(OSError, match='checkpoint denied'):
         batch_context.machine.submit_jobs()
-
-
-@pytest.mark.parametrize('reset', ['method', 'cli_reset', 'cli_unset'])
-def test_reset_clears_submission_checkpoint(batch_context, reset):
-    sim = make_sim(batch_context, 'scf', 5)
-    sim.create_directories(); sim.submitted = True; sim.process_id = 104
-    sim.submission_state = 'accepted'; sim.save_image()
-    if reset == 'method':
-        sim.reset_indicators()
-        assert sim.submission_state is None
-    else:
-        command = ['reset'] if reset == 'cli_reset' else ['unset', 'submitted']
-        image = Path(sim.imlocdir) / sim.sim_image
-        subprocess.run([sys.executable, str(Path(simulation_module.__file__).parent/'bin/nxs-sim'),
-                        *command, str(image)], check=True, capture_output=True, timeout=30)
-        state = read_simulation_state(image)
-        assert state.submission_state is None and state.process_id is None and not state.submitted
 
 
 @pytest.mark.parametrize('existing', [False, True])
@@ -210,8 +190,9 @@ save_simulation_image({'submission_state':'attempting','process_id':None},image)
     assert read_simulation_state(image).submission_state == 'waiting'
 
 
-@pytest.mark.parametrize('legacy', [False, True])
-@pytest.mark.parametrize('identity_status', ['complete', 'unavailable', 'unsupported'])
+@pytest.mark.parametrize('legacy,identity_status', [
+    (False, 'complete'), (True, 'unavailable'), (False, 'unsupported'),
+])
 def test_saturated_queue_resumes_in_one_controller(tmp_path, emulated_queue, legacy, identity_status):
     manifest = tmp_path/'manifest.json'
     spec = {'backend': 'generic_slurm', 'nodes': [

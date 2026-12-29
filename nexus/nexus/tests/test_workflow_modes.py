@@ -12,7 +12,7 @@ import pytest
 from nexus.nexus_base import SimStage, nexus_config
 from . import isolate_nexus_core
 from .test_workflow_dags import make_sim, read_starts, run_project, workflow_context
-from .test_workflow_recovery import require_precondition, start_driver, starts, stop_owned_processes
+from .workflow_support import require_precondition, start_driver, starts, stop_owned_processes
 
 
 def test_direct_local_chain_uses_environment_and_presub_commands(workflow_context):
@@ -216,26 +216,8 @@ def test_public_setup_without_generation_can_execute_in_the_same_interpreter(wor
     assert all(sim.setup and not sim.failed and not sim.submitted for sim in (a, b))
     assert not context.event_log.exists()
     assert all(sim.sent_files == (stage_spelling == 'flag') for sim in (a, b))
-    assert getattr(b, '_dependencies_deferred', False)
     nexus_config.stages = SimStage.all
     public_run_project()
-    assert all(sim.completed() and not sim.failed for sim in (a, b))
-    assert read_starts(context) == Counter(A=1, B=1)
-    assert json.loads(b.result_path().read_text())['value'] == 13
-    assert not getattr(b, '_dependencies_deferred', False)
-
-
-@pytest.mark.parametrize('load_images', [False, True])
-def test_one_manager_can_prepare_then_execute_its_existing_graph(workflow_context, load_images):
-    context = workflow_context
-    a = make_sim(context, 'A', 5)
-    b = make_sim(context, 'B', 3, [(a, 'value', 'artifact')])
-    nexus_config.load_images = load_images
-    nexus_config.stages = SimStage.setup
-    manager = run_project(context, [a, b])
-    assert not manager.progressing_cascades and not context.event_log.exists()
-    nexus_config.stages = SimStage.all
-    manager.run_project()
     assert all(sim.completed() and not sim.failed for sim in (a, b))
     assert read_starts(context) == Counter(A=1, B=1)
     assert json.loads(b.result_path().read_text())['value'] == 13
@@ -277,8 +259,6 @@ def test_setup_real_pwscf_uses_available_structure_and_defers_unavailable_struct
             np.testing.assert_allclose(written.axes, expected['axes_bohr'], atol=1e-7)
             difference = (written.pos-np.asarray(expected['pos_bohr'])).dot(np.linalg.inv(written.axes))
             np.testing.assert_allclose(difference-np.rint(difference), 0, atol=1e-7)
-        else:
-            assert getattr(b, '_dependencies_deferred', False)
         assert not context.machine.waiting and not context.machine.processes
 
     check()

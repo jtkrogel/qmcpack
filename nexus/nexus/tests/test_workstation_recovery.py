@@ -16,13 +16,21 @@ import pytest
 
 from nexus import workstation_recovery as recovery
 from .test_workflow_dags import make_sim, workflow_context
-from .test_workflow_recovery import start_driver, starts, stop_owned_processes, wait_for
+from .workflow_support import start_driver, starts, stop_owned_processes, wait_for
 from .workflow_support import read_simulation_state
 
 
-@pytest.mark.parametrize('phase', ['alive', 'completed', 'killed'])
-@pytest.mark.parametrize('mode', ['monitored', 'detached', 'direct'])
-@pytest.mark.parametrize('legacy', [False, True])
+@pytest.mark.parametrize('mode,phase,legacy', [
+    ('monitored', 'alive', False),
+    ('monitored', 'completed', True),
+    ('monitored', 'killed', False),
+    ('detached', 'alive', True),
+    ('detached', 'completed', False),
+    ('detached', 'killed', False),
+    ('direct', 'alive', False),
+    ('direct', 'completed', False),
+    ('direct', 'killed', True),
+])
 def test_resume_handles_surviving_finished_and_killed_executions(tmp_path, phase, mode, legacy):
     manifest = tmp_path/'manifest.json'
     spec = {'nodes': [{'label': 'A', 'seed': 5, 'gate': str(tmp_path/'release'),

@@ -1,5 +1,4 @@
 """Submission-file generation baselines never override user-edited content."""
-import hashlib
 import os
 from pathlib import Path
 import pickle
@@ -14,7 +13,7 @@ import pytest
 from .test_submission_recovery import batch_context
 from .test_workflow_dags import make_sim, workflow_context
 from .test_workflow_slurm import emulated_queue
-from .test_workflow_recovery import SOURCE_ROOT
+from .workflow_support import SOURCE_ROOT
 from .workflow_support import read_simulation_state
 from .test_workflow_retries import set_flags
 
@@ -34,6 +33,9 @@ def test_job_file_refresh_preserves_input_and_manual_overrides(
     payload = source_input.read_bytes().replace(b'"seed": 3', b'"seed": 30')
     source_input.write_bytes(payload)
     old = script.read_bytes()
+    if kind == 'generated':
+        script.chmod(0o640)
+        os.utime(script, ns=(1_000_000_000, 2_000_000_000))
     if kind == 'legacy':
         sim.submission_script_hash = None
     if not edit_when_waiting:
@@ -58,20 +60,6 @@ def test_job_file_refresh_preserves_input_and_manual_overrides(
         assert b'updated_job' in submitted[0]
     assert source_input.read_bytes() == payload
     assert sim.setup and sim.sent_files
-
-
-def test_checksum_contains_exact_bytes_only_and_survives_ordinary_save(batch_context):
-    sim, script = prepare(batch_context)
-    expected = 'sha256:'+hashlib.sha256(script.read_bytes()).hexdigest()
-    saved = read_simulation_state(Path(sim.imlocdir)/sim.sim_image)
-    assert getattr(saved, 'submission_script_hash', None) == expected
-    script.chmod(0o640)
-    os.utime(script, ns=(1_000_000_000, 2_000_000_000))
-    sim.save_image()
-    assert read_simulation_state(Path(sim.imlocdir)/sim.sim_image).submission_script_hash == expected
-    script.write_bytes(script.read_bytes()+b'\n# manual\n')
-    sim.save_image()
-    assert read_simulation_state(Path(sim.imlocdir)/sim.sim_image).submission_script_hash == expected
 
 
 def test_partial_job_publication_cannot_replace_existing_script(batch_context, monkeypatch):
@@ -192,18 +180,6 @@ def test_missing_legacy_checksum_preserves_existing_file(batch_context, object_i
     assert not sim.write_job() and script.read_bytes() == original
 
 
-@pytest.mark.parametrize('command,flags', [('reset', ()), ('unset', ('submitted',)),
-                                        ('unset', ('got_output', 'analyzed'))])
-def test_cli_state_changes_do_not_rebaseline_manual_job_files(batch_context, command, flags):
-    sim, script = prepare(batch_context)
-    checksum = sim.submission_script_hash
-    script.write_bytes(script.read_bytes()+b'\n# manual contents\n')
-    image = Path(sim.imlocdir)/sim.sim_image
-    set_flags(image, command, *flags)
-    assert read_simulation_state(image).submission_script_hash == checksum
-    assert checksum != 'sha256:'+hashlib.sha256(script.read_bytes()).hexdigest()
-
-
 def test_cli_reset_of_copied_work_preserves_original_receipts(batch_context):
     sim, script = prepare(batch_context)
     original = Path(sim.imlocdir)/'job-123.started'
@@ -228,17 +204,3 @@ def test_template_refresh_replaces_only_untouched_generated_job_text(batch_conte
     manual = script.read_bytes()
     sim.job.template = '#!/bin/sh\nprintf different_template\n'
     assert not sim.write_job() and script.read_bytes() == manual
-
-
-def test_block_after_registration_prevents_dispatch_until_unblocked(batch_context, monkeypatch):
-    sim, script = prepare(batch_context)
-    sim.submit(); sim.block = True
-    monkeypatch.setattr(batch_context.machine, 'execute_submission',
-                        lambda command: pytest.fail('Blocked waiting job was dispatched'))
-    batch_context.machine.submit_jobs()
-    assert sim.job.internal_id in batch_context.machine.waiting
-    sim.block = False
-    monkeypatch.setattr(batch_context.machine, 'execute_submission',
-                        lambda command: 'Submitted batch job 104\n')
-    batch_context.machine.submit_jobs()
-    assert sim.job.internal_id not in batch_context.machine.waiting

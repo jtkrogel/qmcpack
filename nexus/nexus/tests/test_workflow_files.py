@@ -13,7 +13,7 @@ from nexus.project_manager import ProjectManager
 from nexus.tests.workflow_support import WorkflowInput,WorkflowSimulation
 from nexus.machines import job
 from .test_workflow_dags import make_sim,read_starts,run_project,workflow_context
-from .test_workflow_recovery import SOURCE_ROOT,starts
+from .workflow_support import SOURCE_ROOT,starts
 
 
 def test_missing_required_file_can_be_repaired_before_submission(workflow_context):

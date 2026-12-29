@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from .test_workflow_recovery import (require_precondition, start_driver, starts,
+from .workflow_support import (require_precondition, start_driver, starts,
                                      stop_owned_processes, wait_for)
 from .test_workflow_slurm import emulated_queue
 

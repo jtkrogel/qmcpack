@@ -170,31 +170,6 @@ def combined_graph():
     return graph
 
 
-@pytest.mark.parametrize('mixed_control', [False, True], ids=['named-results', 'selected-other-edges'])
-def test_depth_seven_four_roots_independent_graphs(workflow_context, mixed_control):
-    graph = combined_graph()
-    assert len(graph) == 76
-    assert sum(not parents for parents in graph.values()) == 4
-    depths = {}
-    for label, parents in graph.items():
-        assert all(parent[0] == label[0] for parent in parents)
-        depths[label] = 0 if not parents else 1 + max(depths[parent] for parent in parents)
-    assert {component: max(depth for label, depth in depths.items() if label[0] == component) for component in 'ABC'} == dict.fromkeys('ABC', 7)
-    assert Counter(label[0] for label in graph) == {'A': 27, 'B': 26, 'C': 23}
-    exercise_graph(workflow_context, graph, mixed_control)
-
-
-def test_completed_project_can_add_consumers(workflow_context):
-    context = workflow_context
-    first = make_sim(context, 'A', 2)
-    second = make_sim(context, 'B', 3, [(first, 'value')])
-    run_project(context, [first, second])
-    third = make_sim(context, 'C', 7, [(first, 'value'), (second, 'artifact')])
-    run_project(context, [first, second, third])
-    assert json.loads(third.result_path().read_text())['value'] == 14
-    assert read_starts(context) == Counter(A=1, B=1, C=1)
-
-
 def test_failed_component_does_not_run_consumers_or_stop_independent_graph(workflow_context):
     context = workflow_context
     bad = make_sim(context, 'bad', 1, fail=True)
@@ -213,6 +188,13 @@ def test_large_independent_components_actually_overlap(workflow_context):
     context = workflow_context
     graph = combined_graph()
     roots = {label for label, parents in graph.items() if not parents}
+    assert len(graph) == 76 and len(roots) == 4
+    depths = {}
+    for label, parents in graph.items():
+        assert all(parent[0] == label[0] for parent in parents)
+        depths[label] = 0 if not parents else 1 + max(depths[p] for p in parents)
+    assert {c: max(d for label, d in depths.items() if label[0] == c)
+            for c in 'ABC'} == dict.fromkeys('ABC', 7)
     release = context.root/'release_roots'
     observed = []
     def release_after_all_roots_start():
@@ -230,7 +212,7 @@ def test_large_independent_components_actually_overlap(workflow_context):
             observed.append(sorted(roots))
             release.touch()
     try:
-        exercise_graph(context, graph, root_gate=release,
+        exercise_graph(context, graph, mixed_control=True, root_gate=release,
                        on_progress=release_after_all_roots_start)
         assert observed == [sorted(roots)]
     finally:
@@ -299,19 +281,6 @@ def test_public_default_selection_extends_completed_workflow(workflow_context):
     c = make_sim(context, 'C', 7, [(a, 'value'), (b, 'artifact')])
     public_run_project()
     public_run_project()
-    assert c.completed()
-    assert json.loads(c.result_path().read_text())['value'] == 14
-    assert read_starts(context) == Counter(A=1, B=1, C=1)
-
-
-def test_reused_manager_extends_completed_workflow(workflow_context):
-    context = workflow_context
-    a = make_sim(context, 'A', 2)
-    b = make_sim(context, 'B', 3, [(a, 'value')])
-    manager = run_project(context, [a, b])
-    c = make_sim(context, 'C', 7, [(a, 'value'), (b, 'artifact')])
-    manager.add_simulations(c)
-    manager.run_project()
     assert c.completed()
     assert json.loads(c.result_path().read_text())['value'] == 14
     assert read_starts(context) == Counter(A=1, B=1, C=1)

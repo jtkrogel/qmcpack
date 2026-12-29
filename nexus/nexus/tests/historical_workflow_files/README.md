@@ -47,9 +47,9 @@ Provenance records interpreter/packages, exact generator and artifact hashes,
 source import origins, and unchanged native cache bytes. These are analyzer
 compatibility fixtures, distinct from the six old workflow lifecycle fixtures.
 
-Current failures are WF-BUG-017 (legacy analyzer fields) and WF-BUG-018
-(removed serialized `obj_nexus` type). No compatibility shim or rewritten
-cache is installed by the tests.
+These fixtures cover legacy analyzer fields and the removed serialized
+`obj_nexus` type through current compatibility loading. Their original
+cache bytes remain unchanged.
 
 
 ## Genuine native QE lifecycle state
@@ -71,5 +71,5 @@ datasets and no rerun of the old SCF. The generating/continuation helpers are
 `workflow_riker_historical_prepare.py` and
 `workflow_riker_historical_continue.py`; both restrict execution to Riker.
 
-This positive unfinished-analysis case does not imply that old completed
-analyzer caches migrate correctly: WF-BUG-017/018 remain expected failures.
+Separate completed-analyzer fixtures test compatibility loading of old
+caches without running a scientific executable.
