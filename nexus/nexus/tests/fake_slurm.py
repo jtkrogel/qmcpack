@@ -35,7 +35,7 @@ def registry():
 def submit(arguments):
     script = Path(arguments[-1]).resolve(strict=True)
     acceptance_gate = os.environ.get('NEXUS_TEST_ACCEPT_GATE')
-    if acceptance_gate:
+    if (acceptance_gate is not None and len(acceptance_gate)>0):
         Path(acceptance_gate + '.entered').touch()
         deadline = time.monotonic() + 120
         while not Path(acceptance_gate).exists():
@@ -65,7 +65,7 @@ def submit(arguments):
                           'run-job', str(identifier)], stdout=log, stderr=log,
                          start_new_session=True, close_fds=True)
     gate = os.environ.get('NEXUS_TEST_SUBMIT_GATE')
-    if gate:
+    if (gate is not None and len(gate)>0):
         deadline = time.monotonic() + 120
         while not Path(gate).exists():
             if time.monotonic() > deadline:
@@ -132,7 +132,7 @@ def query(arguments):
     identities = any(argument.startswith('--format=') for argument in arguments)
     with registry() as (_, state):
         code = state['config'].get('identity_query_error' if identities else 'query_error', 0)
-        if code:
+        if code!=0:
             print('squeue: test-requested temporary failure', file=sys.stderr)
             return code
         for record in state['jobs'].values():

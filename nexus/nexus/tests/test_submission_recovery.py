@@ -211,7 +211,7 @@ def test_generated_helper_writes_atomic_identity_record(batch_context):
     recovery.prepare_recorder(sim)
     assert _run_helper(sim).returncode == 0
     records = recovery.scan_receipts(sim)
-    assert not records.problem and len(records.records) == 1
+    assert len(records.problem)==0 and len(records.records) == 1
     assert records.records[0].system_id == 123456
     assert not list(Path(sim.imremdir).glob('*.tmp.*'))
 
@@ -267,7 +267,7 @@ def test_manual_retry_selection_uses_history_not_numeric_job_order(batch_context
     _write_receipt(sim, 900, '2026-12-22T12:00:00Z')
     _write_receipt(sim, 2, '2026-12-22T12:01:00Z')
     record, problem = recovery.newest_receipt(sim, recovery.scan_receipts(sim))
-    assert not problem and record.system_id == 2
+    assert len(problem)==0 and record.system_id == 2
 
 
 def test_indistinguishable_execution_history_requires_review(batch_context):
@@ -293,7 +293,7 @@ def test_partial_or_wrong_identity_receipts_are_not_reused(batch_context):
     path.write_text(path.read_text().replace('identifier=scf', 'identifier=another'))
     assert recovery.scan_receipts(sim).records == ()
     path.write_text('version=1\n')
-    assert recovery.scan_receipts(sim).problem
+    assert len(recovery.scan_receipts(sim).problem)>0
 
 
 def test_explicit_reset_archives_receipts_and_clears_execution_times(batch_context):
@@ -367,7 +367,7 @@ def test_ambiguous_active_identity_requires_review_and_does_not_submit(batch_con
     recovery.reconcile_submissions(manager)
     assert recovery.recovery_unresolved(sim)
     assert not sim.failed and not sim.block and not sim.block_subcascade
-    assert not machine.waiting and not machine.processes
+    assert len(machine.waiting)==0 and len(machine.processes)==0
     manager.progress_cascades()
     assert sim.simid not in manager.progressing_cascades
     assert independent.simid in manager.progressing_cascades
@@ -390,7 +390,7 @@ def test_recorders_preserve_scheduler_native_job_ids(batch_context, backend, var
                             env=environment, capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
     scan = recovery.scan_receipts(sim)
-    assert not scan.problem and len(scan.records) == 1
+    assert len(scan.problem)==0 and len(scan.records) == 1
     assert scan.records[0].native_id == native and scan.records[0].system_id == 123
 
 
@@ -408,7 +408,7 @@ def test_recorded_attempt_cannot_be_resubmitted_after_failed_lookup(batch_contex
     manager = ProjectManager(); manager.add_simulations(sim)
     recovery.reconcile_submissions(manager)
     assert recovery.recovery_unresolved(sim)
-    assert sim.process_id is None and not machine.waiting and not machine.processes
+    assert sim.process_id is None and len(machine.waiting)==0 and len(machine.processes)==0
     assert not sim.failed and not sim.block and not sim.block_subcascade
 
 
@@ -425,7 +425,7 @@ def test_actual_flux_adapter_records_and_normalizes_native_ids(flux_context):
         commands.append(command)
         return '123\n', '', 0
     scan = recovery.scan_receipts(sim, convert)
-    assert not scan.problem and scan.records[0].system_id == 123
+    assert len(scan.problem)==0 and scan.records[0].system_id == 123
     assert scan.records[0].native_id == 'f123'
     assert commands == ['flux job id --to=dec f123']
 

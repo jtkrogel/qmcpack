@@ -18,7 +18,7 @@ def wait_for_distinct_execution_time(image):
     # Human resubmission follows recognition of failure. Model that ordering
     # explicitly; receipts intentionally use portable whole-second UTC time.
     records = list(Path(image).parent.glob('job-*.started'))
-    if records:
+    if len(records)>0:
         starts = [datetime.fromisoformat(next(line.split('=', 1)[1] for line in path.read_text().splitlines()
                    if line.startswith('started_at=')).replace('Z', '+00:00')).timestamp() for path in records]
         wait_for(lambda: time.time() >= max(starts) + 1, timeout=5)
@@ -48,7 +48,7 @@ def test_lost_submission_response_does_not_duplicate_accepted_job(tmp_path, emul
     try:
         initial = start_driver(tmp_path, manifest, 'lost-response')
         drivers.append(initial)
-        wait_for(lambda: emulated_queue('inspect')['jobs'], timeout=30)
+        wait_for(lambda: len(emulated_queue('inspect')['jobs'])>0, timeout=30)
         layout = json.loads((tmp_path/'layout.json').read_text())
         assert read_simulation_state(layout['A']['image']).process_id is None
         initial.kill()
@@ -58,7 +58,8 @@ def test_lost_submission_response_does_not_duplicate_accepted_job(tmp_path, emul
         drivers.append(resumed)
         wait_for(lambda: (tmp_path/'driver_reconstructed').read_text() == str(resumed.pid), timeout=30)
         response_gate.touch()
-        jobs = wait_for(lambda: emulated_queue('inspect')['jobs'], timeout=30)
+        wait_for(lambda: len(emulated_queue('inspect')['jobs'])>0, timeout=30)
+        jobs = emulated_queue('inspect')['jobs']
         identity = next(iter(jobs.values()))['id']
         emulated_queue('configure', {'hold': False})
         assert resumed.wait(timeout=60) == 0, (tmp_path/'recovered-response.log').read_text()

@@ -68,7 +68,7 @@ def test_inactive_batch_state_never_enters_reconciliation(batch_context, monkeyp
                         pytest.fail('Inactive stage requested per-simulation recovery'))
     recovery.reconcile_submissions(manager)
     assert sim not in recovery.submission_owners(manager)
-    assert not batch_context.machine.waiting and not batch_context.machine.processes
+    assert len(batch_context.machine.waiting)==0 and len(batch_context.machine.processes)==0
 
 
 @pytest.mark.parametrize('serial', [False, True])

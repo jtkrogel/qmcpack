@@ -123,11 +123,11 @@ def exercise_graph(context, graph, mixed_control=False, root_gate=None, on_progr
             control = label[0] + '1_0'
             dependencies.append((simulations[control], 'other'))
         simulations[label] = make_sim(context, label, index, dependencies)
-        if not parents and root_gate is not None:
+        if len(parents)==0 and root_gate is not None:
             simulations[label].input.gate = str(root_gate)
 
     manager = run_project(context, list(simulations.values()), on_progress=on_progress)
-    assert not manager.progressing_cascades
+    assert len(manager.progressing_cascades)==0
     for label, sim in simulations.items():
         assert sim.completed(), label
         result = json.loads(sim.result_path().read_text())
@@ -189,18 +189,18 @@ def test_failed_component_does_not_run_consumers_or_stop_independent_graph(workf
 def test_large_independent_components_actually_overlap(workflow_context):
     context = workflow_context
     graph = combined_graph()
-    roots = {label for label, parents in graph.items() if not parents}
+    roots = {label for label, parents in graph.items() if len(parents)==0}
     assert len(graph) == 76 and len(roots) == 4
     depths = {}
     for label, parents in graph.items():
         assert all(parent[0] == label[0] for parent in parents)
-        depths[label] = 0 if not parents else 1 + max(depths[p] for p in parents)
+        depths[label] = 0 if len(parents)==0 else 1 + max(depths[p] for p in parents)
     assert {c: max(d for label, d in depths.items() if label[0] == c)
             for c in 'ABC'} == dict.fromkeys('ABC', 7)
     release = context.root/'release_roots'
     observed = []
     def release_after_all_roots_start():
-        if observed or not context.event_log.exists():
+        if len(observed)>0 or not context.event_log.exists():
             return
         events = [json.loads(line) for line in context.event_log.read_text().splitlines()]
         by_label = {event['label']: event for event in events}
@@ -232,7 +232,7 @@ def test_other_edge_orders_without_passing_data(workflow_context):
     independent = make_sim(context, 'independent', 11)
     observed = []
     def release_after_independent_finishes():
-        if not observed and independent.completed():
+        if len(observed)==0 and independent.completed():
             assert not a.finished
             assert not b.setup and not b.submitted
             assert read_starts(context) == Counter(A=1, independent=1)
@@ -241,7 +241,7 @@ def test_other_edge_orders_without_passing_data(workflow_context):
     try:
         run_project(context, [a, b, named, joined, independent],
                     on_progress=release_after_independent_finishes)
-        assert observed
+        assert len(observed)>0
         assert json.loads(b.result_path().read_text())['value'] == 3
         assert json.loads(joined.result_path().read_text())['value'] == 26
         written = json.loads((Path(b.locdir)/b.infile).read_text())

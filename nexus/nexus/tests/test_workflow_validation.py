@@ -35,8 +35,8 @@ def test_cycles_are_rejected_before_progress(workflow_context, shape):
         error = caught
     assert error is not None, 'Invalid cyclic workflow was silently accepted'
     assert not isinstance(error, RecursionError), 'Graph validation overflowed Python recursion'
-    assert re.search(r'cycle|cyclic|self.?depend', str(error), re.I), str(error)
-    assert not workflow_context.machine.waiting
+    assert re.search(r'cycle|cyclic|self.?depend', str(error), re.I) is not None, str(error)
+    assert len(workflow_context.machine.waiting)==0
     assert not workflow_context.event_log.exists()
 
 
@@ -93,4 +93,4 @@ def test_cycle_in_unlisted_descendants_is_rejected(workflow_context):
         manager.init_cascades()
     assert 'B' in str(error.value) and 'C' in str(error.value)
     assert not workflow_context.event_log.exists()
-    assert not workflow_context.machine.waiting
+    assert len(workflow_context.machine.waiting)==0

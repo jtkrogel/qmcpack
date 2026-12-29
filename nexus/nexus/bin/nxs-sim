@@ -71,7 +71,7 @@ def find_nexus_modules() -> None:  # pragma: no cover
 find_nexus_modules()
 
 from nexus import nexus_version
-from nexus.developer import load
+from nexus.developer import load, obj
 from nexus.simulation import SimulationImage, save_simulation_image
 from nexus.submission_recovery import archive_receipts, clear_execution_times
 
@@ -197,14 +197,14 @@ class SimTool:
     def set_indicators(self, inds: Sequence[str], *, val: bool = True) -> None:
         for i, path in enumerate(self.paths):
             self.vprint(f"./{path.relative_to(Path.cwd(), walk_up=True)}")
-            sim = self.sims[i]
+            sim = obj(self.sims[i])
             spacing = max(map(len, inds)) + 1
             if not val and 'submitted' in inds:
-                sim['submission_state'] = None
-                sim['process_identity'] = None
+                sim.submission_state = None
+                sim.process_identity = None
                 # Explicit resubmission accepts retained prepared files as
                 # they stand, including user-completed dependency inputs.
-                sim['_dependencies_deferred'] = False
+                sim._dependencies_deferred = False
                 remote_directory = path.parent
                 if sim.get('imlocdir') is not None and sim.get('imremdir') is not None:
                     # Resolve staged provenance from this image's location.
@@ -219,12 +219,13 @@ class SimTool:
                         f"  {ind + ':':<{spacing}} {sim[ind]} -> {val} "
                         "(and setting sim.process_id to None)"
                     )
-                    sim["process_id"] = None
+                    sim.process_id = None
                 else:
                     self.vprint(f"  {ind + ':':<{spacing}} {sim[ind]} -> {val}")
 
                 sim[ind] = val
-            save_simulation_image(sim, path)
+            self.sims[i] = dict(sim.items())
+            save_simulation_image(self.sims[i], path)
         self.vprint("Changes completed.")
     #end def set_indicators
 #end class SimTool

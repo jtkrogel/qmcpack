@@ -38,10 +38,10 @@ def test_failed_join_quiesces_after_independent_work_finishes(workflow_context,e
         def bounded_progress():
             nonlocal idle_deadline
             original()
-            if bad.failed and healthy.completed() and independent.completed() and not context.machine.processes and not context.machine.waiting:
+            if bad.failed and healthy.completed() and independent.completed() and len(context.machine.processes)==0 and len(context.machine.waiting)==0:
                 if idle_deadline is None:idle_deadline=time.monotonic()+5
                 if time.monotonic()>idle_deadline:
-                    assert not manager.progressing_cascades,'Unrecoverable join keeps a healthy completed root polling with no active jobs'
+                    assert len(manager.progressing_cascades)==0,'Unrecoverable join keeps a healthy completed root polling with no active jobs'
             if time.monotonic()>overall_deadline:
                 raise TimeoutError('Failure/join probe did not reach its required observable state')
         manager.progress_cascades=bounded_progress
@@ -50,7 +50,7 @@ def test_failed_join_quiesces_after_independent_work_finishes(workflow_context,e
         except (NexusError,RuntimeError) as error:
             if not any(word in str(error).lower() for word in ['fail','depend','join']):raise
         assert bad.failed
-        assert not manager.progressing_cascades
+        assert len(manager.progressing_cascades)==0
         assert all(not sim.block and not sim.block_subcascade for sim in simulations)
         assert healthy.completed() and independent.completed()
         assert not joined.submitted
@@ -68,7 +68,7 @@ def test_initially_blocked_side_of_join_does_not_strand_healthy_root(workflow_co
     manager.run_project()
     assert healthy.completed()
     assert not blocked.submitted and not joined.submitted
-    assert not manager.progressing_cascades
+    assert len(manager.progressing_cascades)==0
     assert read_starts(context)==Counter(healthy=1)
 
 

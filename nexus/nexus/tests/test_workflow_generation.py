@@ -35,7 +35,7 @@ def test_preparation_does_not_publish_fictional_completion(tmp_path, emulated_qu
     manifest = tmp_path/'manifest.json'; manifest.write_text(json.dumps(spec))
     phase = 'generate'
     run_script(tmp_path, manifest, phase)
-    assert not starts(tmp_path) and not emulated_queue('inspect')['jobs']
+    assert not starts(tmp_path) and len(emulated_queue('inspect')['jobs'])==0
     layout = json.loads((tmp_path/'layout.json').read_text())
     for name, row in layout.items():
         state = read_simulation_state(row['image'])

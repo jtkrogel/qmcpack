@@ -29,7 +29,7 @@ def test_reused_pid_cannot_be_attached(workflow_context, monkeypatch):
     sim.process_identity = identity()
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: identity(start='99'))
     assert not recovery.restore(sim)
-    assert not workflow_context.machine.processes
+    assert len(workflow_context.machine.processes)==0
 
 
 def test_foreign_host_is_not_treated_as_the_local_pid(workflow_context, monkeypatch):
@@ -37,7 +37,7 @@ def test_foreign_host_is_not_treated_as_the_local_pid(workflow_context, monkeypa
     sim.process_id = 101; sim.process_identity = identity(host='different-host', boot='another-boot')
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: pytest.fail('Foreign-host PID inspected locally'))
     assert not recovery.restore(sim)
-    assert not workflow_context.machine.processes
+    assert len(workflow_context.machine.processes)==0
 
 
 def test_hostname_change_does_not_reject_a_verified_local_process(workflow_context, monkeypatch):
@@ -67,7 +67,7 @@ def test_copied_workstation_state_never_requires_the_former_host(
     sim.block = blocked
     sim.reconstruct_cascade()
     if blocked:
-        assert not context.machine.processes and not context.machine.waiting
+        assert len(context.machine.processes)==0 and len(context.machine.waiting)==0
         assert not sim.finished and not sim.job.finished
     else:
         from .test_workflow_dags import run_project
@@ -94,7 +94,7 @@ def test_recovered_processes_reserve_original_cores_and_do_not_use_waitpid(workf
     assert not sim.job.finished
     monkeypatch.setattr('nexus.machines.observe_process', lambda pid: None)
     machine.query_queue()
-    assert sim.job.finished and not machine.processes
+    assert sim.job.finished and len(machine.processes)==0
 
 
 def test_zombie_is_not_a_running_execution(tmp_path):
@@ -172,7 +172,7 @@ def test_posix_fallback_observes_a_real_process(monkeypatch):
         False if str(path) == '/proc/self/stat' else original(path))
     observed = recovery.observe_process(os.getpid())
     assert observed['pid'] == os.getpid() and observed['uid'] == os.getuid()
-    assert observed['start'] and observed['command']
+    assert len(observed['start'])>0 and len(observed['command'])>0
 
 
 def test_process_replacement_during_observation_is_not_a_candidate(monkeypatch):

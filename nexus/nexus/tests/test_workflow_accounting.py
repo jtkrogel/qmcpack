@@ -113,7 +113,7 @@ def test_unowned_step_only_identity_remains_available_for_recovery(tracked_gener
     lookup = recovery.lookup_submissions(machine, query)
     assert lookup.status is recovery.LookupStatus.COMPLETE
     assert [job.system_id for job in lookup.jobs] == [202]
-    assert commands and not request.finished
+    assert len(commands)>0 and not request.finished
 
 
 @pytest.mark.parametrize('output', ['101|BOGUS\n', '101|RUNNIN+\n', '101|\n',
@@ -445,7 +445,7 @@ def test_live_identity_recovers_accepted_unsaved_id_missing_from_accounting(
     assert len(commands) == 1
     assert sim.process_id == sim.job.system_id == 202
     assert not sim.job.finished and not sim.finished and not sim.failed
-    assert 202 in machine.processes and not machine.waiting
+    assert 202 in machine.processes and len(machine.waiting)==0
     # Identity metadata supplements, rather than rewrites, the accounting view.
     assert 202 not in machine.system_queue
     assert not workflow_context.event_log.exists()

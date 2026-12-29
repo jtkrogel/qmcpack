@@ -474,6 +474,14 @@ class Simulation(NexusCore):
         self.process_identity = None
         self.submission_script_hash = None
         self._dependencies_deferred = False
+        self._submission_recovery_pending = False
+        self._submission_recovery_unresolved = False
+        self._submission_retry_at = 0.0
+        self._submission_passive_retry_at = 0.0
+        self._submission_seen_unowned = None
+        self._submission_receipt_stamp = None
+        self._submission_recovery_started = None
+        self._submission_absence_confirmations = 0
 
         if infile is None:
             self.infile  = self.identifier + self.infile_extension
@@ -649,11 +657,10 @@ class Simulation(NexusCore):
         self.process_identity = None
         self._dependencies_deferred = False
         # Explicit reset starts a new execution; old receipts are history.
-        if getattr(self,'job',None) is not None and self.job.batch_mode:
+        if self.job is not None and self.job.batch_mode:
             for directory in {self.imlocdir,self.imremdir}:
                 submission_recovery.archive_receipts(directory)
-        if hasattr(self,'timestamps'):
-            submission_recovery.clear_execution_times(self.timestamps)
+        submission_recovery.clear_execution_times(self.timestamps)
         #this is needed to support restarts
         self.got_dependencies = False
         self.setup          = False
@@ -1004,7 +1011,7 @@ class Simulation(NexusCore):
                     #end if
                 #end for
             #end for
-            if not self.got_dependencies or getattr(self, '_dependencies_deferred', False):
+            if not self.got_dependencies or self._dependencies_deferred:
                 real_results = any(name != 'other' for dep in self.ordered_dependencies
                                    for name in dep.results)
                 unstarted = not self.submitted or self.job.status == self.job.states.waiting
@@ -1605,7 +1612,7 @@ class Simulation(NexusCore):
 
         if self.block or self.failed:
             if self.force_write:
-                if not self.got_dependencies or getattr(self, '_dependencies_deferred', False):
+                if not self.got_dependencies or self._dependencies_deferred:
                     self.get_dependencies()
 
                 if SimStage.write_input in stages:
@@ -1620,7 +1627,7 @@ class Simulation(NexusCore):
         if not self.created_directories:
             self.create_directories()
 
-        if not self.got_dependencies or getattr(self, '_dependencies_deferred', False):
+        if not self.got_dependencies or self._dependencies_deferred:
             self.get_dependencies()
 
         if (

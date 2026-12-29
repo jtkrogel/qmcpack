@@ -22,7 +22,7 @@ def test_error_before_log_directory_exists_preserves_original_failure(workflow_c
         error = caught
     assert directory.read_text() == 'existing user file\n'
     assert not context.event_log.exists()
-    assert not context.machine.processes and not context.machine.waiting
+    assert len(context.machine.processes)==0 and len(context.machine.waiting)==0
     if error is not None:
         assert isinstance(error, FileExistsError), 'Log creation replaced the original directory error'
         assert 'cannot create directory' in str(error)

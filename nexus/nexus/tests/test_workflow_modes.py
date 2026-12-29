@@ -26,7 +26,7 @@ def test_direct_local_chain_uses_environment_and_presub_commands(workflow_contex
     run_project(workflow_context, [a, b])
     assert all(sim.completed() and not sim.failed for sim in (a, b))
     assert read_starts(workflow_context) == Counter(A=1, B=1)
-    assert not workflow_context.machine.processes and not workflow_context.machine.running
+    assert len(workflow_context.machine.processes)==0 and len(workflow_context.machine.running)==0
     for sim, expected in ((a, 5), (b, 13)):
         data = json.loads(sim.result_path().read_text())
         assert data['value'] == expected
@@ -111,7 +111,7 @@ def test_setup_only_chain_does_not_require_completed_producer(workflow_context):
     nexus_config.stages = SimStage.setup
     manager = run_project(workflow_context, [a, b])
     assert not a.failed and not b.failed, 'Preparation requested an unavailable runtime result'
-    assert not manager.progressing_cascades
+    assert len(manager.progressing_cascades)==0
     assert all(sim.setup and not sim.submitted for sim in (a, b))
     assert not workflow_context.event_log.exists()
     assert all((Path(sim.locdir)/sim.infile).is_file() for sim in (a, b))
@@ -176,7 +176,7 @@ def test_public_generate_only_prepares_runtime_dependency_chain(workflow_context
     assert all(sim.sent_files == (stage_spelling == 'flag') for sim in (a, b))
     assert all((Path(sim.locdir)/sim.infile).is_file() for sim in (a, b))
     assert not context.event_log.exists()
-    assert not context.machine.waiting and not context.machine.processes
+    assert len(context.machine.waiting)==0 and len(context.machine.processes)==0
 
 
 @pytest.mark.parametrize('stage_spelling', ['string', 'flag'])
@@ -236,7 +236,7 @@ def test_setup_real_pwscf_uses_available_structure_and_defers_unavailable_struct
             monkeypatch.setattr(a, 'get_result', lambda *args: pytest.fail('Read an unavailable structure'))
         nexus_config.stages = SimStage.setup
         manager = run_project(context, [a, b])
-        assert not manager.progressing_cascades
+        assert len(manager.progressing_cascades)==0
         assert b.setup and b.sent_files and not b.submitted and not b.failed
         written = PwscfInput(Path(b.locdir)/b.infile).return_structure(); written.change_units('B')
         if producer_complete:
@@ -244,6 +244,6 @@ def test_setup_real_pwscf_uses_available_structure_and_defers_unavailable_struct
             np.testing.assert_allclose(written.axes, expected['axes_bohr'], atol=1e-7)
             difference = (written.pos-np.asarray(expected['pos_bohr'])).dot(np.linalg.inv(written.axes))
             np.testing.assert_allclose(difference-np.rint(difference), 0, atol=1e-7)
-        assert not context.machine.waiting and not context.machine.processes
+        assert len(context.machine.waiting)==0 and len(context.machine.processes)==0
 
     check()

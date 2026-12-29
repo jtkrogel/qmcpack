@@ -66,7 +66,9 @@ class QueueJob:
 
     def __post_init__(self):
         if (not isinstance(self.system_id, int) or isinstance(self.system_id, bool)
-                or self.system_id <= 0 or not self.native_id or not self.name or not self.user):
+                or self.system_id <= 0
+                or any(not isinstance(value, str) or len(value)==0
+                       for value in (self.native_id, self.name, self.user))):
             raise ValueError('Missing or invalid scheduler identity field')
 
 
@@ -101,7 +103,7 @@ def identity_backend(machine):
 
 
 def canonical_directory(path):
-    if not isinstance(path, str) or not path or '\n' in path or '\x00' in path:
+    if not isinstance(path, str) or len(path)==0 or '\n' in path or '\x00' in path:
         raise ValueError('Missing or invalid submission directory')
     if not os.path.isabs(path):
         raise ValueError(f'Submission directory is not absolute: {path}')
@@ -137,7 +139,7 @@ def parse_slurm_identity(output):
     """Unbounded squeue fields: ID|name|working-directory|user."""
     jobs = []
     for line in output.splitlines():
-        if not line.strip():
+        if len(line.strip())==0:
             continue
         fields = line.split('|')
         if len(fields) != 4:
@@ -145,10 +147,10 @@ def parse_slurm_identity(output):
         native, name, directory, user = (field.strip() for field in fields)
         if not native.isdigit():
             # Nexus does not submit arrays or heterogeneous job components.
-            if re.fullmatch(r'\d+(?:_.*|\+\d+)', native):
+            if re.fullmatch(r'\d+(?:_.*|\+\d+)', native) is not None:
                 continue
             raise ValueError('Unrecognized Slurm job ID')
-        if not name or not user:
+        if len(name)==0 or len(user)==0:
             raise ValueError('Missing Slurm identity field')
         jobs.append(QueueJob(int(native), native, name,
                              canonical_directory(directory), user))
@@ -162,7 +164,7 @@ def _pbs_job(native, fields):
         directory = variables.get('PBS_O_WORKDIR')
     else:
         match = re.search(r'(?:^|,)PBS_O_WORKDIR=(.*?)(?=,[A-Za-z_]\w*=|$)', variables)
-        directory = match.group(1) if match else None
+        directory = match.group(1) if match is not None else None
     return QueueJob(scalar_job_id('qstat', native), native, fields['Job_Name'],
                     canonical_directory(directory), owner)
 
@@ -178,16 +180,16 @@ def parse_pbs_identity(output):
         current = None
         field = None
         for line in output.splitlines():
-            if not line.strip():
+            if len(line.strip())==0:
                 continue
             match = re.match(r'^Job Id:\s*(\S+)\s*$', line)
-            if match:
+            if match is not None:
                 current = {}; rows.append((match.group(1), current)); field = None
                 continue
             # qstat attributes use "name = value". A wrapped Variable_List
             # line can begin with "PBS_O_WORKDIR=value" and is continuation.
             match = re.match(r'^\s+([A-Za-z_]\w*(?:\.\w+)?)[ \t]+=[ \t]*(.*)$', line)
-            if match and current is not None:
+            if match is not None and current is not None:
                 field, value = match.groups(); current[field] = value
             elif line[:1].isspace() and current is not None and field is not None:
                 current[field] += line.lstrip()
@@ -202,19 +204,19 @@ def parse_pbs_identity(output):
 
 
 def parse_lsf_identity(output):
-    if not output.strip() or output.strip().rstrip('.') == 'No unfinished job found':
+    if len(output.strip())==0 or output.strip().rstrip('.') == 'No unfinished job found':
         return ()
     blocks = re.split(r'(?m)(?=^Job\s+<)', output)
     jobs = []
     for block in blocks:
-        if not block.strip() or set(block.strip()) <= {'-'}:
+        if len(block.strip())==0 or set(block.strip()) <= {'-'}:
             continue
         native = re.match(r'Job\s+<(\d+)>', block)
         if native is None:
             raise ValueError('Unrecognized LSF long-format response')
         def field(label):
             match = re.search(r'(?:^|[,;]\s*|\n\s*)' + re.escape(label) + r'\s*<([^>]+)>', block)
-            if not match:
+            if match is None:
                 raise ValueError(f'Missing LSF {label}')
             return re.sub(r'\n[ \t]*', '', match.group(1))
         user = field('User')
@@ -224,14 +226,14 @@ def parse_lsf_identity(output):
 
 
 def parse_loadleveler_identity(output):
-    if not output.strip():
+    if len(output.strip())==0:
         return ()
-    if re.fullmatch(r'\s*0 job step\(s\).*', output, re.S):
+    if re.fullmatch(r'\s*0 job step\(s\).*', output, re.S) is not None:
         return ()
     blocks = re.split(r'(?im)(?=^\s*Job Step Id\s*:)', output)
     jobs = []
     for block in blocks:
-        if not block.strip() or set(block.strip()) <= {'-'}:
+        if len(block.strip())==0 or set(block.strip()) <= {'-'}:
             continue
         fields = {key.strip(): value.strip() for key, value in
                   re.findall(r'(?m)^\s*([^:\n]+):\s*([^\n]*)$', block)}
@@ -283,7 +285,7 @@ def lookup_submissions(machine, execute):
     active_ids = {pid for pid in machine.system_queue if machine.queue_job_active(pid)}
     # Empty accounting is not proof of an empty live queue. In particular, held
     # or recently accepted jobs can be absent until their allocation is recorded.
-    if not active_ids and backend != 'sacct':
+    if len(active_ids)==0 and backend != 'sacct':
         return LookupResult(LookupStatus.COMPLETE)
     try:
         reader = machine.submission_query()
@@ -294,9 +296,9 @@ def lookup_submissions(machine, execute):
         output, error, rc = execute(command)
         if backend == 'bjobs' and rc in (0, 255) and (output + error).strip().rstrip('.') == 'No unfinished job found':
             return LookupResult(LookupStatus.COMPLETE)
-        if rc:
+        if rc!=0:
             return LookupResult(LookupStatus.UNAVAILABLE,
-                                message=f'{command} failed ({rc}): {error or output}')
+                                message=f'{command} failed ({rc}): {error if len(error)>0 else output}')
         jobs = parser(output)
         # Other backends filter by their live snapshot. The configured sacct
         # identity reader queries the current queue, which can positively expose
@@ -305,7 +307,7 @@ def lookup_submissions(machine, execute):
                      and (backend == 'sacct' or job.system_id in active_ids))
         represented = {job.system_id for job in jobs}
         # A successful but empty detail view cannot disprove the ordinary queue.
-        if machine.query_with_username and active_ids and not represented:
+        if machine.query_with_username and len(active_ids)>0 and len(represented)==0:
             return LookupResult(LookupStatus.UNAVAILABLE, message='Identity query disagrees with the current queue')
         return LookupResult(LookupStatus.COMPLETE, jobs)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
@@ -328,7 +330,7 @@ def native_system_id(machine, native, execute=None):
         if execute is None:
             raise ValueError('Flux native ID conversion requires a configured command')
         output, error, rc = execute('flux job id --to=dec ' + quote(native))
-        if rc or not output.strip().isdigit():
+        if rc!=0 or not output.strip().isdigit():
             raise ValueError('Could not normalize Flux native job ID')
         return int(output.strip())
     return scalar_job_id(backend, native)
@@ -389,7 +391,7 @@ def prepare_recorder(sim):
 
 
 def recording_command(job):
-    script = getattr(job, 'recording_script', None)
+    script = job.recording_script
     return '' if script is None else '/bin/sh ' + quote(script) + ' >/dev/null 2>&1 || :\n'
 
 
@@ -397,7 +399,7 @@ def _read_fields(path):
     fields = {}
     for line in path.read_text().splitlines():
         key, separator, value = line.partition('=')
-        if not separator or key in fields:
+        if len(separator)==0 or key in fields:
             raise ValueError('Incomplete or duplicate receipt field')
         fields[key] = value
     if fields.get('version') != '1' or fields.get('record_complete') != '1':
@@ -431,7 +433,7 @@ def newest_receipt(sim, scan):
     records = list(scan.records)
     known = [record for record in records if record.system_id == sim.process_id]
     cutoff = None
-    if known:
+    if len(known)>0:
         cutoff = max(record.started for record in known)
     elif 'submitted' in sim.timestamps:
         try:
@@ -440,10 +442,10 @@ def newest_receipt(sim, scan):
             pass
     candidates = [record for record in records if record.system_id != sim.process_id
                   and (cutoff is None or record.started >= cutoff)]
-    if not candidates:
+    if len(candidates)==0:
         return None, ''
     newest = max(record.started for record in candidates)
-    if known and newest == cutoff:
+    if len(known)>0 and newest == cutoff:
         return None, 'Execution receipt ordering relative to the saved job is indistinguishable'
     choices = [record for record in candidates if record.started == newest]
     if len({record.system_id for record in choices}) != 1:
@@ -454,7 +456,7 @@ def newest_receipt(sim, scan):
 def archive_receipts(image_directory):
     directory = Path(image_directory)
     records = list(directory.glob('job-*.started'))
-    if not records:
+    if len(records)==0:
         return
     archive = directory / 'job-records.archive'
     archive.mkdir(exist_ok=True)
@@ -477,18 +479,18 @@ def clear_execution_times(timestamps):
 
 def submission_blocked(sim):
     owner = sim.bundler if sim.bundled else sim
-    return (getattr(owner, '_submission_recovery_pending', False)
-            or getattr(owner, '_submission_recovery_unresolved', False))
+    return (owner._submission_recovery_pending
+            or owner._submission_recovery_unresolved)
 
 
 def recovery_pending(sim):
     owner = sim.bundler if sim.bundled else sim
-    return getattr(owner, '_submission_recovery_pending', False)
+    return owner._submission_recovery_pending
 
 
 def recovery_unresolved(sim):
     owner = sim.bundler if sim.bundled else sim
-    return getattr(owner, '_submission_recovery_unresolved', False)
+    return owner._submission_recovery_unresolved
 
 
 def attach_existing_job(machine, job, system_id, *, active):
@@ -581,7 +583,7 @@ def _unresolved(sim, message):
 def _forward_ids(root):
     pending = [root]
     seen = set()
-    while pending:
+    while len(pending)>0:
         sim = pending.pop()
         if sim.simid in seen:
             continue
@@ -595,7 +597,7 @@ def _forward_ids(root):
 def _reactivate(manager, sim):
     affected = _forward_ids(sim)
     for cid, root in manager.cascades.items():
-        if not root.bundled and _forward_ids(root) & affected:
+        if not root.bundled and len(_forward_ids(root) & affected)>0:
             manager.progressing_cascades[cid] = root
 
 
@@ -611,7 +613,7 @@ def submission_owners(manager):
     pending = list(manager.simulations.values()) + list(manager.cascades.values())
     seen = set()
     owners = []
-    while pending:
+    while len(pending)>0:
         sim = pending.pop()
         if sim.simid in seen:
             continue
@@ -632,7 +634,7 @@ def reconcile_submissions(manager):
         return
     now = time.monotonic()
     owners = submission_owners(manager)
-    pending = [sim for sim in owners if getattr(sim, '_submission_recovery_pending', False)]
+    pending = [sim for sim in owners if sim._submission_recovery_pending]
     pending_ids = {sim.simid for sim in pending}
     known_by_machine = {}
     for sim in owners:
@@ -641,7 +643,7 @@ def reconcile_submissions(manager):
     # unowned IDs or a changed receipt directory cause additional inspection.
     watches = []
     for sim in owners:
-        if sim.simid in pending_ids or getattr(sim, '_submission_recovery_unresolved', False):
+        if sim.simid in pending_ids or sim._submission_recovery_unresolved:
             continue
         failed = sim.failed or (sim.is_bundle and any(member.failed for member in sim.sims))
         # A killed replacement adoption may have reset the failed member but
@@ -652,16 +654,16 @@ def reconcile_submissions(manager):
                              and any(not member.finished for member in sim.sims))
         if not failed and not unfinished_bundle:
             continue
-        if now < getattr(sim, '_submission_passive_retry_at', 0.0):
+        if now < sim._submission_passive_retry_at:
             continue
         machine = sim.job.get_machine()
         unowned = frozenset(set(machine.system_queue) - known_by_machine[machine.name])
         stamp = _receipt_directory_stamp(sim)
-        if (unowned != getattr(sim, '_submission_seen_unowned', None)
-                or stamp != getattr(sim, '_submission_receipt_stamp', None)):
+        if (unowned != sim._submission_seen_unowned
+                or stamp != sim._submission_receipt_stamp):
             watches.append(sim)
     candidates = pending + watches
-    if not candidates:
+    if len(candidates)==0:
         return
     # Owners reconstructed from sim.p are not in machine.processes yet. Missing
     # accounting rows cannot establish departure for their known scheduler IDs.
@@ -679,14 +681,14 @@ def reconcile_submissions(manager):
     for sim in candidates:
         machine = sim.job.get_machine()
         passive = sim.simid in watch_ids
-        if not passive and now < getattr(sim, '_submission_retry_at', 0.0):
+        if not passive and now < sim._submission_retry_at:
             continue
         known = sim.process_id
         if known is not None and active_in_queue(machine, known):
             proposals.append((sim, known, True, False))
             continue
         unowned = frozenset(set(machine.system_queue) - known_by_machine[machine.name])
-        if passive and not unowned:
+        if passive and len(unowned)==0:
             lookup = LookupResult(LookupStatus.COMPLETE)
         else:
             if machine.name not in lookups:
@@ -694,7 +696,7 @@ def reconcile_submissions(manager):
             lookup = lookups[machine.name]
         if passive:
             if lookup.status is LookupStatus.UNAVAILABLE:
-                sim._submission_passive_retry_at = now + float(getattr(machine,'submission_recovery_wait',5.0))
+                sim._submission_passive_retry_at = now + float(machine.submission_recovery_wait)
             else:
                 sim._submission_seen_unowned = unowned
                 sim._submission_receipt_stamp = _receipt_directory_stamp(sim)
@@ -703,7 +705,7 @@ def reconcile_submissions(manager):
             _unresolved(sim, 'Multiple queue jobs match the simulation identity: '
                         + ', '.join(job.native_id for job in matches))
             continue
-        if matches:
+        if len(matches)>0:
             job = matches[0]
             # Lookup jobs are verified live identities, including allocations
             # not yet visible in an accounting snapshot.
@@ -716,16 +718,16 @@ def reconcile_submissions(manager):
         if len({record.system_id for record in receipt_active}) > 1:
             _unresolved(sim, 'Multiple receipted jobs remain active')
             continue
-        if receipt_active:
+        if len(receipt_active)>0:
             record = receipt_active[0]
             proposals.append((sim, record.system_id, True,
                               record.system_id != known or sim.failed or not sim.submitted))
             continue
         record, ambiguity = newest_receipt(sim, scan)
-        if ambiguity:
+        if len(ambiguity)>0:
             _unresolved(sim, ambiguity)
             continue
-        if record is not None and not scan.problem:
+        if record is not None and len(scan.problem)==0:
             proposals.append((sim, record.system_id, False, True))
             continue
         if passive:
@@ -735,7 +737,7 @@ def reconcile_submissions(manager):
             # Optional metadata must not disable monitoring of an existing ID.
             proposals.append((sim, known, False, False))
             continue
-        if sim.submission_state in (None, 'waiting') and not scan.problem:
+        if sim.submission_state in (None, 'waiting') and len(scan.problem)==0:
             # Missing optional metadata is not evidence of an external attempt.
             # Legacy images must retain #6485's automatic waiting restoration;
             # new images explicitly distinguish it from the acceptance window.
@@ -751,17 +753,17 @@ def reconcile_submissions(manager):
         if not sim.submitted:
             # Preparation/reset explicitly authorizes submission, subject to
             # checking for a manually submitted replacement first.
-            if lookup.status is LookupStatus.COMPLETE and not scan.problem:
+            if lookup.status is LookupStatus.COMPLETE and len(scan.problem)==0:
                 _resolved(sim)
                 continue
-        started = getattr(sim, '_submission_recovery_started', None)
+        started = sim._submission_recovery_started
         if started is None:
             sim._submission_recovery_started = now
             started = now
-        wait = float(getattr(machine, 'submission_recovery_wait', 5.0))
+        wait = float(machine.submission_recovery_wait)
         sim._submission_retry_at = started + wait
-        if lookup.status is LookupStatus.COMPLETE and not scan.problem:
-            confirmations = getattr(sim, '_submission_absence_confirmations', 0) + 1
+        if lookup.status is LookupStatus.COMPLETE and len(scan.problem)==0:
+            confirmations = sim._submission_absence_confirmations + 1
             sim._submission_absence_confirmations = confirmations
             if confirmations >= 2 and now - started >= wait:
                 _resolved(sim)
@@ -772,7 +774,10 @@ def reconcile_submissions(manager):
                     sim.job.reenter_queue()
                 continue
         elif lookup.status is LookupStatus.UNSUPPORTED or now - started >= wait:
-            _unresolved(sim, scan.problem or lookup.message or 'Identity metadata unavailable')
+            message = scan.problem if len(scan.problem)>0 else lookup.message
+            if len(message)==0:
+                message = 'Identity metadata unavailable'
+            _unresolved(sim, message)
     # Never attach one scheduler job to two independently submitted simulations.
     claims = {}
     for sim, pid, active, replacement in proposals:

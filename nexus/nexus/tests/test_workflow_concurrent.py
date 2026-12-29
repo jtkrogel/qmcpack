@@ -26,7 +26,7 @@ def test_sequential_controllers_preserve_one_surviving_execution(tmp_path):
                 wait_for(lambda: (tmp_path/'driver_reconstructed').read_text() == str(controller.pid), timeout=60)
                 controller.kill()
                 assert controller.wait(timeout=10) == -signal.SIGKILL
-            wait_for(lambda: starts(tmp_path), timeout=60)
+            wait_for(lambda: len(starts(tmp_path))>0, timeout=60)
             layout = json.loads((tmp_path/'layout.json').read_text())
             saved = read_simulation_state(layout['A']['image'])
             if original_id is None:

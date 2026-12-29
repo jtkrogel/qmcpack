@@ -547,6 +547,13 @@ class Job(NexusCore):
         self.overtime           = False
         self.successful         = False
         self.finished           = False
+        self.out                = None
+        self.err                = None
+        self.recording_script   = None
+        self._prepare_submission = None
+        self._workstation_checkpoint = None
+        self._submission_checkpoint = None
+        self._workstation_execution_id = None
 
         self.user_app_command = self.app_command is not None
 
@@ -1331,7 +1338,7 @@ class Workstation(Machine):
                 qpid,status = (0,None) if alive else (pid,None)
             else:
                 qpid,status = os.waitpid(pid,os.WNOHANG)
-                if qpid and 'popen' in process:
+                if qpid!=0 and 'popen' in process:
                     process.popen.returncode = os.waitstatus_to_exitcode(status)
             #end if
             if pid==qpid:
@@ -1345,8 +1352,7 @@ class Workstation(Machine):
                 self.finished.add(iid)
                 done.append(pid)
                 if not nexus_config.generate_only:
-                    for name in ('out', 'err'):
-                        stream = getattr(job, name, None)
+                    for stream in (job.out, job.err):
                         if stream is not None:
                             stream.close()
                 #end if
@@ -1361,7 +1367,7 @@ class Workstation(Machine):
     def submit_jobs(self):
         cores_used = 0
         for process in self.processes.values():
-            cores_used += getattr(process, 'cores', process.job.cores)
+            cores_used += process.cores
         #end for
         cores_available = self.cores-cores_used
 
@@ -1398,7 +1404,7 @@ class Workstation(Machine):
                 raise ValueError(msg)
             #end if
             if job.cores<=cores_available:
-                prepare = getattr(job, '_prepare_submission', None)
+                prepare = job._prepare_submission
                 if prepare is not None and not prepare():
                     continue
                 iid = job.internal_id
@@ -1464,8 +1470,7 @@ class Workstation(Machine):
         pad = self.enter(job.directory,msg=f"(Sim #{job.simid})")
         command = self.job_command(job,pad=pad)
         job.status = job.states.running
-        process = obj()
-        process.job = job
+        process = obj(job=job, cores=job.cores)
         if nexus_config.generate_only:
             self.nxs_print(pad+'Would have executed:\n'+command.strip("\n"))
             job.system_id = job.internal_id
@@ -1473,7 +1478,7 @@ class Workstation(Machine):
             self.nxs_print(pad+'Executing:\n'+command.strip("\n"))
             job.out = open(job.outfile,'w')
             job.err = open(job.errfile,'w')
-            checkpoint = getattr(job, '_workstation_checkpoint', None)
+            checkpoint = job._workstation_checkpoint
             if checkpoint is not None:
                 checkpoint('attempting')
             p = Popen(command,env=launch_environment(job,job.env),stdout=job.out,stderr=job.err,shell=True,
@@ -1588,6 +1593,7 @@ class Supercomputer(Machine):
     # Exact optional site commands, not executable names to receive native flags.
     queue_query_command = None
     queue_fallback_command = None
+    submission_recovery_wait = 5.0
 
     required_inputs = (
         'nodes',
@@ -1648,6 +1654,7 @@ class Supercomputer(Machine):
         # history and may temporarily lack an allocation record.
 
         self.system_queue = obj()
+        self._missing_accounting_ids = set()
         self.initialize_job_states()
     #end def __init__
 
@@ -1984,7 +1991,7 @@ class Supercomputer(Machine):
         if empty_lsf:
             return ''
         if returncode!=0:
-            raise RuntimeError(f'{command} queue query failed ({returncode}): {error or output}')
+            raise RuntimeError(f'{command} queue query failed ({returncode}): {error if len(error)>0 else output}')
         return output
 
 
@@ -1997,11 +2004,11 @@ class Supercomputer(Machine):
         lines = []
         for line in output.splitlines():
             tokens = line.split()
-            if not tokens or set(''.join(tokens))<=set('-='):
+            if len(tokens)==0 or set(''.join(tokens))<=set('-='):
                 continue
             lowered = {token.lower() for token in tokens}
             if (tokens[0].lower() in ('job','jobid','job_id','id')
-                    and lowered & header_words[backend]):
+                    and len(lowered & header_words[backend])>0):
                 continue
             if backend=='qstat':
                 if len(tokens)==1 and tokens[0].endswith(':'):
@@ -2166,7 +2173,7 @@ class Supercomputer(Machine):
         header_ids = ('job','jobid','job_id','id','jobidraw')
         for line in output.splitlines():
             tokens = line.split()
-            if not tokens or set(''.join(tokens))<=set('-='):
+            if len(tokens)==0 or set(''.join(tokens))<=set('-='):
                 continue
             if '|' in line:
                 fields = [field.strip() for field in line.split('|')]
@@ -2193,9 +2200,9 @@ class Supercomputer(Machine):
                     continue # unrelated array/heterogeneous record, not a scalar ID
                 raise ValueError('Invalid sacct job ID: '+native)
             pid = int(base)
-            if pid<=0 or (dot and not suffix):
+            if pid<=0 or (len(dot)>0 and len(suffix)==0):
                 raise ValueError('Invalid sacct job ID: '+native)
-            if dot:
+            if len(dot)>0:
                 steps.add(pid)
                 continue
             if status.startswith('CANCELLED by ') and status[len('CANCELLED by '):].isdigit():
@@ -2238,7 +2245,7 @@ class Supercomputer(Machine):
         ids = set(self.processes) if ids is None else set(ids)
         missing = ids-queue.keys()
         missing.update(pid for pid,state in queue.items() if state=='unknown')
-        if query_accounting and missing & ids:
+        if query_accounting and len(missing & ids)>0:
             command = self.get_accounting_query_command(missing & ids)
             if command is not None:
                 observed = self.parse_queue_output(self._run_queue_query(command))
@@ -2248,7 +2255,7 @@ class Supercomputer(Machine):
                         queue[pid] = observed[pid]
                 missing = ids-queue.keys()
                 missing.update(pid for pid,state in queue.items() if state=='unknown')
-        if missing and self.queue_fallback_command is not None:
+        if len(missing)>0 and self.queue_fallback_command is not None:
             fallback = self.parse_queue_fallback_output(
                 self._run_queue_query(self.queue_fallback_command))
             self._validate_queue_snapshot(fallback)
@@ -2262,7 +2269,7 @@ class Supercomputer(Machine):
             previous = self.system_queue.get(pid,'unknown')
             queue[pid] = previous if self.queue_job_active(pid) else 'unknown'
         owned_missing = missing & ids
-        if owned_missing and owned_missing!=getattr(self,'_missing_accounting_ids',set()):
+        if len(owned_missing)>0 and owned_missing!=self._missing_accounting_ids:
             self.warn('Accounting has no allocation record for tracked jobs '
                       + ', '.join(str(pid) for pid in sorted(owned_missing))
                       + '; retaining active tracking until allocation evidence arrives. '
@@ -2276,7 +2283,7 @@ class Supercomputer(Machine):
         Observe those IDs before recovery interprets a missing accounting row as
         departure. Batched native --jobs also finds held and older completed jobs.
         """
-        if self.queue_querier!='sacct' or not set(ids)-self.system_queue.keys():
+        if self.queue_querier!='sacct' or len(set(ids)-self.system_queue.keys())==0:
             return
         queue = obj(self.system_queue)
         self._resolve_missing_allocations(queue,ids,query_accounting=True)
@@ -2289,7 +2296,7 @@ class Supercomputer(Machine):
     def _validate_queue_snapshot(queue):
         for pid,state in queue.items():
             if (not isinstance(pid,int) or isinstance(pid,bool) or pid<=0
-                    or not isinstance(state,str) or not state):
+                    or not isinstance(state,str) or len(state)==0):
                 raise ValueError('Queue parsers must return positive integer IDs and nonempty states')
 
 
@@ -2349,7 +2356,7 @@ class Supercomputer(Machine):
         for iid in self.waiting:
             if queue_slots_available>0:
                 job = self.jobs[iid]
-                prepare = getattr(job, '_prepare_submission', None)
+                prepare = job._prepare_submission
                 if prepare is not None and not prepare():
                     continue
                 remove.append(iid)
@@ -2390,7 +2397,7 @@ class Supercomputer(Machine):
             job.status = job.states.running
             process = obj()
             process.job = job
-            checkpoint = getattr(job, '_submission_checkpoint', None)
+            checkpoint = job._submission_checkpoint
             if checkpoint is not None:
                 checkpoint('attempting')
             output = self.execute_submission(command)

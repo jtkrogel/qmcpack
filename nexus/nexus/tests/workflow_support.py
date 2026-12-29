@@ -124,6 +124,7 @@ def start_driver(root, manifest, phase):
 
 
 def wait_for(predicate, timeout=10):
+    """Wait until a boolean predicate succeeds."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -189,7 +190,7 @@ def run_script(root, manifest, phase):
     execute = machines_module.execute
     def query(command, *args, **kwargs):
         arguments = shlex.split(command)
-        if arguments and arguments[0] == 'squeue':
+        if len(arguments)>0 and arguments[0] == 'squeue':
             output, error = StringIO(), StringIO()
             with redirect_stdout(output), redirect_stderr(error):
                 code = fake_slurm.main(arguments)

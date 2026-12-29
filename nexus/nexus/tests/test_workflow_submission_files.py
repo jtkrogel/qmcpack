@@ -152,7 +152,7 @@ def test_generated_file_refresh_uses_each_scheduler_adapter(workflow_context, na
             input=WorkflowInput('A', 3, context.event_log))
         sim.create_directories(); sim.get_dependencies(); sim.write_inputs()
         script = Path(sim.job.directory)/sim.job.subfile
-        assert script.is_file() and sim.submission_script_hash
+        assert script.is_file() and (sim.submission_script_hash is not None and len(sim.submission_script_hash)>0)
         original_input = (Path(sim.locdir)/sim.infile).read_bytes()
         sim.job.postsub = 'printf adapter_refresh > marker'
         assert sim.write_job() and b'adapter_refresh' in script.read_bytes()

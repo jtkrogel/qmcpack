@@ -84,7 +84,7 @@ if Machine.exists(hostmachine):
 # test needed
 def run_project(*args):
     """Run all created simulations; explicit simulation arguments are deprecated."""
-    if args:
+    if len(args)>0:
         warn(
             'Passing simulations to run_project is deprecated; '
             'run_project() runs all created simulations.',

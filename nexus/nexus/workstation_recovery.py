@@ -59,9 +59,9 @@ def observe_process(pid):
     result = subprocess.run(['ps', '-p', str(pid), '-o', 'stat=', '-o', 'lstart=',
                              '-o', 'uid=', '-o', 'command='], capture_output=True, text=True,
                             env=dict(os.environ, LC_ALL='C'))
-    if result.returncode == 1 or not result.stdout.strip():
+    if result.returncode == 1 or len(result.stdout.strip())==0:
         return None
-    if result.returncode:
+    if result.returncode!=0:
         raise RuntimeError('Cannot inspect saved Workstation process: '+result.stderr)
     fields = result.stdout.split(None, 7)
     if len(fields) != 8:
@@ -73,7 +73,7 @@ def observe_process(pid):
     token = re.search(r'(?:^|\s)'+EXECUTION_ENV+r'=([0-9a-f]{32})(?:\s|$)', environment.stdout)
     return dict(host_identity(), pid=pid, start=' '.join(fields[1:6]),
                 parent=None, uid=int(fields[6]), cwd=None,
-                command=shlex.split(fields[7]), execution_id=token.group(1) if token else None)
+                command=shlex.split(fields[7]), execution_id=token.group(1) if token is not None else None)
 
 
 def same_execution(saved, observed):
@@ -92,10 +92,17 @@ def matches_job(job, observed):
     launch = (job.run_command(machine.app_launcher, serial=job.serial) if job.serial is not None
               else job.run_command(machine.app_launcher))
     for expected in (shlex.split(job.app_command), shlex.split(launch)):
-        if command == expected or (command and expected and command[1:] == expected[1:]
-                and os.path.realpath(shutil.which(command[0], path=search_path) or command[0])
-                    == os.path.realpath(shutil.which(expected[0], path=search_path) or expected[0])):
+        if command == expected:
             return True
+        if len(command)>0 and len(expected)>0 and command[1:] == expected[1:]:
+            executable = shutil.which(command[0], path=search_path)
+            expected_executable = shutil.which(expected[0], path=search_path)
+            if executable is None:
+                executable = command[0]
+            if expected_executable is None:
+                expected_executable = expected[0]
+            if os.path.realpath(executable) == os.path.realpath(expected_executable):
+                return True
     if len(command) >= 3 and command[1] == '-c':
         return shlex.split(command[2]) == shlex.split(job.get_machine().job_command(job))
     return False
@@ -124,7 +131,7 @@ def discover_execution(job, saved):
     roots = [item for item in matches.values() if item['parent'] not in matches]
     if len(roots) > 1:
         raise RuntimeError('Multiple local executions match '+job.identifier)
-    return roots[0] if roots else None
+    return roots[0] if len(roots)>0 else None
 
 
 def checkpoint(sim, state, pid=None, *, directory):
@@ -149,7 +156,7 @@ def bind_checkpoint(sim):
 
 
 def launch_environment(job, environment):
-    token = getattr(job, '_workstation_execution_id', None)
+    token = job._workstation_execution_id
     if token is None:
         return environment
     environment = dict(os.environ if environment is None else environment)
@@ -168,7 +175,7 @@ def outputs_complete(sim):
     probe.job.finished = False
     paths = [Path(probe.locdir)/probe.outfile] if probe.outfile is not None else []
     paths += [Path(probe.locdir)/name for name in probe.get_output_files()]
-    stamp = (sim.process_identity or {}).get('attempted_at_ns', 0)
+    stamp = ({} if sim.process_identity is None else sim.process_identity).get('attempted_at_ns', 0)
     if not any(path.is_file() and path.stat().st_size > 0 and path.stat().st_mtime_ns >= stamp
                for path in paths):
         return False
@@ -179,7 +186,7 @@ def outputs_complete(sim):
 def restore(sim, *, observe_only=False):
     """Adopt a verified execution or completed outputs; otherwise retain rerun."""
     machine, job = sim.job.get_machine(), sim.job
-    saved = sim.process_identity or {}
+    saved = {} if sim.process_identity is None else sim.process_identity
     different_boot = saved.get('boot') is not None and saved['boot'] != host_identity()['boot']
     current = None if different_boot else observe_process(sim.process_id)
     if saved.get('start') is not None:
@@ -201,7 +208,9 @@ def restore(sim, *, observe_only=False):
     if observed is not None:
         from .developer import obj
         identity = dict(saved, **{key: observed[key] for key in ('host', 'boot', 'pid', 'start', 'uid')})
-        identity['execution_id'] = saved.get('execution_id') or observed.get('execution_id')
+        identity['execution_id'] = saved.get('execution_id')
+        if identity['execution_id'] is None or len(identity['execution_id'])==0:
+            identity['execution_id'] = observed.get('execution_id')
         identity['cores'] = saved.get('cores', machine.cores)
         sim.process_id = job.system_id = observed['pid']
         sim.process_identity = identity

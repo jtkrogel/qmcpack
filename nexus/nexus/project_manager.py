@@ -157,7 +157,7 @@ class ProjectManager(NexusCore):
         # Keep member roots for validation/traversal, but execute their bundle
         # owner even when callers supplied only the constituent simulations.
         for root in list(self.cascades.values()):
-            if root.bundled and not root.bundler.dependencies:
+            if root.bundled and len(root.bundler.dependencies)==0:
                 self.add_cascade(root.bundler)
         self.validate_cascades()
         self.screen_fake_sims()
@@ -190,7 +190,7 @@ class ProjectManager(NexusCore):
         simulations.update(self.cascades)
         pending = list(simulations.values())
         graph = {}
-        while pending:
+        while len(pending)>0:
             sim = pending.pop()
             if sim.simid in graph:
                 continue
@@ -431,11 +431,11 @@ class ProjectManager(NexusCore):
         if not nexus_config.monitor:
             pending = [sim for sim in submission_recovery.submission_owners(self)
                        if submission_recovery.recovery_pending(sim)]
-            if pending:
+            if len(pending)>0:
                 # One-poll execution also gets one bounded confirmation, not
                 # an immediate blind resubmission or an indefinite monitor.
                 now = time.monotonic()
-                delay = max(max(0.0,getattr(sim,'_submission_retry_at',now)-now)
+                delay = max(max(0.0,sim._submission_retry_at-now)
                             for sim in pending)
                 time.sleep(delay)
                 self.machine.query_queue()
@@ -480,7 +480,7 @@ class ProjectManager(NexusCore):
         pending = list(self.simulations.values()) + list(self.cascades.values())
         visited = set()
         failed = []
-        while pending:
+        while len(pending)>0:
             sim = pending.pop()
             if sim.simid in visited:
                 continue
@@ -492,7 +492,7 @@ class ProjectManager(NexusCore):
             if sim.is_bundle:
                 pending.extend(sim.sims)
         inactive = set()
-        while failed:
+        while len(failed)>0:
             sim = failed.pop()
             if sim.simid in inactive:
                 continue

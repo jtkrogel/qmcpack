@@ -206,7 +206,7 @@ def test_analyzer_selected_jastrow_passes_to_written_consumers(tmp_path):
     chosen=Path(optimizer.locdir)/'opt.s003.opt.xml'
     expected={item.attrib['id']:np.fromstring(item.text,sep=' ')
               for item in ElementTree.parse(chosen).findall('.//jastrow//coefficients')}
-    assert expected
+    assert len(expected)>0
     for label in ('jastrow_left','jastrow_right'):
         consumer=generate_qmcpack(identifier=label,path=label,
                      job=job(machine='ws1',cores=1),system=get_system(),

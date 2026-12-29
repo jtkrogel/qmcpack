@@ -650,6 +650,7 @@ def test_supercomputer_init():
         system_queue    = obj(),
         )
 
+    refsc._missing_accounting_ids = set()
     assert(object_eq(to_obj(sc),refsc))
 
     # remove test machine

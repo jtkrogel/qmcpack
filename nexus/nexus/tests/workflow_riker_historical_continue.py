@@ -57,7 +57,7 @@ right=Path(nscf.locdir)/'pwscf_output/pwscf.save/charge-density.hdf5'
 with h5py.File(left,'r') as a,h5py.File(right,'r') as b:
     datasets=[]
     a.visititems(lambda name,obj:datasets.append(name) if isinstance(obj,h5py.Dataset) else None)
-    assert datasets
+    assert len(datasets)>0
     for name in datasets:np.testing.assert_array_equal(a[name][...],b[name][...])
 record={'current_source':nexus.__file__,'old_revision':old['revision'],
         'old_scf_job':scf.process_id,'new_nscf_job':nscf.process_id,

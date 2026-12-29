@@ -29,7 +29,7 @@ def test_missing_required_file_can_be_repaired_before_submission(workflow_contex
     with pytest.raises(FileNotFoundError,match='required payload.dat'):
         sim.send_files()
     assert not sim.sent_files and not sim.submitted
-    assert not context.machine.processes
+    assert len(context.machine.processes)==0
     expected=b'input data\x00with binary contents\xff\n'
     (assets/'required payload.dat').write_bytes(expected)
     sim.send_files()
@@ -66,7 +66,7 @@ def test_colliding_files_are_rejected_before_application_start(workflow_context,
     manager=ProjectManager();manager.add_simulations(sims)
     with pytest.raises((FileExistsError,ValueError),match='overlap|collis|same file'):
         manager.run_project()
-    assert not context.machine.processes and not context.event_log.exists()
+    assert len(context.machine.processes)==0 and not context.event_log.exists()
 
 
 def test_space_in_workflow_path_preserves_unrelated_sibling(tmp_path):

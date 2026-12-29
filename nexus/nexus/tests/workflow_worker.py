@@ -15,7 +15,7 @@ def main():
         stream.write(json.dumps(event) + '\n')
     gate = payload.get('gate')
     deadline = time.monotonic() + 60
-    while gate and not Path(gate).exists():
+    while (gate is not None and len(gate)>0) and not Path(gate).exists():
         if time.monotonic() > deadline:
             raise TimeoutError('Application test gate timed out')
         time.sleep(0.01)

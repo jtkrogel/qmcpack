@@ -14,7 +14,7 @@ def test_rejected_submission_can_retry_after_queue_recovers(tmp_path, emulated_q
     emulated_queue('configure', {'reject_submit': True})
     with pytest.raises((RuntimeError, SystemExit)):
         run_script(tmp_path, manifest, 'rejected')
-    assert not emulated_queue('inspect')['jobs'] and not starts(tmp_path)
+    assert len(emulated_queue('inspect')['jobs'])==0 and not starts(tmp_path)
     emulated_queue('configure', {'reject_submit': False})
     run_script(tmp_path, manifest, 'queue-recovered')
     assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1)
