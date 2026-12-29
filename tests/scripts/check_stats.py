@@ -16,6 +16,7 @@
 import pickle
 import sys
 import traceback
+import xml.etree.ElementTree as ET
 from copy import deepcopy
 from random import randint
 
@@ -1157,6 +1158,7 @@ import sys
 from inspect import getmembers
 
 import h5py
+import numpy as np
 from numpy import abs, array
 
 
@@ -1623,6 +1625,7 @@ def erf(x):
 # standalone inverse error function
 # credit: https://stackoverflow.com/questions/42381244/pure-python-inverse-error-function
 import math
+from statistics import NormalDist
 
 
 def polevl(x, coefs, N):
@@ -2099,6 +2102,15 @@ def read_command_line():
             help="Check versioned EnergyDensity particle and energy sums against runtime output.",
         )
         parser.add_option(
+            "--reference-ion-input",
+            help="Use Cartesian ion positions from this XML for an EnergyDensity spatial reference.",
+        )
+        parser.add_option(
+            "--rdm-reference-basis",
+            choices=("real", "complex"),
+            help="Compare the 1RDM in the original real or complex spline basis with volume normalization.",
+        )
+        parser.add_option(
             "-m",
             "--make_ref",
             "--make_reference",
@@ -2191,6 +2203,11 @@ def read_command_line():
             )
         # end if
 
+        if options.reference_ion_input and (options.quantity != "energydensity" or options.conservation):
+            exit_fail("--reference-ion-input requires an EnergyDensity spatial comparison")
+        if options.rdm_reference_basis and options.quantity not in ("1rdm", "obdm"):
+            exit_fail("--rdm-reference-basis requires 1rdm or obdm")
+
         if options.conservation:
             if options.quantity != "energydensity":
                 exit_fail("--conservation requires energydensity")
@@ -2270,7 +2287,112 @@ def metadata_scalar(field):
     return value.decode() if isinstance(value, bytes) else value
 
 
-def versioned_observable(qstat, options):
+def as_complex(values):
+    return values[..., 0] + 1j * values[..., 1]
+
+
+def gamma_source_conjugation(basis):
+    """Express the conjugated Gamma-point orbitals in the selected source span."""
+    expansion = basis.matrix_axes.source_expansion
+    source_indices = array(expansion.source_indices)
+    if not np.all(np.diff(array(expansion.row_offsets)) == 1):
+        raise ValueError("real 1RDM references require one source band per matrix axis")
+    sources = [basis.sources[f"source_{index}"] for index in source_indices]
+    files = {metadata_scalar(source.file) for source in sources}
+    datasets = [metadata_scalar(source.dataset) for source in sources]
+    kpoints = {dataset.rsplit("/", 3)[0] for dataset in datasets}
+    if len(files) != 1 or len(kpoints) != 1 or any(metadata_scalar(source.conjugated) for source in sources):
+        raise ValueError("real 1RDM references require bands from one Gamma-point source")
+    with h5py.File(next(iter(files)), "r") as source_file:
+        kpoint = source_file[next(iter(kpoints))]
+        if not allclose(kpoint["reduced_k"][()], 0, rtol=0, atol=1e-12):
+            raise ValueError("real 1RDM references require Gamma-point source bands")
+        gvectors = kpoint["gvectors"][()]
+        bands = as_complex(array([source_file[dataset][()] for dataset in datasets]))
+    lookup = {tuple(vector): index for index, vector in enumerate(gvectors)}
+    opposite = [lookup.get(tuple(-vector)) for vector in gvectors]
+    if None in opposite:
+        raise ValueError("real 1RDM references require a reciprocal grid closed under negation")
+    conjugates = bands[:, opposite].conj()
+    conjugation = conjugates @ np.linalg.pinv(bands)
+    if not allclose(conjugation @ bands, conjugates, rtol=1e-8, atol=1e-12):
+        raise ValueError("selected 1RDM bands are not closed under conjugation")
+    return conjugation
+
+
+def rdm_reference_transform(basis, volume, reference_basis):
+    """Map normalized output orbitals to the volume-normalized spline reader basis."""
+    axes = basis.matrix_axes
+    factors = array(axes.effective_factors)
+    rows = array(basis.transformation.row_offsets, dtype=np.intp)
+    slots = array(basis.transformation.contributor_indices, dtype=np.intp)
+    coefficients = as_complex(array(basis.transformation.raw_coefficients))
+    native_axes = array(basis.selected_native_axes, dtype=np.intp)
+    size = len(factors)
+    native_sposets = array(basis.contributors.sposets)[native_axes]
+    if len(native_axes) != size or not np.array_equal(native_sposets, array(axes.requested_sposets)):
+        raise ValueError("1RDM reference requires the original selected SPO axes")
+    if not np.array_equal(array(basis.contributors.local_indices)[native_axes],
+                          array(axes.requested_local_indices)):
+        raise ValueError("1RDM reference requires the original selected SPO order")
+    volume_normalization = 1 / sqrt(volume)
+    if reference_basis == "complex":
+        raw_transform = zeros((size, size), dtype=complex)
+        native_columns = {slot: column for column, slot in enumerate(native_axes)}
+        columns = [native_columns.get(slot) for slot in slots]
+        if None in columns:
+            raise ValueError("complex 1RDM reference requires an invertible native-basis transformation")
+        np.add.at(raw_transform, (np.repeat(np.arange(size), np.diff(rows)), columns), coefficients)
+        return volume_normalization * np.linalg.inv(factors[:, None] * raw_transform)
+
+    if not np.all(np.diff(rows) == 2) or not np.array_equal(slots[rows[:-1]], native_axes):
+        raise ValueError("real 1RDM reference requires real and imaginary contributors for each source band")
+    phases = coefficients[rows[:-1]]
+    if not allclose((coefficients[rows[:-1] + 1] / phases).real, 0, atol=1e-12):
+        raise ValueError("real 1RDM reference requires a real projection of the source orbitals")
+    # Take the real component in the reader's gauge using the source conjugation map.
+    conjugation = gamma_source_conjugation(basis)
+    real_projection = np.diag(1 / phases) + conjugation / phases.conj()[:, None]
+    return volume_normalization * real_projection / (2 * factors[None, :])
+
+
+def rdm_in_reference_basis(values, transform, reference_basis):
+    native = as_complex(values) if values.ndim == 4 else values
+    converted = transform.conj() @ native @ transform.T
+    if reference_basis == "real":
+        if not allclose(converted.imag, 0, rtol=0, atol=1e-6):
+            raise ValueError("1RDM projection onto the real reference basis has imaginary values")
+        return converted.real
+    return np.stack((converted.real, converted.imag), axis=-1)
+
+
+def reference_ion_bins(metadata, input_path):
+    """Bin the original Cartesian ion positions on the full periodic reference grid."""
+    if any(metadata_scalar(boundary) != "periodic" for boundary in metadata.boundary_conditions):
+        raise ValueError("EnergyDensity reference ion binning requires a periodic grid")
+    target = metadata_scalar(metadata.fixed_particleset)
+    particles = ET.parse(input_path).find(f".//particleset[@name='{target}']")
+    if particles is None:
+        raise ValueError(f"reference input does not contain fixed particle set {target!r}")
+    coordinates = []
+    for positions in particles.findall(".//attrib[@name='position']"):
+        if positions.get("condition", "0") != "0":
+            raise ValueError("reference ion positions must be Cartesian")
+        coordinates.extend(map(float, (positions.text or "").split()))
+    if not coordinates:
+        raise ValueError("reference input does not contain ion positions")
+    positions = array(coordinates).reshape(-1, 3)
+    grid = array(metadata.grid, dtype=int)
+    fractional = np.linalg.solve(array(metadata.cell).T, (positions - array(metadata.corner)).T).T
+    scaled = np.mod(fractional, 1) * grid
+    nearest = np.rint(scaled)
+    # Stabilize roundoff at an exact voxel boundary in the reference geometry.
+    scaled = np.where(abs(scaled - nearest) <= 32 * np.finfo(float).eps * grid, nearest, scaled)
+    indices = np.floor(scaled).astype(int) % grid
+    return np.ravel_multi_index(indices.T, grid)
+
+
+def versioned_observable(qstat, options, stat):
     """Map supported versioned measurements to the existing reference quantities."""
     metadata = qstat.output_metadata
     if metadata_scalar(metadata.schema_version) not in (0, 1):
@@ -2288,6 +2410,7 @@ def versioned_observable(qstat, options):
                 label = {"up": "u", "down": "d"}.get(label, label)
                 channels.append((label, species, qstat.species[key]))
         result = obj()
+        reference_transforms = {}
         for name, species, measured in channels:
             if "value" in measured:
                 result[name] = array(measured.value)
@@ -2302,6 +2425,19 @@ def versioned_observable(qstat, options):
                     axes = array(species[block].matrix_axis_indices, dtype=int)
                     blocks[:, axes[:, None], axes, ...] = array(measured[block].value)
                 result[name] = blocks
+            if options.rdm_reference_basis:
+                if metadata_scalar(metadata.matrix_convention) != "direct":
+                    raise ValueError("1RDM reference-basis checks require native direct matrices")
+                basis_path = metadata_scalar(species.basis_manifest)
+                if basis_path not in reference_transforms:
+                    basis = stat.get_path(basis_path.lstrip("/"))
+                    volume = abs(np.linalg.det(array(metadata.measurement_cell)))
+                    reference_transforms[basis_path] = rdm_reference_transform(
+                        basis, volume, options.rdm_reference_basis
+                    )
+                result[name] = rdm_in_reference_basis(
+                    result[name], reference_transforms[basis_path], options.rdm_reference_basis
+                )
         return result
     if quantity == "momentum":
         histories = [array(channel.value) for channel in qstat.species.values()]
@@ -2310,17 +2446,23 @@ def versioned_observable(qstat, options):
         return obj(coeff=array(qstat.value))
     if quantity == "energydensity":
         voxels = array([channel.value for channel in qstat.species.values()]).sum(axis=0)
+        outside = array([channel.value for channel in qstat.outside.species.values()]).sum(axis=0)
+        combined = voxels.sum(axis=1) + outside
+        population = sum(metadata_scalar(channel.population) for channel in metadata.species.values())
+        if "fixed_species" in qstat:
+            for channel in qstat.fixed_species.values():
+                combined[:, 2] += array(channel.value).sum(axis=1)
+        options.energy_conservation = combined, population
         if options.conservation:
-            outside = array([channel.value for channel in qstat.outside.species.values()]).sum(axis=0)
-            combined = voxels.sum(axis=1) + outside
-            options.population = sum(metadata_scalar(channel.population) for channel in metadata.species.values())
-            if "fixed_species" in qstat:
-                combined[:, 2] += array([array(channel.value).sum(axis=1) for channel in qstat.fixed_species.values()]).sum(axis=0)
             return obj(W=combined[:, 0, None], T=combined[:, 1, None], V=combined[:, 2, None])
         if "fixed_species" in qstat:
-            # Older Cartesian reference data binned the fixed particle contributions.
+            # The spatial references bin the fixed particles at their reference positions.
+            reference_bins = (
+                reference_ion_bins(metadata, options.reference_ion_input) if options.reference_ion_input else None
+            )
             for key, channel in qstat.fixed_species.items():
-                indices = metadata.fixed_species[key].grid_indices
+                species = metadata.fixed_species[key]
+                indices = species.grid_indices if reference_bins is None else reference_bins[array(species.particle_indices)]
                 for site, index in enumerate(indices):
                     if index >= 0:
                         voxels[:, index, 0] += 1
@@ -2332,6 +2474,7 @@ def versioned_observable(qstat, options):
 def process_stat_file(options):
     vlog("processing stat.h5 file")
 
+    options.energy_conservation = None
     values = obj()
 
     try:
@@ -2396,10 +2539,10 @@ def process_stat_file(options):
         )
         if "output_metadata" in qstat:
             qstat._remove_hidden()
-            qdata = versioned_observable(qstat, options)
+            qdata = versioned_observable(qstat, options, stat)
             qpaths = obj(**{key: "" for key in qdata.keys()})
-        elif options.conservation:
-            exit_fail("--conservation requires versioned EnergyDensity output")
+        elif options.conservation or options.reference_ion_input or options.rdm_reference_basis:
+            exit_fail("this check requires versioned estimator output")
         for dname, dpath in qpaths.items():
             if dname in qdata:
                 d = array(qdata[dname], dtype=float)
@@ -2667,7 +2810,14 @@ def check_values(options, values):
         vlog("adjusting nsigma to account for partial sum count", n=1)
         x = longdouble(options.nsigma / sqrt(2.0))
         N = options.npartial_sums
-        nsigma_partial = sqrt(2.0) * erfinv(erf(x) ** (1.0 / N))
+        confidence = erf(x)
+        if confidence == 1:
+            # Keep the tail probability when confidence rounds to one.
+            tail = math.erfc(x)
+            partial_tail = -math.expm1(math.log1p(-tail) / N) / 2
+            nsigma_partial = -NormalDist().inv_cdf(partial_tail) if partial_tail else math.inf
+        else:
+            nsigma_partial = sqrt(2.0) * erfinv(confidence ** (1.0 / N))
         vlog(f"overall full/partial test nsigma: {options.nsigma}", n=2)
         vlog(f"adjusted per partial sum nsigma : {nsigma_partial}", n=2)
 
@@ -2713,8 +2863,8 @@ def check_values(options, values):
             success &= fixed_sum_success
         # end if
 
-        # for the energy density, check per block sums against the scalar file
-        if options.quantity == "energydensity":
+        # Versioned EnergyDensity conservation is checked independently of the spatial reference.
+        if options.quantity == "energydensity" and options.energy_conservation is None:
             vlog("checking energy density terms per block", n=1)
             msg += "\n  Energy density sums vs. scalar file per block tests:\n"
             scalars = load_scalar_file(options, "auto")
@@ -2964,18 +3114,21 @@ def check_values_abs_err(options, values):
 # end def check_values_abs_err
 
 
-def check_energy_conservation(options, values):
+def check_energy_conservation(options):
     eq = options.equilibration
+    totals, population = options.energy_conservation
     scalar = load_scalar_file(options, "scalar").data
+    if len(totals) != len(scalar.Kinetic):
+        exit_fail("EnergyDensity and scalar.dat contain different numbers of blocks")
     checks = {
-        "dynamic population": (values.W.data.full_sum[eq:], options.population),
-        "kinetic": (values.T.data.full_sum[eq:], scalar.Kinetic[eq:]),
-        "potential": (values.V.data.full_sum[eq:], scalar.LocalPotential[eq:]),
+        "dynamic population": (totals[eq:, 0], population),
+        "kinetic": (totals[eq:, 1], scalar.Kinetic[eq:]),
+        "potential": (totals[eq:, 2], scalar.LocalPotential[eq:]),
     }
     for label, (actual, reference) in checks.items():
-        if (not len(actual) or not allclose(actual, reference, rtol=2e-7, atol=1e-8)):
+        if not len(actual) or not allclose(actual, reference, rtol=2e-7, atol=1e-8):
             exit_fail(f"EnergyDensity {label} history disagrees with its reference")
-    exit_pass("EnergyDensity conserves dynamic population, kinetic energy and potential energy")
+    return "EnergyDensity conserves dynamic population, kinetic energy and potential energy"
 
 
 # Main execution
@@ -2985,8 +3138,11 @@ if __name__ == "__main__":
 
     # Compute means of desired quantities from a stat.h5 file.
     values = process_stat_file(options)
-    if options.conservation:
-        check_energy_conservation(options, values)
+    if options.energy_conservation is not None and not options.make_reference:
+        conservation_message = check_energy_conservation(options)
+        if options.conservation:
+            exit_pass(conservation_message)
+        vlog(conservation_message)
 
     if options.make_reference:
         # Make reference files to create tests from.

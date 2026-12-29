@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <simulation>
    <project id="short_heg_SJ_dmc_eden_batch" series="0">
-     <parameter name="driver_version">batch</parameter>
+     <parameter name="driver_version">batched</parameter>
    </project>
    <random seed="49154"/>
    <qmcsystem>

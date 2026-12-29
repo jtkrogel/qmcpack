@@ -69,6 +69,7 @@
 	 <parameter name="evaluator"    >  matrix        </parameter>
 	 <parameter name="scale"        >  1.0           </parameter>
 	 <parameter name="integrator"   >  uniform_grid  </parameter>
+	 <parameter name="points"       >  6             </parameter>
 	 <parameter name="center"       >  0.0 0.0 0.0   </parameter>
 	 <parameter name="use_drift"    >  yes           </parameter>
        </estimator>

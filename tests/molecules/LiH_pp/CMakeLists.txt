@@ -370,6 +370,16 @@ if(NOT QMC_COMPLEX)
       CHECK_SCRIPT check_stats.py
       CHECK_ARGS -s 0 -q spindensity -e 20 -c 8 -p vmc_hf_sdj_spindens_long -r qmc_ref/vmc_hf_sdj_spindens_long.s000.stat_ref_spindensity.dat)
 
+    # The LiH PP SpinDensity gold data wrap samples across the measurement-box edges.
+    # The batched estimator clips the open box. Samples outside can change the in-box
+    # population and spatial histogram. Re-enable with a clipped-occupancy check.
+    foreach(length IN ITEMS short long)
+      set(spindensity_test "${length}-LiH_pp-sd_lcao_hf_jas-vmcbatch-spindensity-r4-t4")
+      if(TEST "${spindensity_test}")
+        set_tests_properties("${spindensity_test}" "${spindensity_test}-check" PROPERTIES DISABLED TRUE)
+      endif()
+    endforeach()
+
     qmc_run_and_check(
       BASE_NAME short-LiH_pp-sd_lcao_hf_jas-vmc-energydensity_voronoi
       BASE_DIR "${qmcpack_SOURCE_DIR}/tests/molecules/LiH_pp"

@@ -131,10 +131,13 @@ qmc_run_and_check(
   SCALAR_VALUES HEG14GSSJ_DMC_SCALARS # DMC
 )
 
+include("${qmcpack_SOURCE_DIR}/CMake/python.cmake")
+check_python_reqs("numpy;h5py" heg-energydensity add_energy_density_checks)
+
 function(add_heg_eden_stats_check test_name output_prefix series reference_filename)
   set(full_name "${test_name}-r4-t4")
   set(check_name "${full_name}-energydensity")
-  if(QMC_OMP AND HAVE_MPI AND NOT TEST_MAX_PROCS LESS 16)
+  if(add_energy_density_checks AND TEST "${full_name}")
     add_test(
       NAME ${check_name}
       COMMAND
