@@ -2163,19 +2163,22 @@ class Supercomputer(Machine):
         """Allocation rows alone control liveness; steps retain identity only."""
         queue = obj()
         steps = set()
+        header_ids = ('job','jobid','job_id','id','jobidraw')
         for line in output.splitlines():
             tokens = line.split()
             if not tokens or set(''.join(tokens))<=set('-='):
                 continue
             if '|' in line:
                 fields = [field.strip() for field in line.split('|')]
-                if fields==['JobIDRaw','State'] or fields==['JobID','State']:
+                if (len(fields)==2 and fields[0].lower() in header_ids
+                        and fields[1].lower()=='state'):
                     continue
                 if len(fields)!=2:
                     raise ValueError('Malformed sacct allocation record: '+line)
                 native,status = fields
             else:
-                if tokens[0].lower() in ('jobid','jobidraw') and 'State' in tokens:
+                if (tokens[0].lower() in header_ids
+                        and any(token.lower()=='state' for token in tokens)):
                     continue
                 # Legacy default output may annotate a cancellation's owner.
                 if len(tokens)>=4 and tokens[-4:-2]==['CANCELLED','by']:

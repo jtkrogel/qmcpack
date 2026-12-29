@@ -457,3 +457,19 @@ def test_empty_restricted_accounting_does_not_invoke_unsupported_metadata(tracke
     result = recovery.lookup_submissions(machine, lambda command: pytest.fail(command))
     assert result.status is recovery.LookupStatus.UNSUPPORTED
     assert not request.finished
+
+
+@pytest.mark.parametrize('header,style', [
+    ('JOBID JOBNAME PARTITION ACCOUNT ALLOCCPUS STATE EXITCODE\n', 'legacy7'),
+    ('jobid jobname partition account alloccpus state exitcode\n', 'legacy7'),
+    ('ID NAME PARTITION ACCOUNT CPUS STATE EXITCODE\n', 'legacy7'),
+    ('job_id name partition account cpus state exitcode\n', 'legacy7'),
+    ('JOBIDRAW|STATE\n', 'explicit'),
+    ('jobidraw|state\n', 'explicit'),
+])
+def test_accounting_header_case_and_legacy_labels_remain_accepted(
+        tracked_generic_job, header, style):
+    machine, request = tracked_generic_job
+    machine.query_queue(out=header + accounting_row('101', 'RUNNING', style))
+    assert machine.system_queue[101] == 'running'
+    assert machine.processes[101].job is request and not request.finished
