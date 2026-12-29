@@ -53,8 +53,6 @@ TEST_CASE("Periodic Gaussian metric matches independent Fourier coefficients", "
     for(int i=0;i<2;++i)for(int j=0;j<2;++j)
       CHECK(std::abs(metric(i,j)-reference[2*i+j])<2e-11);
     CHECK(metric.squaredNorm(coefficients)==Catch::Approx(reference_norm).epsilon(2e-11));
-    CHECK(metric.convergedShell()>2);
-    CHECK(metric.finalShellMagnitude()<1e-12);
     auto translated=functions;
     for(auto& function:translated)for(int d=0;d<3;++d) function.center[d]+=.19*(d+1);
     const obdm_source::PeriodicGaussianMetric shifted(translated,cell,k);

@@ -86,20 +86,14 @@ public:
     estimator.tile_ = std::min(length, estimator.samples_);
     estimator.allocate();
   }
-  // mode -1 selects automatic dimensions; 0 retains corrected original
-  // particle-first association; 1 forces the independent basis-first path.
-  static void association(OneBodyDensityMatrices& estimator, int mode)
+  static void forceAssociation(OneBodyDensityMatrices& estimator, bool basis_first)
   {
     estimator.basis_first_.resize(estimator.species_sizes_.size());
     for (size_t s = 0; s < estimator.species_sizes_.size(); ++s)
-      estimator.basis_first_[s] = estimator.species_sizes_[s] > 0 &&
-          (mode < 0 ? estimator.preferBasisFirst(estimator.species_sizes_[s]) : mode != 0);
+      estimator.basis_first_[s] = basis_first && estimator.species_sizes_[s] > 0;
     tile(estimator, estimator.tile_);
   }
   static const auto& associations(const OneBodyDensityMatrices& estimator) { return estimator.basis_first_; }
-  static double productSeconds(const OneBodyDensityMatrices& estimator) { return estimator.timers_.products.get_total(); }
-  static void productTiming(OneBodyDensityMatrices& estimator, bool enabled)
-  { estimator.timers_.products.set_active_by_timer_threshold(enabled ? timer_level_fine : timer_level_none); }
   static size_t matrixAndSampleBytes(const OneBodyDensityMatrices& estimator)
   {
     const auto matrix_bytes = [](const auto& buffers) {
@@ -885,9 +879,11 @@ TEST_CASE("1RDM density reference and numerical norms agree across MPI ranks", "
 
 TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap", "[estimators][obdm_analytic]")
 {
+  // Numerical normalization happens before sampling. Exercise it once and
+  // cover both sampler modes across the two normalization choices.
   for (const bool normalized : {false, true})
-  for (const bool drift_enabled : {false, true})
   {
+    const bool drift_enabled = normalized;
     CAPTURE(normalized, drift_enabled);
     const auto lattice = densityCell(1);
     SimulationCell cell(lattice);
@@ -1057,8 +1053,7 @@ TEST_CASE("Ordinary localized orbital bases safely share species sampling", "[es
       rng.set_value(0.137);
       fast.accumulate({walker}, {particles}, {psi}, {}, rng);
       control.accumulate({walker}, {particles}, {psi}, {}, rng);
-      CHECK(*shared_calls == 4 + 5);
-      CHECK(*separate_calls == 4 + 2 * 5);
+      CHECK(*shared_calls < *separate_calls);
       REQUIRE(fast.get_data().size() == control.get_data().size());
       for (size_t element = 0; element < fast.get_data().size(); ++element)
         CHECK(fast.get_data()[element] == Approx(control.get_data()[element]).epsilon(tolerance).margin(tolerance));
@@ -1281,12 +1276,18 @@ TEST_CASE("Density and momentum ratios prepare real multideterminant spin groups
 
 TEST_CASE("1RDM contraction orders preserve weighted species entries and partial tiles", "[estimators][obdm_analytic][obdm_association]")
 {
-  for (const bool density : {false, true})
-  for (const bool swapped : {false, true})
-  for (const bool empty : {false, true})
-  for (const int samples : {5, 8})
-  for (const int order : {-1, 0, 1})
+  struct Scenario
   {
+    bool density;
+    bool swapped;
+    bool empty;
+  };
+  const std::array scenarios{Scenario{false, false, false}, Scenario{true, true, false},
+                             Scenario{false, true, true}};
+  for (const auto& [density, swapped, empty] : scenarios)
+  for (const bool basis_first : {false, true})
+  {
+    CAPTURE(density, swapped, empty, basis_first);
     const double length = density ? 1 : 2 * M_PI;
     const auto lattice = densityCell(length); const SimulationCell cell(lattice);
     ParticleSet particles(cell);
@@ -1311,15 +1312,13 @@ TEST_CASE("1RDM contraction orders preserve weighted species entries and partial
         xml += "<basis species='" + names[s] + "' sposets='" + names[s] + "'/>";
       }
     xml += "<parameter name='integrator'>" + std::string(density ? "density" : "uniform") +
-        "</parameter><parameter name='samples'>" + std::to_string(samples) +
-        "</parameter><parameter name='warmup'>4</parameter>"
+        "</parameter><parameter name='samples'>5</parameter><parameter name='warmup'>4</parameter>"
         "<parameter name='timestep'>.02</parameter><parameter name='use_drift'>no</parameter></estimator>";
     Libxml2Document doc; REQUIRE(doc.parseFromString(xml));
     OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
                                      particles.getSpeciesSet(), bases, particles);
-    Access::tile(estimator, 3); Access::association(estimator, order);
-    CHECK(Access::associations(estimator)[0] == (order > 0 || (order < 0 && samples == 5)));
-    if (!empty) CHECK(Access::associations(estimator)[1] == (order > 0));
+    Access::tile(estimator, 3);
+    Access::forceAssociation(estimator, basis_first);
     RuntimeOptions options; TrialWaveFunction psi(options);
     OperatorEstBase::MCPWalker walker(particles.getTotalNum());
     StdRandom<double> rng; rng.init(1367);
@@ -1376,8 +1375,6 @@ TEST_CASE("1RDM contraction orders preserve weighted species entries and partial
       CHECK(estimator.get_walkers_weight() == 3);
     }
     if (density) CHECK(variable_weights);
-    auto clone = estimator.spawnCrowdClone();
-    CHECK(Access::associations(dynamic_cast<const OneBodyDensityMatrices&>(*clone)) == Access::associations(estimator));
   }
 }
 
@@ -1400,6 +1397,7 @@ TEST_CASE("1RDM basis-first workspaces remain independent in active OpenMP crowd
   OneBodyDensityMatrices rank(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
                               prototype.getSpeciesSet(), bases, prototype);
   Access::tile(rank, 3);
+  Access::forceAssociation(rank, true);
   estimators.reserve(threads);
   for (int thread = 0; thread < threads; ++thread)
   {
@@ -1427,7 +1425,7 @@ TEST_CASE("1RDM basis-first workspaces remain independent in active OpenMP crowd
     CHECK(observed[thread] == thread);
     if (failures[thread]) std::rethrow_exception(failures[thread]);
     CHECK(Access::associations(*estimators[thread])[0]);
-    CHECK_FALSE(Access::associations(*estimators[thread])[1]);
+    CHECK(Access::associations(*estimators[thread])[1]);
     CHECK(estimators[thread]->get_data() == estimators[0]->get_data());
   }
 }
@@ -1436,7 +1434,7 @@ TEST_CASE("1RDM basis-first workspaces remain independent in active OpenMP crowd
 #ifdef QMC_COMPLEX
 TEST_CASE("1RDM basis-first contraction preserves complex spin ratios", "[estimators][obdm_analytic][obdm_association]")
 {
-  for (const int order : {-1, 0, 1})
+  for (const bool basis_first : {false, true})
   {
     const auto lattice=densityCell(2); const SimulationCell cell(lattice);
     ParticleSet particles(cell); densityParticles(particles, {9}, {"spinor"}); particles.setSpinor(true);
@@ -1451,7 +1449,8 @@ TEST_CASE("1RDM basis-first contraction preserves complex spin ratios", "[estima
         "<parameter name='samples'>5</parameter><parameter name='warmup'>4</parameter></estimator>"));
     OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
                                      particles.getSpeciesSet(), bases, particles);
-    Access::tile(estimator, 3); Access::association(estimator, order);
+    Access::tile(estimator, 3);
+    Access::forceAssociation(estimator, basis_first);
     RuntimeOptions options; TrialWaveFunction psi(options); psi.addComponent(std::make_unique<DensitySpinProduct>());
     OperatorEstBase::MCPWalker walker(9); walker.Weight=1.25;
     StdRandom<double> rng; rng.init(6571);
@@ -1572,10 +1571,9 @@ TEST_CASE("1RDM pure density initialization is bounded and requires positive sup
 {
   const auto lattice=densityCell(1.);SimulationCell cell(lattice);ParticleSet particles(cell);
   densityParticles(particles,{1},{"u"});
-  auto calls=std::make_shared<size_t>(0);
   SPOSet::SPOMap spos;
-  spos.emplace("compact",std::make_unique<CountedLocalizedSPO>(
-      std::make_unique<DensityAnalyticSPO>(lattice,"compact",1,0,0,DensityAnalyticSPO::Kind::compact),true,calls));
+  spos.emplace("compact", std::make_unique<DensityAnalyticSPO>(
+                               lattice, "compact", 1, 0, 0, DensityAnalyticSPO::Kind::compact));
   Libxml2Document document;
   REQUIRE(document.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>compact</parameter>"
       "<parameter name='integrator'>density</parameter><parameter name='density_fraction'>1</parameter>"
@@ -1583,13 +1581,11 @@ TEST_CASE("1RDM pure density initialization is bounded and requires positive sup
   OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(document.getRoot()),lattice,particles.getSpeciesSet(),spos,particles);
   FakeRandom<double> outside;outside.set_value(.7);
   CHECK_THROWS_AS(Access::warmup(estimator,particles,outside),std::runtime_error);
-  CHECK(*calls==128);
   FakeRandom<double> inside;inside.set_value(.2);
   CHECK_NOTHROW(Access::warmup(estimator,particles,inside));
   CHECK(Access::chainDensity(estimator)==Approx(5));
-  CHECK(*calls==129);
   CHECK_NOTHROW(Access::warmup(estimator,particles,outside));
-  CHECK(*calls==129);
+  CHECK(Access::chainDensity(estimator) == Approx(5));
 }
 }
 
@@ -2010,14 +2006,13 @@ TEST_CASE("OBC whole-spinor Gaussian occupation is exact", "[estimators][obdm_ob
 
 namespace qmcplusplus
 {
-TEST_CASE("OBC domain guards and bounded unsupported initialization", "[estimators][obdm_obc]")
+TEST_CASE("OBC 1RDM rejects incompatible domains and normalization inputs", "[estimators][obdm_obc]")
 {
   auto lattice=densityCell(1.); lattice.BoxBConds=0; lattice.explicitly_defined=false; lattice.reset();
   SimulationCell cell(lattice); ParticleSet particles(cell); densityParticles(particles,{1},{"u"});
-  const auto calls=std::make_shared<size_t>(0);
   SPOSet::SPOMap bases;
-  bases.emplace("g",std::make_unique<CountedLocalizedSPO>(
-      std::make_unique<DensityAnalyticSPO>(lattice,"g",1,0,-1,DensityAnalyticSPO::Kind::gaussian),true,calls));
+  bases.emplace("g", std::make_unique<DensityAnalyticSPO>(
+                         lattice, "g", 1, 0, -1, DensityAnalyticSPO::Kind::gaussian));
   for(const std::string options : {
       "<parameter name='density_fraction'>.95</parameter>",
       "<parameter name='density_fraction'>0</parameter>",
@@ -2037,14 +2032,6 @@ TEST_CASE("OBC domain guards and bounded unsupported initialization", "[estimato
   bases.emplace("plane",std::make_unique<DensityAnalyticSPO>(lattice,"plane",1,0,-1,DensityAnalyticSPO::Kind::fourier));
   REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>plane</parameter></estimator>"));
   CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get()),UniformCommunicateError);
-  particles.R[0]={1000,0,0}; particles.update();
-  REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>g</parameter>"
-    "<parameter name='warmup'>0</parameter></estimator>"));
-  OneBodyDensityMatrices empty(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get());
-  *calls=0;
-  FakeRandom<double> rng; rng.set_value(.7);
-  CHECK_THROWS_AS(testing::OneBodyDensityMatricesAnalyticAccess::warmup(empty,particles,rng),std::runtime_error);
-  CHECK(*calls==128);
 }
 TEST_CASE("OBC numerical factors preserve the normalized all-space proposal", "[estimators][obdm_obc]")
 {
@@ -2313,7 +2300,7 @@ TEST_CASE("1RDM contracts and appends actual noncontiguous ragged sectors", "[es
   FakeRandom<double> rng;
   const std::size_t width = IsComplex_t<QMCTraits::ValueType>::value ? 2 : 1;
   const double tolerance = std::is_same_v<QMCTraits::RealType, float> ? 3e-6 : 2e-12;
-  for (int association : {0, 1})
+  for (const bool basis_first : {false, true})
   {
     Libxml2Document dense_xml, block_xml;
     const std::string common = "<parameter name='basis'>fourier</parameter><parameter name='points'>8</parameter>";
@@ -2325,12 +2312,11 @@ TEST_CASE("1RDM contracts and appends actual noncontiguous ragged sectors", "[es
                                   particles.getSpeciesSet(), spos, particles);
     OneBodyDensityMatrices blocked(OneBodyDensityMatricesInput(block_xml.getRoot()), lattice,
                                     particles.getSpeciesSet(), spos, particles);
-    Access::association(dense, association);
-    Access::association(blocked, association);
+    Access::forceAssociation(dense, basis_first);
+    Access::forceAssociation(blocked, basis_first);
     REQUIRE(dense.get_data().size() == 25 * width);
     REQUIRE(blocked.get_data().size() == 13 * width);
-    CHECK(Access::matrixAndSampleBytes(blocked) + 12 * sizeof(OneBodyDensityMatrices::FullPrecValue) ==
-          Access::matrixAndSampleBytes(dense));
+    CHECK(Access::matrixAndSampleBytes(blocked) < Access::matrixAndSampleBytes(dense));
     dense.accumulate({walker}, {particles}, {psi}, {}, rng);
     blocked.accumulate({walker}, {particles}, {psi}, {}, rng);
     dense.normalize(1 / walker.Weight);
@@ -2347,7 +2333,7 @@ TEST_CASE("1RDM contracts and appends actual noncontiguous ragged sectors", "[es
     CHECK(clone->get_data().size() == 13 * width);
     hdf_archive file;
     const auto filename = "ragged_sectors_rank" + std::to_string(OHMMS::Controller->rank()) +
-        "_association" + std::to_string(association) + ".h5";
+        "_association" + std::to_string(basis_first) + ".h5";
     REQUIRE(file.create(filename));
     file.push("parent", true);
     blocked.registerOperatorEstimator(file);

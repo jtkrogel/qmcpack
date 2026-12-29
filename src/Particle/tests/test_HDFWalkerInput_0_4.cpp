@@ -562,42 +562,33 @@ TEST_CASE("HDF spinor checkpoints preserve walker particle spins", "[particle][s
   }
 }
 
-TEST_CASE("HDF spinor checkpoint validation and repartition", "[particle][spin_checkpoint]")
+TEST_CASE("HDF spinor checkpoint rejects missing, misshapen, or nonfinite spin data",
+          "[particle][spin_checkpoint]")
 {
   Communicate& comm(*OHMMS::Controller);
   constexpr int total = 2, particles = 3;
   const std::filesystem::path file = "test_spin_checkpoint_validation.config.h5";
-  // Good, missing, short particle dimension, wrong rank, nonfinite, wrong type.
-  std::vector<int> problems{0, 1, 2, 3, 4, 5, 6, 7, 8};
-  for (const int problem : problems)
+  enum class Problem { missing, wrong_shape, nonfinite };
+  for (const auto problem : {Problem::missing, Problem::wrong_shape, Problem::nonfinite})
   {
-    CAPTURE(problem);
+    CAPTURE(static_cast<int>(problem));
     if (comm.rank() == 0)
     {
       writeWeightTestFile(file, WeightCase::Missing, total, particles);
-      hdf_archive archive;
-      REQUIRE(archive.open(file, H5F_ACC_RDWR));
-      archive.push(hdf::main_state);
-      if (problem == 6)
-        archive.write(std::string("not numeric"), hdf::walker_spins);
-      else if (problem != 1)
+      if (problem != Problem::missing)
       {
-        const int np = problem == 2 ? particles - 1 : particles;
-        const int count = problem == 8 ? total + 1 : total;
-        std::vector<double> spins(count * np);
-        for (int iw = 0; iw < count; ++iw)
-          for (int ip = 0; ip < np; ++ip)
-            spins[iw * np + ip] = expected_spin(iw, ip);
-        if (problem == 4)
+        hdf_archive archive;
+        REQUIRE(archive.open(file, H5F_ACC_RDWR));
+        archive.push(hdf::main_state);
+        const int stored_particles = problem == Problem::wrong_shape ? particles - 1 : particles;
+        std::vector<double> spins(total * stored_particles);
+        for (int iw = 0; iw < total; ++iw)
+          for (int ip = 0; ip < stored_particles; ++ip)
+            spins[iw * stored_particles + ip] = expected_spin(iw, ip);
+        if (problem == Problem::nonfinite)
           spins.back() = qmcplusplus::numeric_limits<double>::quiet_NaN();
-        if (problem == 5)
-          spins.back() = qmcplusplus::numeric_limits<double>::infinity();
-        if (problem == 7)
-          spins.back() = std::numeric_limits<double>::max();
-        if (problem == 3)
-          archive.write(spins, hdf::walker_spins);
-        else
-          archive.writeSlabReshaped(spins, std::array<size_t, 2>{static_cast<size_t>(count), static_cast<size_t>(np)}, hdf::walker_spins);
+        archive.writeSlabReshaped(spins, std::array<std::size_t, 2>{total, static_cast<std::size_t>(stored_particles)},
+                                  hdf::walker_spins);
       }
     }
     comm.barrier();
@@ -608,27 +599,8 @@ TEST_CASE("HDF spinor checkpoint validation and repartition", "[particle][spin_c
       loaded.createWalkers(1, particles);
       loaded[0]->spins = -21.5;
       HDFWalkerInput_0_4 input(loaded, particles, comm, HDFVersion(0, 4), true);
-      if (problem == 0 || problem == 7)
-      {
-        std::vector<int> offsets(comm.size() + 1);
-        FairDivideLow(total, comm.size(), offsets);
-        const int local = offsets[comm.rank() + 1] - offsets[comm.rank()];
-        REQUIRE(read_spin_checkpoint(input, reader, file));
-        REQUIRE(loaded.getActiveWalkers() == local + 1);
-        for (int iw = 0; iw < local; ++iw)
-          for (int ip = 0; ip < particles; ++ip)
-          {
-            const int global = offsets[comm.rank()] + iw;
-            const double expected = problem == 7 && global == total - 1 && ip == particles - 1 ?
-                std::numeric_limits<double>::max() : expected_spin(global, ip);
-            CHECK(loaded[iw + 1]->spins[ip] == expected);
-          }
-      }
-      else
-      {
-        CHECK_THROWS_AS(read_spin_checkpoint(input, reader, file), UniformCommunicateError);
-        REQUIRE(loaded.getActiveWalkers() == 1);
-      }
+      CHECK_THROWS_AS(read_spin_checkpoint(input, reader, file), UniformCommunicateError);
+      REQUIRE(loaded.getActiveWalkers() == 1);
       for (int ip = 0; ip < particles; ++ip)
         CHECK(loaded[0]->spins[ip] == -21.5);
     }

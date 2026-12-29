@@ -170,25 +170,6 @@ TEST_CASE("EstimatorManagerNew::collectScalarEstimators", "[estimators]")
   CHECK(embt.em.get_AverageCache()[3] == Approx(correct_value));
 }
 
-TEST_CASE("EstimatorManagerNew adhoc addVector operator", "[estimators]")
-{
-  int num_scalars = 3;
-  std::vector<double> vec_a{1.0, 2.0, 3.0};
-  std::vector<double> vec_b{2.0, 3.0, 4.0};
-  std::vector<std::vector<double>> est{vec_a, vec_b};
-  auto addVectors = [](const auto& vec_a, const auto& vec_b) {
-    std::vector<ScalarEstimatorBase::RealType> result_vector(vec_a.size(), 0.0);
-    for (int i = 0; i < vec_a.size(); ++i)
-      result_vector[i] = vec_a[i] + vec_b[i];
-    return result_vector;
-  };
-
-  std::vector<double> reduced_scalars(num_scalars);
-  reduced_scalars = std::accumulate(est.begin(), est.end(), std::vector<double>(num_scalars, 0.0), addVectors);
-  std::vector<double> correct{3.0, 5.0, 7.0};
-  REQUIRE(reduced_scalars == correct);
-}
-
 } // namespace qmcplusplus
 
 namespace qmcplusplus

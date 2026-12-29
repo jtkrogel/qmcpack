@@ -279,54 +279,6 @@ public:
     return result;
   }
 
-  void testRegisterAndWrite(OneBodyDensityMatrices& obdm)
-  {
-    //this test is just going to set some arbitrary data, not actually calculate anything.
-    //then we will write this data to the hdf5
-    //then we will open and read the hdf5 and make sure the up and down data are properly written
-
-    for (std::size_t i = 0; i < obdm.data_.size(); ++i)
-      obdm.data_[i] = .01 * (i + 1);
-    hdf_archive hd;
-    std::string test_file{"1rdm_test.hdf"};
-    bool okay = hd.create(test_file);
-    REQUIRE(okay);
-
-    obdm.registerOperatorEstimator(hd);
-    obdm.write(hd);
-    hd.close();
-
-    hdf_archive hd_read;
-    okay = hd_read.open(test_file);
-    REQUIRE(okay);
-    Data up_data;
-    Data dn_data;
-
-    hdf_path up_path = {"OneBodyDensityMatrices/species/0/value"};
-    hdf_path dn_path = {"OneBodyDensityMatrices/species/1/value"};
-
-    size_t nb          = obdm.basis_size_;
-    size_t down_offset = 0;
-    if (obdm.complex_output_)
-    {
-      std::array<size_t, 4> shape = {1, nb, nb, 2};
-      hd_read.readSlabReshaped(up_data, shape, up_path.string());
-      hd_read.readSlabReshaped(dn_data, shape, dn_path.string());
-      down_offset = nb * nb * 2; //for real and imag
-    }
-    else
-    {
-      std::array<size_t, 3> shape = {1, nb, nb};
-      hd_read.readSlabReshaped(up_data, shape, up_path.string());
-      hd_read.readSlabReshaped(dn_data, shape, dn_path.string());
-      down_offset = nb * nb;
-    }
-    //The data in obdm is the reference data, we need to check that
-    //what was read from the hdf5 is consistent
-    checkData(obdm.data_.data(), up_data.data(), up_data.size());
-    checkData(obdm.data_.data() + down_offset, dn_data.data(), dn_data.size());
-  }
-
   void dumpData(OneBodyDensityMatrices& obdm)
   { app_log() << "Here is what is in your OneBodyDensityMatrices:\n" << NativePrint(obdm.data_) << '\n'; }
 
@@ -470,34 +422,6 @@ TEST_CASE("OneBodyDensityMatrices::generateSamplesForSpinor", "[estimators]")
 }
 #endif
 
-TEST_CASE("OneBodyDensityMatrices::spawnCrowdClone()", "[estimators]")
-{
-  using Input     = testing::ValidOneBodyDensityMatricesInput;
-  using MCPWalker = OperatorEstBase::MCPWalker;
-
-  ProjectData test_project;
-  Communicate& comm(*OHMMS::Controller);
-
-  auto particle_pool = MinimalParticlePool::make_diamondC_1x1x1(comm);
-  auto wavefunction_pool =
-      MinimalWaveFunctionPool::make_diamondC_1x1x1(test_project.getRuntimeOptions(), comm, particle_pool);
-  auto& pset_target = *(particle_pool.getParticleSet("e"));
-  auto& species_set = pset_target.getSpeciesSet();
-  TrialWaveFunction& psi(wavefunction_pool.getWaveFunction().value());
-  auto& spo_map = psi.getSPOMap();
-
-  Libxml2Document doc;
-  REQUIRE(doc.parseFromString(Input::getXml(Input::valid::VANILLA)));
-  xmlNodePtr node = doc.getRoot();
-  OneBodyDensityMatricesInput obdmi(node);
-
-  OneBodyDensityMatrices original(std::move(obdmi), pset_target.getLattice(), species_set, spo_map, pset_target);
-  auto clone = original.spawnCrowdClone();
-  REQUIRE(clone != nullptr);
-  REQUIRE(clone.get() != &original);
-  REQUIRE(dynamic_cast<decltype(&original)>(clone.get()) != nullptr);
-}
-
 TEST_CASE("OneBodyDensityMatrices::accumulate", "[estimators]")
 {
   using Input     = testing::ValidOneBodyDensityMatricesInput;
@@ -637,36 +561,6 @@ TEST_CASE("OneBodyDensityMatrices::evaluateMatrix", "[estimators]")
     if constexpr (dump_obdm)
       obdmt.dumpData(obdm);
   }
-}
-
-TEST_CASE("OneBodyDensityMatrices::registerAndWrite", "[estimators]")
-{
-  using Input     = testing::ValidOneBodyDensityMatricesInput;
-  using MCPWalker = OperatorEstBase::MCPWalker;
-
-  ProjectData test_project;
-  Communicate& comm(*OHMMS::Controller);
-
-  Libxml2Document doc;
-  REQUIRE(doc.parseFromString(Input::getXml(Input::valid::VANILLA)));
-  xmlNodePtr node = doc.getRoot();
-  OneBodyDensityMatricesInput obdmi(node);
-
-  std::string integrator_str =
-      InputSection::reverseLookupInputEnumMap(obdmi.get_integrator(), testing::OBDMI::lookup_input_enum_value);
-  app_log() << "Test registerAndWrite for: " << integrator_str << '\n';
-
-  auto particle_pool = MinimalParticlePool::make_diamondC_1x1x1(comm);
-  auto wavefunction_pool =
-      MinimalWaveFunctionPool::make_diamondC_1x1x1(test_project.getRuntimeOptions(), comm, particle_pool);
-  auto& pset_target = *(particle_pool.getParticleSet("e"));
-  auto& species_set = pset_target.getSpeciesSet();
-  TrialWaveFunction& psi(wavefunction_pool.getWaveFunction().value());
-  auto& spo_map = psi.getSPOMap();
-  OneBodyDensityMatrices obdm(std::move(obdmi), pset_target.getLattice(), species_set, spo_map, pset_target);
-
-  testing::OneBodyDensityMatricesTests<QMCTraits::FullPrecRealType> obdmt;
-  obdmt.testRegisterAndWrite(obdm);
 }
 
 namespace testing

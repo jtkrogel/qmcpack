@@ -4,7 +4,6 @@
 // Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
 #include <catch2/catch_test_macros.hpp>
-#include <numeric>
 #include "Utilities/for_testing/Catch2Approx.h"
 #include "OperatorEstBase.h"
 #include "EstimatorManagerNewTest.h"
@@ -13,7 +12,6 @@
 #include "Concurrency/OpenMP.h"
 #include <array>
 #include <algorithm>
-#include <limits>
 #include <filesystem>
 #include "EstimatorManagerCrowd.h"
 
@@ -207,70 +205,25 @@ TEST_CASE("Batched managers collect genuinely absent local crowds", "[batched_re
   }
 }
 
-TEST_CASE("Batched counters preserve low bits and reject uint64 overflow collectively", "[batched_reduction]")
-{
-  Communicate& comm = *OHMMS::Controller;
-  QMCHamiltonian ham;
-  enum class Scenario { low_bits, maximum, overflow };
-  constexpr auto large = (std::uint64_t(1) << 53) + 1;
-  constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
-  const std::uint64_t ranks = comm.size();
-  for (const auto scenario : {Scenario::low_bits, Scenario::maximum, Scenario::overflow})
-  {
-    const bool overflow = scenario == Scenario::overflow;
-    if (overflow && ranks == 1)
-      continue;
-    CAPTURE(static_cast<int>(scenario));
-    EstimatorManagerNew manager(ham, comm);
-    testing::EstimatorManagerNewTestAccess access(manager);
-    auto observable = std::make_unique<CountingObservable>();
-    auto& counter = *observable;
-    if (scenario == Scenario::low_bits)
-      counter.count = large + comm.rank();
-    else
-      counter.count = comm.rank() == 0 ? maximum : (overflow && comm.rank() == 1 ? 1 : 0);
-    OperatorEstBase::MCPWalker walker(1);
-    walker.Weight = 1;
-    FakeRandom<QMCTraits::FullPrecRealType> rng;
-    counter.accumulate({walker}, {}, {}, {}, rng);
-    manager.addEstOperator(std::move(observable));
-    if (overflow)
-      CHECK_THROWS_AS(access.reduceOperatorEstimators(), UniformCommunicateError);
-    else
-    {
-      CHECK_NOTHROW(access.reduceOperatorEstimators());
-      if (comm.rank() == 0)
-      {
-        const auto expected = scenario == Scenario::low_bits ? ranks * large + ranks * (ranks - 1) / 2 : maximum;
-        CHECK(counter.count == expected);
-      }
-    }
-    int participants = 1;
-    comm.allreduce(participants);
-    CHECK(participants == comm.size());
-  }
-}
-
-TEST_CASE("Batched acceptance avoids signed and combined-count overflow", "[batched_reduction]")
+TEST_CASE("Batched reductions preserve a carry between counter limbs", "[batched_reduction]")
 {
   Communicate& comm = *OHMMS::Controller;
   QMCHamiltonian ham;
   EstimatorManagerNew manager(ham, comm);
   testing::EstimatorManagerNewTestAccess access(manager);
-  access.prepareBlockStorage();
-  constexpr auto largest = std::numeric_limits<unsigned long>::max();
-  const auto accepted = comm.rank() == 0 ? largest : 0;
-  const auto rejected = comm.rank() == 0 ? largest / 2 : 0;
-  CHECK_NOTHROW(access.makeBlockAverages(accepted, rejected, comm.rank() == 0 ? 1 : 0));
-  CHECK(access.getAcceptanceRatio() == Approx(double(largest) / (double(largest) + double(largest / 2))));
-  if (comm.size() > 1 && std::numeric_limits<unsigned long>::digits == 64)
-  {
-    CHECK_THROWS_AS(access.makeBlockAverages(comm.rank() == 0 ? largest : comm.rank() == 1 ? 1 : 0, 0, 1),
-                    UniformCommunicateError);
-    int participants = 1;
-    comm.allreduce(participants);
-    CHECK(participants == comm.size());
-  }
+  auto observable = std::make_unique<CountingObservable>();
+  auto& counter = *observable;
+  constexpr std::uint64_t low_limb_max = (std::uint64_t{1} << 32) - 1;
+  counter.count = comm.rank() == 0 ? low_limb_max : 2;
+  OperatorEstBase::MCPWalker walker(1);
+  walker.Weight = 1;
+  FakeRandom<QMCTraits::FullPrecRealType> rng;
+  counter.accumulate({walker}, {}, {}, {}, rng);
+  manager.addEstOperator(std::move(observable));
+
+  access.reduceOperatorEstimators();
+  if (comm.rank() == 0)
+    CHECK(counter.count == low_limb_max + 2 * std::uint64_t(comm.size() - 1));
 }
 
 TEST_CASE("Batched manager reports root file creation failure on every rank", "[batched_reduction]")

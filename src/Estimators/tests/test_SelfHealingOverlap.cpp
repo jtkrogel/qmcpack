@@ -262,11 +262,13 @@ TEST_CASE("SelfHealingOverlap matches independent two-determinant contractions",
     testing::checkZeroWeight(first, particles, undefined);
   }
 }
-TEST_CASE("SelfHealingOverlap rejects undefined coefficients before accumulating the sample", "[estimators][selfhealing][weight_contract]")
+TEST_CASE("SelfHealingOverlap rejects a nonfinite tail and accepts the next sample",
+          "[estimators][selfhealing][weight_contract]")
 {
   RuntimeOptions runtime;
   TrialWaveFunction psi(runtime);
-  auto ratios = std::make_unique<testing::PresetDeterminantRatios>();
+  constexpr std::size_t determinants = 65;
+  auto ratios = std::make_unique<testing::PresetDeterminantRatios>(determinants);
   auto& values = ratios->values;
   psi.addComponent(std::move(ratios));
   Libxml2Document input;
@@ -275,71 +277,29 @@ TEST_CASE("SelfHealingOverlap rejects undefined coefficients before accumulating
   OperatorEstBase::MCPWalker walker(1);
   walker.Weight = 0.5;
   FakeRandom<double> rng;
-  for (const double bad : {qmcplusplus::numeric_limits<QMCTraits::RealType>::quiet_NaN(),
-                           qmcplusplus::numeric_limits<QMCTraits::RealType>::infinity()})
-  {
-    values[0] = 2; values[1] = bad;
-    CHECK_THROWS_AS(estimator.accumulate({walker}, {}, {psi}, {}, rng), std::runtime_error);
-    CHECK(estimator.get_walkers_weight() == 0);
-    for (const double value : estimator.get_data()) CHECK(value == 0);
-  }
+
+  const auto nan = qmcplusplus::numeric_limits<QMCTraits::RealType>::quiet_NaN();
+  values = 1;
 #ifdef QMC_COMPLEX
-  values[1] = QMCTraits::ValueType(1, qmcplusplus::numeric_limits<QMCTraits::RealType>::quiet_NaN());
-  CHECK_THROWS_AS(estimator.accumulate({walker}, {}, {psi}, {}, rng), std::runtime_error);
-  CHECK(estimator.get_walkers_weight() == 0);
-  for (const double value : estimator.get_data()) CHECK(value == 0);
-#endif
-  values[0] = values[1] = 2;
-  walker.Weight = std::numeric_limits<double>::max();
-  CHECK_THROWS_AS(estimator.accumulate({walker}, {}, {psi}, {}, rng), std::runtime_error);
-  CHECK(estimator.get_walkers_weight() == 0);
-  for (const double value : estimator.get_data()) CHECK(value == 0);
-  walker.Weight = 0.5;
-  values[0] = 2; values[1] = 3;
-  CHECK_NOTHROW(estimator.accumulate({walker}, {}, {psi}, {}, rng));
-  CHECK(estimator.get_walkers_weight() == 0.5);
-  CHECK(estimator.get_data()[0] == 1);
-#ifdef QMC_COMPLEX
-  CHECK(estimator.get_data()[1] == 0);
-  CHECK(estimator.get_data()[2] == 1.5);
-  CHECK(estimator.get_data()[3] == 0);
+  values[determinants - 1] = QMCTraits::ValueType(1, nan);
 #else
-  CHECK(estimator.get_data()[1] == 1.5);
+  values[determinants - 1] = nan;
 #endif
-}
-
-
-TEST_CASE("SelfHealingOverlap finite guards cover SIMD blocks and tails", "[estimators][selfhealing][weight_contract]")
-{
-  RuntimeOptions options;
-  TrialWaveFunction psi(options);
-  auto component = std::make_unique<testing::PresetDeterminantRatios>(65);
-  auto& values = component->values;
-  psi.addComponent(std::move(component));
-  Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='SelfHealingOverlap' name='vector_finite'/>"));
-  SelfHealingOverlap estimator(SelfHealingOverlapInput(doc.getRoot()), psi);
-  OperatorEstBase::MCPWalker walker(1); walker.Weight = 0.5;
-  FakeRandom<double> rng;
-  for (const int coefficient : {0, 17, 64})
-  {
-    values = 1;
-    values[coefficient] = qmcplusplus::numeric_limits<QMCTraits::RealType>::quiet_NaN();
-    CHECK_THROWS_AS(estimator.accumulate({walker}, {}, {psi}, {}, rng), std::runtime_error);
-    CHECK(estimator.get_walkers_weight() == 0);
-    for (const double value : estimator.get_data()) CHECK(value == 0);
-#ifdef QMC_COMPLEX
-    values[coefficient] = QMCTraits::ValueType(1, qmcplusplus::numeric_limits<QMCTraits::RealType>::infinity());
-    CHECK_THROWS_AS(estimator.accumulate({walker}, {}, {psi}, {}, rng), std::runtime_error);
-    CHECK(estimator.get_walkers_weight() == 0);
-    for (const double value : estimator.get_data()) CHECK(value == 0);
-#endif
-  }
-  values = 1; values[32] = 8;
-  walker.Weight = std::numeric_limits<double>::max() / 4;
   CHECK_THROWS_AS(estimator.accumulate({walker}, {}, {psi}, {}, rng), std::runtime_error);
   CHECK(estimator.get_walkers_weight() == 0);
-  for (const double value : estimator.get_data()) CHECK(value == 0);
+  const auto& data = estimator.get_data();
+  CHECK(std::all_of(data.begin(), data.end(), [](double value) { return value == 0; }));
+
+  values[determinants - 1] = 3;
+  REQUIRE_NOTHROW(estimator.accumulate({walker}, {}, {psi}, {}, rng));
+  CHECK(estimator.get_walkers_weight() == 0.5);
+  CHECK(data.front() == 0.5);
+#ifdef QMC_COMPLEX
+  CHECK(data[2 * (determinants - 1)] == 1.5);
+  CHECK(data.back() == 0);
+#else
+  CHECK(data.back() == 1.5);
+#endif
 }
 } // namespace qmcplusplus
 

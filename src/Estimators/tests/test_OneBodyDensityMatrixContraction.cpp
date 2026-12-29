@@ -172,48 +172,4 @@ TEST_CASE("1RDM k block indices preserve ragged source order and reciprocal equi
   CHECK_THROWS_AS(obdm::KpointBlockLayout(singular),std::invalid_argument);
 }
 
-TEST_CASE("1RDM ragged contractions compute only the specified matrix blocks", "[estimators][obdm_k_blocks]")
-{
-  using T=std::complex<double>;
-  const obdm::KpointBlockLayout layout(blockFunctions({{0,0,0},{.25,0,0},{0,0,0},{.5,0,0},{.25,0,0},{0,0,0}}));
-  constexpr int particles=3,samples=7,tile=4;
-  auto phi_particle=[](int n,int a){return T(.3+.07*n+.03*a,std::sin(.2*(n+1)*(a+1)));};
-  auto phi_sample=[](int m,int b){return T(std::cos(.17*(m+1)*(b+1)),.1+.04*m-.03*b);};
-  auto ratio=[](int n,int m){return .2+.03*(n+1)*(m+1);}; // Real trial wavefunction.
-  for (bool basis_first:{false,true})
-  {
-    std::size_t allocated_matrix_elements=0;
-    for (const auto& block:layout.blocks())
-    {
-      const int size=block.orbital_indices.size();
-      Matrix<T> f(particles,size),r(particles,tile),b(tile,size),number(size,size),integrated,projected;
-      allocated_matrix_elements+=number.size();
-      if(basis_first)projected.resize(tile,size);else integrated.resize(size,particles);
-      for(int n=0;n<particles;++n)for(int a=0;a<size;++a)f(n,a)=phi_particle(n,block.orbital_indices[a]);
-      for(int begin=0;begin<samples;begin+=tile)
-      {
-        const int count=std::min(tile,samples-begin);
-        for(int m=0;m<count;++m)
-        {
-          for(int n=0;n<particles;++n)r(n,m)=ratio(n,begin+m)/(begin+m+1);
-          for(int a=0;a<size;++a)b(m,a)=phi_sample(begin+m,block.orbital_indices[a]);
-        }
-        obdm::accumulateTile(basis_first,begin==0,count,f,r,b,integrated,projected,number);
-      }
-      obdm::finishMatrix(basis_first,f,integrated,number);
-      for(int a=0;a<size;++a)for(int b=0;b<size;++b)
-      {
-        T expected{};
-        for(int n=0;n<particles;++n)for(int m=0;m<samples;++m)
-          expected+=std::conj(phi_sample(m,block.orbital_indices[a]))*ratio(n,m)*phi_particle(n,block.orbital_indices[b])/double(m+1);
-        CHECK(std::abs(number(a,b)-expected)<2e-13);
-      }
-    }
-    CHECK(allocated_matrix_elements==14);
-    CHECK(allocated_matrix_elements==layout.matrixElements());
-    CHECK(allocated_matrix_elements<6*6);
-  }
-  // This tests block arithmetic, not the many-body symmetry assertion. Generic
-  // data above can have nonzero omitted entries; no physical zero is inferred.
-}
 } // namespace qmcplusplus

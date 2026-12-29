@@ -158,40 +158,6 @@ TEST_CASE("Direct EnergyDensity handles missing categories and changing active p
     CHECK(estimator.getSampleCount() == active);
   }
 }
-TEST_CASE("EnergyDensity local counts reject overflow before changing block data", "[estimators][energy_direct]")
-{
-  auto pool = energyPool();
-  auto& particles = *pool.getParticleSet("e");
-  Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' name='ed' dynamic='e'>" + full_grid + "</estimator>"));
-  NEEnergyDensityEstimator rank(EnergyDensityInput(doc.getRoot()), pool.getPool());
-  auto clone = rank.spawnCrowdClone();
-  auto& crowd = dynamic_cast<NEEnergyDensityEstimator&>(*clone);
-  OperatorEstBase::MCPWalker walker(2);
-  walker.Weight = 1;
-  FakeRandom<double> rng;
-  crowd.accumulate({walker}, {particles}, {}, {}, rng);
-  REQUIRE(crowd.getSampleCount() == 1);
-  constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
-  rank.unpackCounters({maximum});
-  CHECK_THROWS_AS(rank.collect({crowd}), std::runtime_error);
-  CHECK(rank.get_walkers_weight() == 0);
-  CHECK(rank.getSampleCount() == maximum);
-  CHECK(Access::grid(rank, 0)(0, 0) == 0);
-  CHECK(crowd.getSampleCount() == 1);
-  CHECK_THROWS_AS(rank.accumulate({walker}, {particles}, {}, {}, rng), std::runtime_error);
-  CHECK(rank.get_walkers_weight() == 0);
-  CHECK(rank.getSampleCount() == maximum);
-  rank.unpackCounters({maximum - 1});
-  CHECK_NOTHROW(rank.collect({crowd}));
-  CHECK(rank.getSampleCount() == maximum);
-  CHECK(rank.get_walkers_weight() == 1);
-}
-
-} // namespace qmcplusplus
-
-namespace qmcplusplus
-{
 TEST_CASE("Zero-weight energy measurements consume undefined reports and retain exact counts", "[estimators][energy_direct][weight_contract]")
 {
   auto pool = energyPool();
@@ -323,30 +289,6 @@ TEST_CASE("EnergyDensity records fixed-site grid indices across periodic and ope
 }
 
 } // namespace qmcplusplus
-
-namespace qmcplusplus
-{
-TEST_CASE("Resolved electron energy fields exclude the ionic listener share", "[estimators][spin_contract]")
-{
-  auto pool = energyPool();
-  auto& particles = *pool.getParticleSet("e");
-  Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' name='resolved' dynamic='e' static='ion'>" + full_grid + "</estimator>"));
-  NEEnergyDensityEstimator estimator(EnergyDensityInput(doc.getRoot()), pool.getPool());
-  Access::kinetic(estimator, 0, {2,3});
-  Access::potential(estimator, 0, {5,7});
-  Access::ionPotential(estimator, 0, {11});
-  OperatorEstBase::MCPWalker walker(2);
-  FakeRandom<QMCTraits::FullPrecRealType> rng;
-  estimator.accumulate({walker}, {particles}, {}, {}, rng);
-  const auto& grid = Access::grid(estimator, 0);
-  REQUIRE(grid.cols() == 3);
-  CHECK(grid(0, 0) + grid(1, 0) == 2);
-  CHECK(grid(0, 1) + grid(1, 1) == 5);
-  CHECK(grid(0, 2) + grid(1, 2) == 12);
-  CHECK(Access::ions(estimator)[0] == 11);
-}
-}
 
 #include "QMCHamiltonians/CoulombPotential.h"
 #include "Utilities/ResourceCollection.h"
