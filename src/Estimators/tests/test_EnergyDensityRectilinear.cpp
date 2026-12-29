@@ -127,7 +127,7 @@ TEST_CASE("Direct EnergyDensity handles missing categories and changing active p
   auto pool = energyPool();
   auto& particles = *pool.getParticleSet("e");
   Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity'>" + full_grid + "</estimator>"));
+  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' static='ion'>" + full_grid + "</estimator>"));
   NEEnergyDensityEstimator estimator(EnergyDensityInput(doc.getRoot()), pool.getPool());
   FakeRandom<OHMMS_PRECISION_FULL> rng;
   std::array<OperatorEstBase::MCPWalker, 4> walkers{{OperatorEstBase::MCPWalker(2), OperatorEstBase::MCPWalker(2),
@@ -141,7 +141,10 @@ TEST_CASE("Direct EnergyDensity handles missing categories and changing active p
     {
       Access::kinetic(estimator, i, {Access::Real(active), Access::Real(2 * active)});
       if (active == 4)
+      {
         Access::potential(estimator, i, {10, 20});
+        Access::ionPotential(estimator, i, {7});
+      }
       walker_refs.emplace_back(walkers[i]);
       particle_refs.emplace_back(particles);
     }
@@ -151,30 +154,10 @@ TEST_CASE("Direct EnergyDensity handles missing categories and changing active p
     CHECK(grid(0, 0) + grid(1, 0) == Approx(2));
     CHECK(grid(0, 1) + grid(1, 1) == Approx(3 * active));
     CHECK(grid(0, 2) + grid(1, 2) == Approx(active == 4 ? 30 : 0));
+    CHECK(Access::ions(estimator)[0] == Approx(active == 4 ? 7 : 0));
     CHECK(estimator.getSampleCount() == active);
   }
 }
-TEST_CASE("EnergyDensity records zero fixed-site energy when no fixed listener reports", "[estimators][energy_direct]")
-{
-  auto pool = energyPool();
-  auto& particles = *pool.getParticleSet("e");
-  Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' static='ion'>" + full_grid + "</estimator>"));
-  NEEnergyDensityEstimator estimator(EnergyDensityInput(doc.getRoot()), pool.getPool());
-  Access::kinetic(estimator, 0, {1, 2});
-  OperatorEstBase::MCPWalker walker(2);
-  walker.Weight = 2;
-  FakeRandom<OHMMS_PRECISION_FULL> rng;
-  estimator.accumulate({walker}, {particles}, {}, {}, rng);
-  estimator.normalize(0.5);
-  const auto& values = Access::grid(estimator, 0);
-  CHECK(values(0, 0) + values(1, 0) == Approx(2));
-  CHECK(Access::ions(estimator)[0] == 0);
-  CHECK(values(0, 1) + values(1, 1) == Approx(3));
-  CHECK(values(0, 2) + values(1, 2) == 0);
-}
-
-
 TEST_CASE("EnergyDensity local counts reject overflow before changing block data", "[estimators][energy_direct]")
 {
   auto pool = energyPool();
@@ -241,22 +224,25 @@ TEST_CASE("Zero-weight energy measurements consume undefined reports and retain 
     CHECK(values(cell, 2) == 0);
   }
 }
-TEST_CASE("EnergyDensity validates complete batches before consuming listener reports", "[estimators][energy_direct][weight_contract]")
+TEST_CASE("EnergyDensity preflights listener batches and crowd collection", "[estimators][energy_direct][weight_contract]")
 {
+  auto pool = energyPool();
+  auto& particles = *pool.getParticleSet("e");
+  Lattice changed_lattice(particles.getLattice());
+  changed_lattice.R(0, 0) *= 2;
+  changed_lattice.reset();
+  const SimulationCell changed_cell(changed_lattice);
+  ParticleSet changed(changed_cell);
+  changed.create({2});
+  changed.R = particles.R;
+  Libxml2Document input;
+  REQUIRE(input.parseFromString("<estimator type='EnergyDensity' name='recover_energy' dynamic='e' static='ion'>" + full_grid + "</estimator>"));
+  NEEnergyDensityEstimator estimator(EnergyDensityInput(input.getRoot()), pool.getPool());
+  FakeRandom<double> rng;
   for (const bool malformed_report : {false, true})
   {
-    auto pool = energyPool();
-    auto& particles = *pool.getParticleSet("e");
-    Lattice changed_lattice(particles.getLattice());
-    changed_lattice.R(0, 0) *= 2;
-    changed_lattice.reset();
-    const SimulationCell changed_cell(changed_lattice);
-    ParticleSet changed(changed_cell);
-    changed.create({2});
-    changed.R = particles.R;
-    Libxml2Document input;
-    REQUIRE(input.parseFromString("<estimator type='EnergyDensity' name='recover_energy' dynamic='e' static='ion'>" + full_grid + "</estimator>"));
-    NEEnergyDensityEstimator estimator(EnergyDensityInput(input.getRoot()), pool.getPool());
+    CAPTURE(malformed_report);
+    estimator.zero();
     for (int walker = 0; walker < 2; ++walker)
     {
       Access::kinetic(estimator, walker, {1, 2});
@@ -267,7 +253,6 @@ TEST_CASE("EnergyDensity validates complete batches before consuming listener re
       Access::ionPotential(estimator, 1, {5, 6});
     OperatorEstBase::MCPWalker first(2), second(2);
     first.Weight = 1; second.Weight = 2;
-    FakeRandom<double> rng;
     RefVector<ParticleSet> states{particles, malformed_report ? particles : changed};
     CHECK_THROWS_AS(estimator.accumulate({first, second}, states, {}, {}, rng), std::runtime_error);
     CHECK(estimator.getSampleCount() == 0);
@@ -284,6 +269,25 @@ TEST_CASE("EnergyDensity validates complete batches before consuming listener re
     CHECK(grid(0, 2) + grid(1, 2) == 21);
     CHECK(Access::ions(estimator)[0] == 15);
   }
+
+  estimator.zero();
+  auto good = estimator.spawnCrowdClone();
+  REQUIRE(input.parseFromString("<estimator type='EnergyDensity' dynamic='e' static='ion'>"
+      "<parameter name='grid'>3 1 1</parameter><parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter>"
+      "<parameter name='corner'>0 0 0</parameter></estimator>"));
+  NEEnergyDensityEstimator bad(EnergyDensityInput(input.getRoot()), pool.getPool());
+  OperatorEstBase::MCPWalker walker(2);
+  walker.Weight = 1;
+  good->accumulate({walker}, {particles}, {}, {}, rng);
+  CHECK_THROWS_AS(estimator.collect({*good, bad}), std::runtime_error);
+  CHECK(estimator.get_walkers_weight() == 0);
+  CHECK(estimator.getSampleCount() == 0);
+  for (const auto value : Access::grid(estimator, 0))
+    CHECK(value == 0);
+  CHECK(good->get_walkers_weight() == 1);
+  CHECK_NOTHROW(estimator.collect({*good}));
+  CHECK(estimator.get_walkers_weight() == 1);
+  CHECK(estimator.getSampleCount() == 1);
 }
 
 TEST_CASE("EnergyDensity records fixed-site grid indices across periodic and open axes", "[estimators][energy_direct]")
@@ -318,25 +322,6 @@ TEST_CASE("EnergyDensity records fixed-site grid indices across periodic and ope
   }
 }
 
-TEST_CASE("EnergyDensity validates every crowd payload before collection", "[estimators][energy_direct][affine_cache]")
-{
-  auto pool = energyPool(); auto& particles = *pool.getParticleSet("e");
-  Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' dynamic='e'>" + full_grid + "</estimator>"));
-  NEEnergyDensityEstimator rank(EnergyDensityInput(doc.getRoot()), pool.getPool());
-  auto good = rank.spawnCrowdClone();
-  REQUIRE(doc.parseFromString("<estimator type='EnergyDensity' dynamic='e'><parameter name='grid'>3 1 1</parameter>"
-      "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>0 0 0</parameter></estimator>"));
-  NEEnergyDensityEstimator bad(EnergyDensityInput(doc.getRoot()), pool.getPool());
-  OperatorEstBase::MCPWalker walker(2); walker.Weight = 1;
-  FakeRandom<double> rng; good->accumulate({walker}, {particles}, {}, {}, rng);
-  CHECK_THROWS_AS(rank.collect({*good, bad}), std::runtime_error);
-  CHECK(rank.get_walkers_weight() == 0); CHECK(rank.getSampleCount() == 0);
-  for (const auto value : Access::grid(rank, 0)) CHECK(value == 0);
-  CHECK(good->get_walkers_weight() == 1);
-  CHECK_NOTHROW(rank.collect({*good}));
-  CHECK(rank.get_walkers_weight() == 1); CHECK(rank.getSampleCount() == 1);
-}
 } // namespace qmcplusplus
 
 namespace qmcplusplus

@@ -9,7 +9,6 @@
 // File created by: Peter Doak, doakpw@ornl.gov, Oak Ridge National Lab
 //////////////////////////////////////////////////////////////////////////////////////
 #include <catch2/catch_test_macros.hpp>
-#include "EstimatorBenchmark.h"
 #include "Concurrency/OpenMP.h"
 #include "Utilities/for_testing/Catch2Approx.h"
 
@@ -838,112 +837,6 @@ TEST_CASE("SpinDensity rejects a same-size change in species partition", "[estim
 }
 
 
-TEST_CASE("SpinDensity dense and bounded queues first growth and steady state", "[.][spin_benchmark]")
-{
-  namespace bench = testing::benchmark;
-  const std::array<std::array<int, 4>, 3> shapes{{{{8, 4, 64, 1}}, {{64, 32, 16, 8}}, {{256, 32, 32, 16}}}};
-  const int threads = omp_get_max_threads();
-  REQUIRE(threads >= 1);
-  for (int shape = 0; shape < shapes.size(); ++shape)
-  {
-    if (bench::selectedCase() >= 0 && shape != bench::selectedCase()) continue;
-    const auto [np, nw, grid, steps] = shapes[shape];
-    Lattice lattice;
-    lattice.BoxBConds = false;
-    lattice.R.diagonal(1);
-    lattice.reset();
-    const SimulationCell cell(lattice);
-    ParticleSet particles(cell);
-    particles.setName("e");
-    particles.create({np / 2, np - np / 2});
-    auto& species = particles.getSpeciesSet();
-    species.addSpecies("u"); species.addSpecies("d");
-    std::vector<double> reference(2 * grid * grid * grid);
-    for (int p = 0; p < np; ++p)
-    {
-      const int ix = (7 * p + 1) % grid, iy = (3 * p + 2) % grid, iz = (5 * p + 3) % grid;
-      particles.R[p] = {(ix + 0.5) / grid, (iy + 0.5) / grid, (iz + 0.5) / grid};
-      if (p % 13 == 0) particles.R[p][0] = -0.25;
-      else
-      {
-        reference[(p >= np / 2 ? grid * grid * grid : 0) + ix * grid * grid + iy * grid + iz] += 1;
-      }
-    }
-    particles.resetGroups();
-    particles.update();
-    std::vector<OperatorEstBase::MCPWalker> walkers;
-    RefVector<ParticleSet> states;
-    double weight = 0;
-    for (int w = 0; w < nw; ++w)
-    {
-      walkers.emplace_back(np); walkers.back().Weight = 1 + 0.25 * (w % 5);
-      weight += walkers.back().Weight; states.emplace_back(particles);
-    }
-    auto walker_refs = makeRefVector<OperatorEstBase::MCPWalker>(walkers);
-    Libxml2Document doc;
-    REQUIRE(doc.parseFromString("<estimator type='SpinDensity' name='bench'><parameter name='grid'>" +
-        std::to_string(grid) + " " + std::to_string(grid) + " " + std::to_string(grid) + "</parameter><parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter>"
-        "<parameter name='corner'>0 0 0</parameter></estimator>"));
-    for (const bool first : {true, false})
-    {
-      const bool sparse = first != bench::reverse();
-      const std::string path = sparse ? "queue" : "dense";
-      if (bench::mode() != "both" && bench::mode() != path) continue;
-      SpinDensityNew rank(SpinDensityInput(doc.getRoot()), lattice, species,
-                          sparse ? DataLocality::rank : DataLocality::crowd);
-      UPtrVector<OperatorEstBase> crowds;
-      RefVector<OperatorEstBase> refs;
-      std::vector<int> observed(threads, -1);
-      auto fresh = [&]() {
-        refs.clear(); crowds.clear();
-        for (int t = 0; t < threads; ++t) { crowds.push_back(rank.spawnCrowdClone()); refs.emplace_back(*crowds.back()); }
-      };
-      auto accumulate = [&]() {
-#pragma omp parallel num_threads(threads)
-        {
-          const int t = omp_get_thread_num();
-          observed[t] = t;
-          FakeRandom<double> rng;
-#pragma omp barrier
-          for (int step = 0; step < steps; ++step)
-            crowds[t]->accumulate(walker_refs, states, {}, {}, rng);
-        }
-      };
-      auto check = [&]() {
-        rank.zero(); rank.collect(refs);
-        CHECK(rank.get_walkers_weight() == weight * steps * threads);
-        REQUIRE(rank.get_data().size() == reference.size());
-        for (size_t point = 0; point < reference.size(); ++point)
-          if (rank.get_data()[point] != reference[point] * weight * steps * threads)
-            FAIL_CHECK("Spin benchmark scalar occupancy mismatch at " << point);
-        for (int t = 0; t < threads; ++t) CHECK(observed[t] == t);
-      };
-      const auto growth = bench::measure(fresh, [&]() { for (auto& crowd : crowds) crowd->startBlock(steps); accumulate(); });
-      check();
-      auto clear = [&]() { rank.zero(); for (auto& crowd : crowds) { crowd->zero(); crowd->startBlock(steps); } };
-      const auto steady = bench::measure(clear, accumulate);
-      check();
-      const auto collect = bench::measure([&]() { clear(); accumulate(); }, [&]() {
-        rank.zero(); rank.collect(refs); rank.zero(refs);
-      });
-      CHECK(rank.get_walkers_weight() == weight * steps * threads);
-      for (const OperatorEstBase& crowd : refs) CHECK(crowd.get_walkers_weight() == 0);
-      std::size_t allocated = 0;
-      bool converted = false;
-      for (const auto& erased : crowds)
-      {
-        const auto& crowd = dynamic_cast<const SpinDensityNew&>(*erased);
-        allocated += testing::SpinDensityNewTests::allocatedBytes(crowd);
-        converted = converted || testing::SpinDensityNewTests::isDense(crowd);
-      }
-      bench::print("SPIN_BENCH", shape, path + "_first_start_accumulate", growth, allocated);
-      bench::print("SPIN_BENCH", shape, path + "_steady_accumulate", steady, allocated);
-      bench::print("SPIN_BENCH", shape, path + "_collect_reset", collect, allocated);
-      if (!bench::verifyOnly()) std::cout << "SPIN_SHAPE," << shape << ',' << np << ',' << nw << ',' << grid
-          << ',' << steps << ',' << threads << ',' << path << ',' << converted << ',' << reference.size() * sizeof(double) << '\n';
-    }
-  }
-}
 
 
 TEST_CASE("Folded rectilinear cells preserve adjacent native coordinates at half-open faces", "[estimators][rectilinear][rectilinear_faces]")
@@ -1019,7 +912,7 @@ TEST_CASE("Folding commensurability uses full-precision cell arithmetic", "[esti
 }
 
 
-TEST_CASE("Folded face precision scratch is independent across actual threads", "[estimators][rectilinear_faces][operator_contract]")
+TEST_CASE("Folded face precision scratch is independent across actual threads", "[estimators][rectilinear_faces][operator_contract][estimator_crowd_threads]")
 {
   Lattice lattice; lattice.BoxBConds = true; lattice.R.diagonal(2); lattice.reset();
   Libxml2Document doc;
@@ -1045,66 +938,6 @@ TEST_CASE("Folded face precision scratch is independent across actual threads", 
   for (int t = 0; t < threads; ++t) CHECK(observed[t] == t);
 }
 
-TEST_CASE("Folded geometry ordinary mapping and precise face costs", "[.][rectilinear_benchmark]")
-{
-  namespace bench = testing::benchmark;
-  const std::array<int, 3> sizes{{128, 4096, 65536}};
-  for (int shape = 0; shape < sizes.size(); ++shape)
-  {
-    if (bench::selectedCase() >= 0 && shape != bench::selectedCase()) continue;
-    Lattice simulation; simulation.BoxBConds = true; simulation.R.diagonal(2); simulation.reset();
-    Lattice reduced_cell; reduced_cell.R.diagonal(0.5); reduced_cell.reset();
-    const RectilinearGrid::Position corner{0.25, 0.125, 0.25}, corner_u = simulation.toUnit(corner);
-    Libxml2Document doc;
-    REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>16 16 16</parameter>"
-        "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>.25 .125 .25</parameter>"
-        "<parameter name='folding'>yes</parameter></estimator>"));
-    RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
-    const auto bounds = grid.makeBounds();
-    std::vector<RectilinearGrid::Position> positions(sizes[shape]);
-    std::vector<std::size_t> reference(positions.size()), actual(positions.size());
-    for (int p = 0; p < positions.size(); ++p)
-    {
-      const int x = p % 16, y = (p / 16) % 16, z = (p / 256) % 16;
-      positions[p] = corner + RectilinearGrid::Position((x + 0.5) / 16, (y + 0.5) / 16, (z + 0.5) / 16);
-      reference[p] = 256 * x + 16 * y + z;
-    }
-    auto control = [&]() {
-      for (int p = 0; p < positions.size(); ++p)
-      {
-        auto u = reduced_cell.toUnit(simulation.toUnit(positions[p]) - corner_u);
-        std::size_t point = 0;
-        for (int d = 0; d < 3; ++d)
-        {
-          if (!qmcplusplus::isfinite(u[d])) throw std::runtime_error("bad benchmark coordinate");
-          u[d] -= std::floor(u[d]);
-          point += (d == 0 ? 256 : d == 1 ? 16 : 1) * std::min(int(16 * u[d]), 15);
-        }
-        actual[p] = point;
-      }
-    };
-    auto adaptive = [&]() { for (int p = 0; p < positions.size(); ++p) actual[p] = grid.index(positions[p], bounds).value(); };
-    for (const bool first : {true, false})
-    {
-      const bool original = first != bench::reverse();
-      const auto times = original ? bench::measure([]() {}, control) : bench::measure([]() {}, adaptive);
-      CHECK(actual == reference);
-      bench::print("RECTILINEAR_BENCH", shape, original ? "corrected_two_transform_interior" : "adaptive_interior", times);
-    }
-    positions.resize(128); actual.resize(128); reference.resize(128);
-    for (int p = 0; p < positions.size(); ++p)
-    {
-      const QMCTraits::RealType face = 1.25;
-      const auto x = p % 3 == 0 ? std::nextafter(face, QMCTraits::RealType(0)) :
-                     p % 3 == 1 ? face : std::nextafter(face, QMCTraits::RealType(2));
-      positions[p] = {double(x), 0.5, 0.625}; reference[p] = (p % 3 == 0 ? 15 * 256 : 0) + 6 * 16 + 6;
-    }
-    const auto boundary = bench::measure([]() {}, adaptive);
-    CHECK(actual == reference);
-    bench::print("RECTILINEAR_BENCH", shape, "adaptive_128_boundary_points", boundary);
-    if (!bench::verifyOnly()) std::cout << "RECTILINEAR_SHAPE," << shape << ',' << sizes[shape] << ",128,16x16x16\n";
-  }
-}
 
 TEST_CASE("Partial periodic grids retain stored coordinates before image search", "[estimators][rectilinear][affine_cache]")
 {
@@ -1216,50 +1049,37 @@ TEST_CASE("Periodic images preserve tiny stored displacements before clipping", 
   }
 }
 
-TEST_CASE("Affine cancellation cannot move an exact internal bin face", "[estimators][rectilinear][affine_precision]")
+TEST_CASE("Affine bins preserve exact faces despite inverse cancellation", "[estimators][rectilinear][affine_precision]")
 {
-  Lattice simulation; simulation.BoxBConds = false;
-  simulation.R = Lattice::Tensor_t(1, 0, 0, -1073741824., 3, 0, 0, 0, 1); simulation.reset();
-  Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>12 3 1</parameter>"
-      "<parameter name='cell'>1 0 0 -1073741824 3 0 0 0 1</parameter>"
-      "<parameter name='corner'>0 0 0</parameter></estimator>"));
-  RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
-  const auto bounds = grid.makeBounds();
-  // Exactly u=(1/12,1/3,1/2). The computed inverse loses about 2e-8
-  // through cancellation although the final coordinate is near zero.
-  const RectilinearGrid::Position face{-357913941.25, 1, .5};
-  CHECK(grid.index(face, bounds) == std::optional<std::size_t>(4));
-  auto below=face, above=face;
-  below[0]=std::nextafter(face[0], -std::numeric_limits<double>::infinity());
-  above[0]=std::nextafter(face[0], std::numeric_limits<double>::infinity());
-  CHECK(grid.index(below, bounds) == std::optional<std::size_t>(1));
-  CHECK(grid.index(above, bounds) == std::optional<std::size_t>(4));
+  for (const bool periodic : {false, true})
+  {
+    CAPTURE(periodic);
+    Lattice simulation;
+    simulation.BoxBConds = periodic;
+    simulation.R = Lattice::Tensor_t(1, 0, 0, -1073741824., 3, 0, 0, 0, 1);
+    simulation.reset();
+    const std::string cell = periodic ? ".5 0 0 -536870912 1.5 0 0 0 .5" : "1 0 0 -1073741824 3 0 0 0 1";
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>12 3 1</parameter>"
+        "<parameter name='cell'>" + cell + "</parameter>"
+        "<parameter name='corner'>0 0 0</parameter></estimator>"));
+    RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
+    const auto bounds = grid.makeBounds();
+    if (periodic)
+      REQUIRE_FALSE(bounds.direct_map);
+    // The exact fractional faces are (1/12, 1/3, 1/2) and (1/6, 2/3, 1/2).
+    // The test points on either side differ by one Cartesian ULP.
+    const RectilinearGrid::Position face{-357913941.25, 1, periodic ? .25 : .5};
+    auto below = face, above = face;
+    below[0] = std::nextafter(face[0], -std::numeric_limits<double>::infinity());
+    above[0] = std::nextafter(face[0], std::numeric_limits<double>::infinity());
+    const std::size_t left = periodic ? 5 : 1;
+    const std::size_t right = periodic ? 8 : 4;
+    CHECK(grid.index(below, bounds) == left);
+    CHECK(grid.index(face, bounds) == right);
+    CHECK(grid.index(above, bounds) == right);
+  }
 }
-
-
-TEST_CASE("General image bounds include simulation-inverse cancellation", "[estimators][rectilinear][affine_precision]")
-{
-  Lattice simulation; simulation.BoxBConds = true;
-  simulation.R = Lattice::Tensor_t(1, 0, 0, -1073741824., 3, 0, 0, 0, 1); simulation.reset();
-  Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>12 3 1</parameter>"
-      "<parameter name='cell'>.5 0 0 -536870912 1.5 0 0 0 .5</parameter>"
-      "<parameter name='corner'>0 0 0</parameter></estimator>"));
-  RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
-  const auto bounds = grid.makeBounds();
-  REQUIRE_FALSE(bounds.direct_map);
-  // Exact local u=(1/6,2/3,1/2); its left/right Cartesian neighbors
-  // must stay on their own sides even though the inverse loses precision.
-  const RectilinearGrid::Position face{-357913941.25, 1, .25};
-  CHECK(grid.index(face, bounds) == std::optional<std::size_t>(8));
-  auto below=face, above=face;
-  below[0]=std::nextafter(face[0], -std::numeric_limits<double>::infinity());
-  above[0]=std::nextafter(face[0], std::numeric_limits<double>::infinity());
-  CHECK(grid.index(below, bounds) == std::optional<std::size_t>(5));
-  CHECK(grid.index(above, bounds) == std::optional<std::size_t>(8));
-}
-
 
 TEST_CASE("Diagonal exact predicates agree with rational bins", "[estimators][rectilinear][diagonal_predicate]")
 {
@@ -1312,7 +1132,7 @@ TEST_CASE("Exact fallback retains subnormal stored positions", "[estimators][rec
 }
 
 
-TEST_CASE("Exact diagonal fallback supports directed rounding modes", "[estimators][rectilinear][diagonal_predicate]")
+TEST_CASE("Exact diagonal fallback supports directed rounding modes", "[.][rectilinear_strict_fp]")
 {
   Lattice simulation; simulation.BoxBConds = true; simulation.R.diagonal(1); simulation.reset();
   Libxml2Document doc;

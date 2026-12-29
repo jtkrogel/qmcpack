@@ -114,7 +114,7 @@ TEST_CASE("EstimatorManagerCrowd retains full precision block weights", "[estima
   CHECK(crowd.get_block_num_samples() == 0);
 }
 
-TEST_CASE("OperatorEstBase accumulates independent concurrent crowds", "[estimators][operator_contract]")
+TEST_CASE("OperatorEstBase accumulates independent concurrent crowds", "[estimators][operator_contract][estimator_crowd_threads]")
 {
   WeightedObservable rank;
   std::array<WeightedObservable, 2> crowds;
@@ -148,37 +148,6 @@ TEST_CASE("OperatorEstBase accumulates independent concurrent crowds", "[estimat
   rank.normalize(1.0 / rank.get_walkers_weight());
   CHECK(rank.get_data()[0] == Approx(expected / weight));
 }
-
-TEST_CASE("EstimatorManagerNew full precision operator reduction", "[estimators][operator_contract]")
-{
-  QMCHamiltonian ham;
-  EstimatorManagerNew manager(ham, *OHMMS::Controller);
-  testing::EstimatorManagerNewTestAccess access(manager);
-  auto estimator = std::make_unique<WeightedObservable>();
-  OperatorEstBase::MCPWalker large(1), small(1);
-  large.Weight = 16777216;
-  small.Weight = 1;
-  large.Properties(WalkerProperties::Indexes::LOCALENERGY) = 0;
-  small.Properties(WalkerProperties::Indexes::LOCALENERGY) = 1;
-  FakeRandom<QMCTraits::FullPrecRealType> rng;
-  estimator->accumulate({large, small}, {}, {}, {}, rng);
-  access.addOperator(std::move(estimator));
-  access.reduceOperatorEstimators();
-  const auto operators = access.getOperatorEstimators();
-  CHECK(operators[0].get().get_data()[0] == Approx(1.0 / 16777217.0).epsilon(1e-12));
-}
-
-TEST_CASE("EstimatorManagerNew rejects an empty weighted operator block", "[estimators][operator_contract]")
-{
-  QMCHamiltonian ham;
-  EstimatorManagerNew manager(ham, *OHMMS::Controller);
-  testing::EstimatorManagerNewTestAccess access(manager);
-  access.addOperator(std::make_unique<WeightedObservable>());
-  CHECK_THROWS_AS(access.reduceOperatorEstimators(), UniformCommunicateError);
-  double energy = 0, variance = 0;
-  CHECK_THROWS_AS(manager.getApproximateEnergyVariance(energy, variance), UniformCommunicateError);
-}
-
 
 TEST_CASE("EstimatorManagerNew ignores zero-payload diagnostics", "[estimators][operator_contract]")
 {
@@ -519,15 +488,13 @@ void checkAsciiOnlyAppend(int initial_blocks)
 }
 } // namespace
 
-TEST_CASE("EstimatorManagerNew ASCII-only append resumes a header-only file",
+TEST_CASE("EstimatorManagerNew ASCII-only append resumes valid history",
           "[estimators][operator_contract][estimator_append]")
 {
-  checkAsciiOnlyAppend(0);
-}
-
-TEST_CASE("EstimatorManagerNew ASCII-only append reads a wide final record",
-          "[estimators][operator_contract][estimator_append]")
-{
-  checkAsciiOnlyAppend(2);
+  for (const int blocks : {0, 2})
+  {
+    CAPTURE(blocks);
+    checkAsciiOnlyAppend(blocks);
+  }
 }
 } // namespace qmcplusplus

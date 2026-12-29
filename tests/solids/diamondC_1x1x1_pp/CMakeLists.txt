@@ -1972,13 +1972,11 @@ qmc_run_and_check(
   INPUT_FILE det_qmc_vmcbatch_edens_cell.in.xml)
 
 if(add_estimator_tests)
-  foreach(instance IN ITEMS EDcell EDcoarse)
-    add_test_check_script(
-      ${diamond_batched_energy_test}-r1-t1
-      check_stats.py
-      CHECK_SUFFIX ${instance}
-      CHECK_ARGS -s 0 -q energydensity,${instance} -p det_qmc_vmcbatch_edens_cell --conservation)
-  endforeach()
+  add_test_check_script(
+    ${diamond_batched_energy_test}-r1-t1
+    check_stats.py
+    CHECK_SUFFIX conservation
+    CHECK_ARGS -s 0 -q energydensity,EDcell,EDcoarse -p det_qmc_vmcbatch_edens_cell --conservation)
 endif()
 
 get_property(CURRENT_TESTS DIRECTORY PROPERTY TESTS)

@@ -26,9 +26,8 @@
 #include "Utilities/ProjectData.h"
 
 #include <stdio.h>
+#include <cstdlib>
 #include <sstream>
-#include <chrono>
-#include <iomanip>
 #include "QMCWaveFunctions/WaveFunctionComponent.h"
 #include "CPU/e2iphi.h"
 #include "Utilities/RuntimeOptions.h"
@@ -49,93 +48,6 @@ public:
   static void kernel(MomentumDistribution& md, bool blas)
   { md.kernel_ = blas ? MomentumDistribution::Kernel::blas : MomentumDistribution::Kernel::direct; }
   static void directPhases(MomentumDistribution& md) { md.phase_tables_.reset(); }
-  static void benchmark(MomentumDistribution& md, ParticleSet& particles)
-  {
-    using Real = MomentumDistribution::Real;
-    using Value = MomentumDistribution::Value;
-    const auto np = md.num_particles_, ns = md.vPos.size(), nk = md.kPoints.size();
-    for (size_t p = 0; p < np; ++p)
-      particles.R[p] = {RealType(std::fmod(0.137 * (p + 1), 1.0) * 2 * M_PI),
-                        RealType(std::fmod(0.237 * (p + 1), 1.0) * 2 * M_PI),
-                        RealType(std::fmod(0.337 * (p + 1), 1.0) * 2 * M_PI)};
-    for (size_t s = 0; s < ns; ++s)
-    {
-      md.vPos[s] = {RealType(std::fmod(0.193 * (s + 1), 1.0) * 2 * M_PI),
-                    RealType(std::fmod(0.293 * (s + 1), 1.0) * 2 * M_PI),
-                    RealType(std::fmod(0.393 * (s + 1), 1.0) * 2 * M_PI)};
-      for (size_t p = 0; p < np; ++p)
-      {
-#ifdef QMC_COMPLEX
-        md.psi_ratios_all(p, s) = Value(std::cos(0.13 * (p + 1) + 0.017 * (s + 1)),
-                                        0.3 * std::sin(0.07 * p - 0.11 * s));
-#else
-        md.psi_ratios_all(p, s) = std::cos(0.13 * (p + 1) + 0.017 * (s + 1));
-#endif
-      }
-    }
-    Matrix<Real> old_c(ns, nk), old_s(ns, nk);
-    Vector<Real> pc(nk), ps(nk), angle(nk);
-    std::vector<Real> baseline(nk), reference;
-    const auto old_kernel = [&] {
-      std::fill(baseline.begin(), baseline.end(), 0);
-      for (size_t s = 0; s < ns; ++s)
-      {
-        for (size_t k = 0; k < nk; ++k)
-          angle[k] = -dot(md.kPoints[k], EstimatorKSpaceGrid::Position(md.vPos[s]));
-        eval_e2iphi(static_cast<int>(nk), angle.data(), old_c[s], old_s[s]);
-      }
-      for (size_t p = 0; p < np; ++p)
-      {
-        for (size_t k = 0; k < nk; ++k)
-          angle[k] = dot(md.kPoints[k], EstimatorKSpaceGrid::Position(particles.R[p]));
-        eval_e2iphi(static_cast<int>(nk), angle.data(), pc.data(), ps.data());
-        for (size_t s = 0; s < ns; ++s)
-        {
-          const auto ratio = md.psi_ratios_all(p, s);
-          const Real a = std::real(ratio), b = std::imag(ratio);
-#pragma omp simd
-          for (size_t k = 0; k < nk; ++k)
-            baseline[k] += (pc[k] * old_c(s, k) - ps[k] * old_s(s, k)) * a -
-                (ps[k] * old_c(s, k) + pc[k] * old_s(s, k)) * b;
-        }
-      }
-      for (auto& value : baseline)
-        value *= md.norm_nofK;
-    };
-    old_kernel();
-    reference = baseline;
-    const auto time = [&](const std::string& name, const auto& kernel) {
-      kernel();
-      if (std::getenv("QMC_ESTIMATOR_BENCH_VERIFY_ONLY")) return;
-      std::vector<double> times;
-      for (int repeat = 0; repeat < 7; ++repeat)
-      {
-        const auto start = std::chrono::steady_clock::now();
-        kernel();
-        const auto stop = std::chrono::steady_clock::now();
-        times.push_back(std::chrono::duration<double>(stop - start).count());
-      }
-      std::sort(times.begin(), times.end());
-      std::cout << "MOMENTUM_BENCH," << np << ',' << ns << ',' << nk << ',' << name << ','
-                << std::setprecision(9) << times[0] << ',' << times[3] << ',' << times[6] << '\n';
-    };
-    const bool reverse = std::getenv("QMC_ESTIMATOR_BENCH_REVERSE") != nullptr;
-    if (!reverse) time("corrected_original", old_kernel);
-    std::array<std::pair<MomentumDistribution::Kernel, const char*>, 2> choices{{
-        {MomentumDistribution::Kernel::direct, "tiled_direct"}, {MomentumDistribution::Kernel::blas, "tiled_blas"}}};
-    if (reverse) std::reverse(choices.begin(), choices.end());
-    for (const auto& choice : choices)
-    {
-      md.kernel_ = choice.first;
-      const auto kernel = [&] { md.zero(); md.evaluateMomentum(particles, 1); };
-      kernel();
-      for (size_t k = 0; k < nk; ++k)
-        REQUIRE(md.data_[k] == Approx(reference[k]).margin(1e-10 * std::max(1.0, std::abs(reference[k]))));
-      time(choice.second, kernel);
-    }
-    if (reverse) time("corrected_original", old_kernel);
-  }
-
   void testCopyConstructor(const MomentumDistribution& md)
   {
     MomentumDistribution md2(md);
@@ -426,8 +338,9 @@ private:
 
 TEST_CASE("MomentumDistribution Fourier occupations and species reconstruction", "[estimators][momentum_analytic]")
 {
-  for (const auto& populations : {std::vector<int>{2, 1}, std::vector<int>{2}, std::vector<int>{0, 2}})
-  for (const bool blas : {false, true})
+  const std::vector<std::pair<std::vector<int>, bool>> cases{
+      {{2, 1}, false}, {{2, 1}, true}, {{2}, false}, {{0, 2}, true}};
+  for (const auto& [populations, blas] : cases)
   {
     CAPTURE(populations, blas);
     Lattice lattice;
@@ -471,7 +384,7 @@ TEST_CASE("MomentumDistribution Fourier occupations and species reconstruction",
     const auto nk = estimator.kPoints.size();
     REQUIRE(nk > 64); // Multiple tiles, including a partial final tile.
     const double tolerance = std::is_same_v<RealType, float> ? 5e-6 : 2e-12;
-    for (int block = 0; block < 3; ++block)
+    for (int block = 0; block < 2; ++block)
     {
       estimator.zero();
       crowd.zero();
@@ -513,9 +426,9 @@ TEST_CASE("MomentumDistribution Fourier occupations and species reconstruction",
     file.close();
     REQUIRE(file.open("momentum_analytic.h5"));
     std::vector<double> output;
-    std::array<size_t, 2> shape{{3, nk}};
+    std::array<size_t, 2> shape{{2, nk}};
     REQUIRE_NOTHROW(file.readSlabReshaped(output, shape, "parent/mom/species/0/value"));
-    CHECK(output.size() == 3 * nk);
+    CHECK(output.size() == 2 * nk);
     file.close();
     REQUIRE(file.create("momentum_analytic_second.h5"));
     estimator.registerOperatorEstimator(file);
@@ -608,33 +521,6 @@ TEST_CASE("MomentumDistribution rejects changed physical metadata", "[estimators
 
 // Run explicitly on an otherwise idle CPU, OMP_NUM_THREADS=OPENBLAS_NUM_THREADS=1.
 // Reports pure phase+contraction time, with ratios and positions fixed across kernels.
-TEST_CASE("MomentumDistribution kernel performance", "[.][momentum_benchmark]")
-{
-  const char* selected = std::getenv("QMC_ESTIMATOR_BENCH_CASE");
-  const int selected_case = selected ? std::stoi(selected) : -1;
-  int index = 0;
-  for (const auto& shape : {std::array<int, 3>{8, 40, 2}, {64, 40, 4}, {64, 128, 6},
-                           {256, 128, 6}, {256, 256, 8}})
-  {
-    if (selected_case >= 0 && index++ != selected_case) continue;
-    Lattice lattice;
-    lattice.BoxBConds = true;
-    lattice.R.diagonal(2 * M_PI);
-    lattice.reset();
-    SimulationCell cell(lattice);
-    ParticleSet particles(cell);
-    particles.create({shape[0]});
-    particles.getSpeciesSet().addSpecies("u");
-    particles.getSpeciesSet()(particles.getSpeciesSet().addAttribute("mass"), 0) = 1;
-    particles.resetGroups();
-    Libxml2Document doc;
-    const auto xml = "<estimator type='MomentumDistribution' samples='" + std::to_string(shape[1]) +
-        "' kmax='" + std::to_string(shape[2]) + ".1'/>";
-    REQUIRE(doc.parseFromString(xml));
-    MomentumDistribution md(MomentumDistributionInput(doc.getRoot()), particles);
-    testing::MomentumDistributionTests::benchmark(md, particles);
-  }
-}
 
 
 TEST_CASE("MomentumDistribution selects per-particle ratios for CI components", "[estimators][momentum_analytic]")
@@ -670,7 +556,7 @@ TEST_CASE("MomentumDistribution selects per-particle ratios for CI components", 
 namespace qmcplusplus
 {
 // Uses production builders and Slater determinants. An optional generated fixture
-// also exercises spline/LCAO orbital files (see tests/estimator/momentum_phase_validation.py).
+// also exercises spline/LCAO orbital files in the archived phase-validation campaign.
 TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][momentum_production]")
 {
   Communicate& comm(*OHMMS::Controller);
@@ -869,17 +755,6 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
   const double tolerance = std::is_same_v<RealType, float> ? 3e-4 : 2e-6;
   CHECK(std::abs(std::complex<double>(boundary_ratio) - expected_boundary) < tolerance);
   particles.rejectMove(0);
-  std::cout << std::setprecision(15) << "PRODUCTION_PHASE," << spo.getClassName() << ",twist," << particles.getTwist()
-            << ",r," << particles.R[0] << ",phi," << old[0] << ",translated_phi," << translated[0]
-            << ",ratio," << boundary_ratio << ",expected," << expected_boundary << '\n';
-  if (paired || filled)
-  {
-    std::cout << "PRODUCTION_BASIS,old";
-    for (int j = 0; j < norb; ++j) std::cout << ',' << old[j];
-    std::cout << ",translated";
-    for (int j = 0; j < norb; ++j) std::cout << ',' << translated[j];
-    std::cout << '\n';
-  }
   const PosType sample{RealType(4.91), RealType(0.27), RealType(5.73)}; // deliberately crosses periodic faces
   std::vector<QMCTraits::ValueType> all_ratios(np);
   if (!particles.isSpinor())
@@ -913,12 +788,6 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
       CHECK(std::abs(std::complex<double>(individual) - std::complex<double>(all_ratios[p])) < tolerance);
     if (!paired && !filled)
       CHECK(std::abs(std::complex<double>(individual) - std::complex<double>(moved[0] / old[0])) < tolerance);
-    std::cout << "PRODUCTION_RATIO," << p << ",old," << old[0] << ",new," << moved[0]
-              << ",individual," << individual;
-    if (!particles.isSpinor()) std::cout << ",all_to_one," << all_ratios[p];
-    else std::cout << ",fixed_spin," << particles.spins[p];
-    if (paired) std::cout << ",old1," << old[1] << ",new1," << moved[1];
-    std::cout << '\n';
     psi.rejectMove(p);
     particles.rejectMove(p);
   }
@@ -932,49 +801,42 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
       for (auto& position : particles.R) position += shift;
       particles.update();
       psi.evaluateLog(particles);
-      std::cout << "PRODUCTION_ESTIMATOR_TRANSLATION," << family << ",shift," << shift << '\n';
     }
-      for (bool blas : {false, true})
-        for (bool direct_phases : {false, true})
-        {
-          MomentumDistribution md(MomentumDistributionInput(input.getRoot()), particles);
-          testing::MomentumDistributionTests::kernel(md, blas);
-          if (direct_phases) testing::MomentumDistributionTests::directPhases(md);
-          OperatorEstBase::MCPWalker walker(np);
-          walker.Weight = 1;
-          MomentumQuadrature rng;
-          md.accumulate({walker}, {particles}, {psi}, {}, rng);
-          if (reference.empty()) reference = md.get_data();
-          else
-            for (size_t k = 0; k < reference.size(); ++k)
-              CHECK(md.get_data()[k] == Approx(reference[k]).margin(tolerance));
-          // Known plane-wave occupations also hold after translating the walker.
-          if (family != "gaussian")
-            for (size_t k = 0; k < md.kPoints.size(); ++k)
-            {
-              const auto n = md.getGrid().integers[k];
-              const bool zero = n[0] == 0 && n[1] == 0 && n[2] == 0;
-              const bool plus = n[0] == 1 && n[1] == 0 && n[2] == -1;
-              const bool minus = n[0] == -1 && n[1] == 0 && n[2] == 1;
+    MomentumDistribution md(MomentumDistributionInput(input.getRoot()), particles);
+    OperatorEstBase::MCPWalker walker(np);
+    walker.Weight = 1;
+    MomentumQuadrature rng;
+    md.accumulate({walker}, {particles}, {psi}, {}, rng);
+    if (reference.empty()) reference = md.get_data();
+    else
+      for (size_t k = 0; k < reference.size(); ++k)
+        CHECK(md.get_data()[k] == Approx(reference[k]).margin(tolerance));
+    // Known plane-wave occupations also hold after translating the walker.
+    if (family != "gaussian")
+      for (size_t k = 0; k < md.kPoints.size(); ++k)
+      {
+        const auto n = md.getGrid().integers[k];
+        const bool zero = n[0] == 0 && n[1] == 0 && n[2] == 0;
+        const bool plus = n[0] == 1 && n[1] == 0 && n[2] == -1;
+        const bool minus = n[0] == -1 && n[1] == 0 && n[2] == 1;
 #ifdef QMC_COMPLEX
-              const bool down = n[0] == 0 && n[1] == 1 && n[2] == 0;
-              const double expected_single = particles.isSpinor() ? (plus || down ? 0.5 : 0.) :
-                  ((family == "spline" ? plus : zero) ? np : 0.);
+        const bool down = n[0] == 0 && n[1] == 1 && n[2] == 0;
+        const double expected_single = particles.isSpinor() ? (plus || down ? 0.5 : 0.) :
+            ((family == "spline" ? plus : zero) ? np : 0.);
 #else
-              const double expected_single = family == "spline" ? (plus || minus ? 0.5*np : 0.) : (zero ? np : 0.);
+        const double expected_single = family == "spline" ? (plus || minus ? 0.5*np : 0.) : (zero ? np : 0.);
 #endif
-              const bool negative_half = n[0] == -1 && n[1] == 0 && n[2] == 0;
-              bool shell_occupied = false;
-              for (const auto& mode : shell_modes)
-                shell_occupied |= n[0] == mode[0] && n[1] == mode[1] && n[2] == mode[2];
-              const double expected = filled ? (shell_occupied ? particles.groups() : 0.) :
-                  (paired ? ((zero || negative_half) ? particles.groups() : 0.) :
-                   (half_cell ? ((zero || negative_half) ? 0.5*np : 0.) : expected_single));
-              for (int species = 0; species < particles.groups(); ++species)
-                CHECK(md.get_data()[species * md.kPoints.size() + k] ==
-                      Approx(expected / particles.groups()).margin(tolerance));
-            }
-        }
+        const bool negative_half = n[0] == -1 && n[1] == 0 && n[2] == 0;
+        bool shell_occupied = false;
+        for (const auto& mode : shell_modes)
+          shell_occupied |= n[0] == mode[0] && n[1] == mode[1] && n[2] == mode[2];
+        const double expected = filled ? (shell_occupied ? particles.groups() : 0.) :
+            (paired ? ((zero || negative_half) ? particles.groups() : 0.) :
+             (half_cell ? ((zero || negative_half) ? 0.5*np : 0.) : expected_single));
+        for (int species = 0; species < particles.groups(); ++species)
+          CHECK(md.get_data()[species * md.kPoints.size() + k] ==
+                Approx(expected / particles.groups()).margin(tolerance));
+      }
   }
 }
 

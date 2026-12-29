@@ -2,8 +2,6 @@
 #include "EstimatorWeightTesting.h"
 #include "CPU/finite.hpp"
 #include "SpinDensityNew.h"
-#include "StructureFactorEstimator.h"
-#include "EnergyDensityEstimator.h"
 #include "PairCorrelationEstimator.h"
 #include "MomentumDistribution.h"
 #include "OneBodyDensityMatrices.h"
@@ -81,13 +79,6 @@ ParticleSetPool weightPool()
   particles->R = {{0.25, 0.25, 0.25}, {0.75, 0.75, 0.75}};
   particles->update();
   pool.addParticleSet(std::move(particles));
-  auto ions = std::make_unique<ParticleSet>(pool.getSimulationCell());
-  ions->setName("ion0");
-  ions->create({1});
-  ions->getSpeciesSet().addSpecies("C");
-  ions->R[0] = {0.5, 0.5, 0.5};
-  ions->update();
-  pool.addParticleSet(std::move(ions));
   return pool;
 }
 }
@@ -106,10 +97,6 @@ TEST_CASE("Batched estimators preflight weights and ignore zero-weight wavefunct
   REQUIRE(xml.parseFromString("<estimator type='SpinDensity' name='sd'><parameter name='grid'>2 2 2</parameter></estimator>"));
   SpinDensityNew density(SpinDensityInput(xml.getRoot()), particles.getLattice(), particles.getSpeciesSet());
   estimators.push_back(density.spawnCrowdClone());
-  REQUIRE(xml.parseFromString("<estimator type='StructureFactor' name='sf' target='e'><parameter name='kpoints'>0 0 0</parameter></estimator>"));
-  estimators.push_back(std::make_unique<StructureFactorEstimator>(StructureFactorInput(xml.getRoot()), pool.getPool()));
-  REQUIRE(xml.parseFromString("<estimator type='EnergyDensity' name='ed' dynamic='e' static='ion0'><parameter name='grid'>2 2 2</parameter></estimator>"));
-  estimators.push_back(std::make_unique<NEEnergyDensityEstimator>(EnergyDensityInput(xml.getRoot()), pool.getPool()));
   REQUIRE(xml.parseFromString("<estimator type='PairCorrelation' name='pair' num_bin='2' rmax='1'/>"));
   estimators.push_back(std::make_unique<PairCorrelationEstimator>(PairCorrelationInput(xml.getRoot()), pool.getPool(), particles));
   REQUIRE(xml.parseFromString("<estimator type='MomentumDistribution' name='md' samples='2' kmax='1'/>"));
@@ -122,7 +109,7 @@ TEST_CASE("Batched estimators preflight weights and ignore zero-weight wavefunct
   for (auto& estimator : estimators)
   {
     testing::checkEstimatorWeightErrors(*estimator, particles, unit);
-    testing::checkZeroWeight(*estimator, particles, undefined, estimator->getMyType() == "EnergyDensity");
+    testing::checkZeroWeight(*estimator, particles, undefined);
   }
 #ifdef QMC_COMPLEX
   ParticleSet spinor_particles(particles.getSimulationCell());

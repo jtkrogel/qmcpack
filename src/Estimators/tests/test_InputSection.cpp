@@ -18,17 +18,20 @@
 #include "Utilities/string_utils.h"
 #include "Utilities/ModernStringUtils.hpp"
 #include "EstimatorInput.h"
+#include "EstimatorInputDelegates.h"
 #include "StructureFactorInput.h"
 #include "EnergyDensityInput.h"
 #include "MomentumDistributionInput.h"
 #include "MagnetizationDensityInput.h"
 #include "OneBodyDensityMatricesInput.h"
+#include "SelfHealingOverlapInput.h"
+#include "PairCorrelationInput.h"
+#include "hdf/hdf_archive.h"
 
 #include <stdio.h>
 #include <sstream>
 #include <map>
-#include <filesystem>
-#include <cstdlib>
+#include "SpinDensityInput.h"
 
 namespace qmcplusplus
 {
@@ -675,143 +678,6 @@ TEST_CASE("InputSection::Delegate", "[estimators]")
 }
 
 
-// Export fixtures with the Nexus test_batched_estimator_inputs.py suite, then
-// explicitly run this hidden cross-language schema test with the same directory.
-TEST_CASE("Nexus native estimator XML is accepted by C++ inputs", "[.][native_input_roundtrip]")
-{
-  const char* directory = std::getenv("QMCPACK_ESTIMATOR_XML_CASES");
-  REQUIRE(directory != nullptr);
-  for (const auto& label : {"structure", "energy_top", "momentum", "magnetization", "rdm_shared", "rdm_species"})
-  {
-    const auto path = std::filesystem::path(directory) / (std::string(label) + ".xml");
-    CAPTURE(path);
-    Libxml2Document doc;
-    REQUIRE(doc.parse(path.string()));
-    const auto node = doc.getRoot();
-    if (std::string(label) == "structure")
-    {
-      StructureFactorInput input(node);
-      REQUIRE(input.get_kpoints().size() == 3);
-      CHECK(input.get_kpoints()[0][0] == 3);
-      CHECK(input.get_kpoints()[2][2] == -2);
-    }
-    else if (std::string(label).find("energy") == 0)
-    {
-      EnergyDensityInput input(node);
-      CHECK(input.get_geometry().get_grid() == TinyVector<int, 3>{4, 3, 2});
-    }
-    else if (std::string(label) == "magnetization")
-    {
-      MagnetizationDensityInput input(node);
-      CHECK(input.get_nsamples() == 8);
-      CHECK(input.get_integrator() == MagnetizationDensityInput::Integrator::MONTECARLO);
-    }
-    else if (std::string(label) == "momentum")
-    {
-      MomentumDistributionInput input(node);
-      CHECK(input.get_samples() == 8);
-    }
-    else
-    {
-      OneBodyDensityMatricesInput input(node);
-      if (std::string(label) == "rdm_shared")
-      {
-        CHECK(input.get_basis_sets().size() == 2);
-        CHECK(input.get_warmup_samples() == 0);
-      }
-      else
-      {
-        CHECK(input.get_species_basis_sets().size() == 2);
-        CHECK(input.get_normalization_points() == 16);
-      }
-    }
-  }
-}
-} // namespace qmcplusplus
-
-#include "SelfHealingOverlapInput.h"
-#include "EstimatorInputDelegates.h"
-#include "PairCorrelationInput.h"
-#include "ValidEnergyDensityInput.h"
-#include "hdf/hdf_archive.h"
-
-namespace qmcplusplus
-{
-TEST_CASE("Effective estimator input snapshots retain defaults and presence", "[estimators][metadata]")
-{
-  if (OHMMS::Controller->rank() != 0)
-    return;
-  Libxml2Document document;
-  REQUIRE(document.parseFromString(R"(<estimator type="MomentumDistribution" name="first" samples="7"/>)"));
-  MomentumDistributionInput input(document.getRoot());
-  hdf_archive archive;
-  REQUIRE(archive.create("effective_input.h5"));
-  archive.push("first", true);
-  input.writeHDF(archive);
-  archive.pop();
-  REQUIRE(document.parseFromString(R"(<estimator type="MomentumDistribution" name="second" kmax="3"/>)"));
-  MomentumDistributionInput second(document.getRoot());
-  archive.push("second", true);
-  second.writeHDF(archive);
-  archive.pop();
-  archive.close();
-  REQUIRE(archive.open("effective_input.h5"));
-  int samples = 0;
-  bool supplied = false;
-  double cutoff = -1;
-  std::string name;
-  archive.read(samples, "first/samples");
-  archive.read(name, "first/name");
-  CHECK(samples == input.get_samples());
-  CHECK(name == input.get_name());
-  archive.read(supplied, "first/_provenance/samples");
-  CHECK(supplied);
-  archive.read(supplied, "first/_provenance/kmax");
-  CHECK_FALSE(supplied);
-  archive.read(cutoff, "first/kmax");
-  CHECK(cutoff == input.get_kmax());
-  archive.read(supplied, "second/_provenance/kmax");
-  CHECK(supplied);
-  archive.read(samples, "second/samples");
-  CHECK(samples == second.get_samples());
-}
-
-TEST_CASE("Nested estimator inputs serialize actual typed delegates", "[estimators][metadata]")
-{
-  if (OHMMS::Controller->rank() != 0)
-    return;
-  Libxml2Document document;
-  hdf_archive archive;
-  REQUIRE(archive.create("nested_effective_input.h5"));
-  int i = 0;
-  for (auto xml : testing::EnergyDensityInputs{})
-  {
-    REQUIRE(document.parseFromString(std::string(xml)));
-    EnergyDensityInput input(document.getRoot());
-    archive.push("ed" + std::to_string(i++), true);
-    REQUIRE_NOTHROW(input.writeHDF(archive));
-    archive.pop();
-  }
-  REQUIRE(document.parseFromString(R"(<estimator type="OneBodyDensityMatrices" name="rdm"><basis species="u" sposets="a b"/><basis species="d" sposets="c"/></estimator>)"));
-  OneBodyDensityMatricesInput rdm(document.getRoot());
-  archive.push("rdm", true);
-  REQUIRE_NOTHROW(rdm.writeHDF(archive));
-  archive.pop();
-  archive.close();
-  REQUIRE(archive.open("nested_effective_input.h5"));
-  TinyVector<int, 3> grid;
-  std::string reference;
-  archive.read(grid, "ed0/grid");
-  CHECK(grid == TinyVector<int, 3>{40, 20, 20});
-  archive.read(reference, "rdm/species_basis/0/species");
-  CHECK(reference == "u");
-  archive.read(reference, "rdm/integrator");
-  CHECK(reference == "uniform_grid");
-}
-}
-
-namespace qmcplusplus
-{
 TEST_CASE("All public batched estimator inputs produce typed snapshots", "[estimators][metadata]")
 {
   if (OHMMS::Controller->rank() != 0)
@@ -820,9 +686,10 @@ TEST_CASE("All public batched estimator inputs produce typed snapshots", "[estim
     R"(<estimator type="SpinDensity" name="density"><parameter name="grid">2 3 4</parameter></estimator>)",
     R"(<estimator type="MagnetizationDensity"><parameter name="grid">2 3 4</parameter></estimator>)",
     R"(<estimator type="StructureFactor" name="structure"><parameter name="kpoints">0 0 0 1 0 0</parameter></estimator>)",
-    R"(<estimator type="MomentumDistribution" name="momentum"/>)",
+    R"(<estimator type="MomentumDistribution" name="momentum" samples="7"/>)",
+    R"(<estimator type="MomentumDistribution" name="momentum_defaults" kmax="3"/>)",
     R"(<estimator type="PairCorrelation" name="pairs"/>)",
-    R"(<estimator type="OneBodyDensityMatrices"><parameter name="basis">a</parameter></estimator>)",
+    R"(<estimator type="OneBodyDensityMatrices"><basis species="u" sposets="a b"/><basis species="d" sposets="c"/></estimator>)",
     R"(<estimator type="EnergyDensity" name="energy" dynamic="e"><parameter name="grid">2 3 4</parameter></estimator>)",
     R"(<estimator type="SelfHealingOverlap" name="coefficients"/>)"};
   hdf_archive archive;
@@ -870,6 +737,21 @@ TEST_CASE("All public batched estimator inputs produce typed snapshots", "[estim
           CHECK(points.cols() == OHMMS_DIM);
           CHECK(points(1, 0) == 1);
         }
+        else if constexpr (std::is_same_v<T, MomentumDistributionInput>)
+        {
+          double cutoff = -1;
+          std::string name;
+          REQUIRE(archive.readEntry(name, "name"));
+          CHECK(name == input.get_name());
+          REQUIRE(archive.readEntry(count, "samples"));
+          CHECK(count == input.get_samples());
+          REQUIRE(archive.readEntry(cutoff, "kmax"));
+          CHECK(cutoff == input.get_kmax());
+          REQUIRE(archive.readEntry(flag, "_provenance/samples"));
+          CHECK(flag == (name == "momentum"));
+          REQUIRE(archive.readEntry(flag, "_provenance/kmax"));
+          CHECK(flag == (name == "momentum_defaults"));
+        }
         else if constexpr (std::is_same_v<T, PairCorrelationInput>)
         {
           archive.read(count, "num_bin");
@@ -885,6 +767,11 @@ TEST_CASE("All public batched estimator inputs produce typed snapshots", "[estim
         {
           archive.read(flag, "normalized");
           CHECK(flag == input.get_normalized());
+          std::string field;
+          REQUIRE(archive.readEntry(field, "species_basis/0/species"));
+          CHECK(field == "u");
+          REQUIRE(archive.readEntry(field, "integrator"));
+          CHECK(field == "uniform_grid");
         }
         else if constexpr (std::is_same_v<T, SelfHealingOverlapInput>)
         {
@@ -895,5 +782,29 @@ TEST_CASE("All public batched estimator inputs produce typed snapshots", "[estim
       }
     }, manager.get_estimator_inputs()[0]);
   }
+}
+
+template<class Input>
+void checkObsoleteSpinSelection(const std::string& geometry = "")
+{
+  for (const bool parameter : {false, true})
+  {
+    Libxml2Document doc;
+    const auto attribute = parameter ? "" : " spin_resolved='yes'";
+    const auto child = parameter ? "<parameter name='spin_resolved'>no</parameter>" : "";
+    REQUIRE(doc.parseFromString("<estimator type='" + std::string(Input::type_tag) + "'" + attribute + ">" +
+                                geometry + child + "</estimator>"));
+    CHECK_THROWS_AS(Input(doc.getRoot()), UniformCommunicateError);
+  }
+}
+
+TEST_CASE("Removed spin_resolved inputs are diagnosed", "[estimators][spin_contract]")
+{
+  const std::string geometry = "<parameter name='grid'>2 2 2</parameter>";
+  checkObsoleteSpinSelection<SpinDensityInput>(geometry);
+  checkObsoleteSpinSelection<PairCorrelationInput>();
+  checkObsoleteSpinSelection<MomentumDistributionInput>();
+  checkObsoleteSpinSelection<StructureFactorInput>();
+  checkObsoleteSpinSelection<EnergyDensityInput>(geometry);
 }
 }

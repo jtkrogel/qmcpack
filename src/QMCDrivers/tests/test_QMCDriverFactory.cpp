@@ -315,24 +315,26 @@ TEST_CASE("Batched optimization excludes 1RDM while production retains it", "[qm
       QMCDriverPools pools(project.getRuntimeOptions(), comm);
       auto* electrons = pools.particle.getWalkerSet("e");
       REQUIRE(electrons != nullptr);
-      auto psi = pools.wavefunction.getWaveFunction("psi0");
-      REQUIRE(psi);
+      if (global && local)
+      {
+        auto psi = pools.wavefunction.getWaveFunction("psi0");
+        REQUIRE(psi);
 
-      // Use a real optimizable production component so optimizer setup can
-      // complete and its actual VMC sampler can run, rather than stopping on
-      // the absence of variational parameters in the minimal Slater fixture.
-      Libxml2Document jastrow_xml;
-      REQUIRE(jastrow_xml.parseFromString(
-          "<jastrow name='lifecycle_J2' type='Two-Body' function='Bspline' gpu='no'>"
-          "<correlation speciesA='u' speciesB='u' size='4' rcut='1.0'>"
-          "<coefficients id='lifecycle_uu' type='Array' optimize='yes'>.1 .04 .01 0</coefficients></correlation>"
-          "<correlation speciesA='u' speciesB='d' size='4' rcut='1.0'>"
-          "<coefficients id='lifecycle_ud' type='Array' optimize='yes'>.2 .08 .02 0</coefficients></correlation>"
-          "</jastrow>"));
-      RadialJastrowBuilder jastrow_builder(comm, *electrons);
-      auto jastrow = jastrow_builder.buildComponent(jastrow_xml.getRoot());
-      REQUIRE(jastrow != nullptr);
-      (*psi).get().addComponent(std::move(jastrow));
+        // Use a real optimizable production component so optimizer setup can
+        // complete and the VMC sampler can take a step.
+        Libxml2Document jastrow_xml;
+        REQUIRE(jastrow_xml.parseFromString(
+            "<jastrow name='lifecycle_J2' type='Two-Body' function='Bspline' gpu='no'>"
+            "<correlation speciesA='u' speciesB='u' size='4' rcut='1.0'>"
+            "<coefficients id='lifecycle_uu' type='Array' optimize='yes'>.1 .04 .01 0</coefficients></correlation>"
+            "<correlation speciesA='u' speciesB='d' size='4' rcut='1.0'>"
+            "<coefficients id='lifecycle_ud' type='Array' optimize='yes'>.2 .08 .02 0</coefficients></correlation>"
+            "</jastrow>"));
+        RadialJastrowBuilder jastrow_builder(comm, *electrons);
+        auto jastrow = jastrow_builder.buildComponent(jastrow_xml.getRoot());
+        REQUIRE(jastrow != nullptr);
+        (*psi).get().addComponent(std::move(jastrow));
+      }
 
       const auto estimator_xml = [](const std::string& name, const std::string& basis) {
         return "<estimators><estimator type='OneBodyDensityMatrices' name='" + name +
@@ -362,6 +364,8 @@ TEST_CASE("Batched optimization excludes 1RDM while production retains it", "[qm
       REQUIRE(optimizer != nullptr);
       CHECK(QMCDriverNewTestWrapper::estimatorManager(*optimizer).getNumEstimators() == 0);
       CHECK(QMCDriverNewTestWrapper::estimatorManager(*optimizer).getNumScalarEstimators() == 0);
+      if (!global || !local)
+        continue;
       optimizer->process(opt_xml.getRoot());
       auto* sampler = WFOptDriverInputTest::sampler(*optimizer);
       REQUIRE(sampler != nullptr);

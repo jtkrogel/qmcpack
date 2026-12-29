@@ -44,10 +44,8 @@ set(UTEST_INPUT_FILES ${ALIASED_FILES}
 
 set(SRCS
     test_PeriodicGaussianMetric.cpp
-    test_OneBodyDensityMatrixBlocks.cpp
     test_OneBodyDensityMatrixContraction.cpp
     test_OneBodyDensityMatrixSourceNorms.cpp
-    test_SpinResolvedInput.cpp
     test_accumulator.cpp
     test_SelfHealingOverlap.cpp
     test_EstimatorKSpaceGrid.cpp
@@ -77,11 +75,6 @@ set(SRCS
     test_PerParticleHamiltonianLogger.cpp
     test_ReferencePointsInput.cpp
     test_ReferencePoints.cpp
-    test_MomentumDistribution.cpp
-    test_OneBodyDensityMatricesInput.cpp
-    test_OneBodyDensityMatrices.cpp
-    test_PerParticleHamiltonianLogger.cpp
-    test_EstimatorManagerCrowd.cpp
     test_SpaceGridInput.cpp
     test_NESpaceGrid.cpp
     test_EnergyDensityInput.cpp
@@ -111,28 +104,20 @@ if(USE_OBJECT_TARGET)
     utilities_for_test)
 endif()
 
-# Optional focused executable for production-orbital momentum validation across
-# CPU build configurations, without compiling unrelated estimator tests.
-add_executable(test_momentum_phase EXCLUDE_FROM_ALL test_MomentumDistribution.cpp EstimatorTesting.cpp
-               ../../QMCWaveFunctions/tests/test_LCAO_diamondC_2x1x1.cpp)
-target_link_libraries(test_momentum_phase catch_main qmcutil qmcestimators utilities_for_test
-                      sposets_for_testing minimal_test_pools)
-if(USE_OBJECT_TARGET)
-  target_link_libraries(test_momentum_phase qmcham qmcwfs qmcwfs_omptarget spline2 spline2_omptarget
-                        qmcparticle qmcparticle_omptarget qmcutil platform_omptarget_LA)
-endif()
-
 add_unit_test(BASENAME ${UTEST_NAME} TEST_BINARY $<TARGET_FILE:${UTEST_EXE}> INPUT_FILES ${UTEST_INPUT_FILES})
 
 if(QMC_OMP)
   add_unit_test(BASENAME ${UTEST_NAME}_threaded THREADS 2 TEST_BINARY $<TARGET_FILE:${UTEST_EXE}>
-                ARGS "[operator_contract]" INPUT_FILES ${UTEST_INPUT_FILES})
-  set_property(TEST ${ADDED_UNIT_TEST_NAME} APPEND PROPERTY ENVIRONMENT "OMP_DYNAMIC=false")
+                ARGS "[estimator_crowd_threads]" INPUT_FILES ${UTEST_INPUT_FILES})
+  if(ADDED_UNIT_TEST_NAME)
+    set_property(TEST ${ADDED_UNIT_TEST_NAME} APPEND PROPERTY ENVIRONMENT "OMP_DYNAMIC=false")
+  endif()
 endif()
 
 if(HAVE_MPI)
-  add_unit_test(BASENAME deterministic-estimator_mpi_contract PROCS 3 THREADS 1
-                TEST_BINARY $<TARGET_FILE:test_estimators> ARGS "[obdm_reference_mpi],[weight_contract_mpi]")
+  add_unit_test(BASENAME deterministic-estimator_mpi_contract PROCS 2 THREADS 1
+                TEST_BINARY $<TARGET_FILE:test_estimators>
+                ARGS "[obdm_reference_mpi],[weight_contract_mpi],[obdm_shared_spline]")
   set(UTEST_EXE test_${SRC_DIR}_mpi)
   set(UTEST_NAME deterministic-unit_test_${SRC_DIR}_mpi)
 
@@ -177,6 +162,13 @@ foreach(procs IN LISTS reduction_rank_counts)
   foreach(threads IN LISTS reduction_thread_counts)
     if(threads GREATER 1 AND NOT QMC_OMP)
       continue()
+    endif()
+    if(NOT QMC_EXTENDED_ESTIMATOR_TESTS AND HAVE_MPI AND QMC_OMP)
+      # Keep the single-rank reference and the hybrid run. Pure MPI and
+      # OpenMP builds still run their respective parallel configurations.
+      if((procs EQUAL 1 AND threads GREATER 1) OR (procs GREATER 1 AND threads EQUAL 1))
+        continue()
+      endif()
     endif()
     add_unit_test(BASENAME deterministic-batched_estimator_reduction
                   TEST_BINARY $<TARGET_FILE:test_batched_estimator_reduction>

@@ -2099,7 +2099,7 @@ def read_command_line():
             "--conservation",
             action="store_true",
             default=False,
-            help="Check versioned EnergyDensity particle and energy sums against runtime output.",
+            help="Check versioned EnergyDensity sums. Select multiple instances with -q energydensity,name1,name2.",
         )
         parser.add_option(
             "--reference-ion-input",
@@ -2182,26 +2182,18 @@ def read_command_line():
             options.path = "./"
         # end if
 
-        options.qlabel = None
-        if " " in options.quantity or "," in options.quantity:
-            qlist = options.quantity.strip('"').strip("'").replace(",", " ").split()
-            if len(qlist) != 2:
-                exit_fail(
-                    f"quantity can accept only one or two values\nyou provided {len(qlist)}: {qlist}"
-                )
-            # end if
-            options.quantity, options.qlabel = qlist
-        # end if
-        if options.qlabel is None:
-            options.qlabel = stat_info[options.quantity].default_label
-        # end if
+        quantities = options.quantity.strip("\"'").replace(",", " ").split()
+        if not quantities or (len(quantities) > 2 and not options.conservation):
+            exit_fail(f"expected a quantity and optional instance label, got {quantities}")
+        options.quantity, *labels = quantities
         if options.quantity == "none":
             exit_fail("must provide quantity")
-        elif options.quantity not in allowed_quantities:
+        if options.quantity not in allowed_quantities:
             exit_fail(
                 f"unrecognized quantity provided\nallowed quantities: {allowed_quantities}\nquantity provided: {options.quantity}"
             )
-        # end if
+        options.qlabels = labels or [stat_info[options.quantity].default_label]
+        options.qlabel = options.qlabels[0]
 
         if options.reference_ion_input and (options.quantity != "energydensity" or options.conservation):
             exit_fail("--reference-ion-input requires an EnergyDensity spatial comparison")
@@ -3127,7 +3119,7 @@ def check_energy_conservation(options):
     }
     for label, (actual, reference) in checks.items():
         if not len(actual) or not allclose(actual, reference, rtol=2e-7, atol=1e-8):
-            exit_fail(f"EnergyDensity {label} history disagrees with its reference")
+            exit_fail(f"EnergyDensity {label} history disagrees with its reference for {options.qlabel}")
     return "EnergyDensity conserves dynamic population, kinetic energy and potential energy"
 
 
@@ -3136,13 +3128,16 @@ if __name__ == "__main__":
     # Read and interpret command line options.
     options = read_command_line()
 
+    if options.conservation:
+        for options.qlabel in options.qlabels:
+            process_stat_file(options)
+            conservation_message = check_energy_conservation(options)
+        exit_pass(f"{conservation_message} in {', '.join(options.qlabels)}")
+
     # Compute means of desired quantities from a stat.h5 file.
     values = process_stat_file(options)
     if options.energy_conservation is not None and not options.make_reference:
-        conservation_message = check_energy_conservation(options)
-        if options.conservation:
-            exit_pass(conservation_message)
-        vlog(conservation_message)
+        vlog(check_energy_conservation(options))
 
     if options.make_reference:
         # Make reference files to create tests from.

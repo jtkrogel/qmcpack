@@ -10,7 +10,6 @@
 // File created by: Raymond Clay, rclay@sandia.gov, Sandia National Laboratories
 //////////////////////////////////////////////////////////////////////////////////////
 #include <catch2/catch_test_macros.hpp>
-#include "EstimatorBenchmark.h"
 #include "Concurrency/OpenMP.h"
 #include "Utilities/for_testing/Catch2Approx.h"
 #include "Estimators/MagnetizationDensityInput.h"
@@ -456,123 +455,6 @@ TEST_CASE("MagnetizationDensity::IntegrationTest", "[estimators]")
 
   MagnetizationDensityTests magdenstest;
   magdenstest.testData(magdensity, ref_data);
-}
-#endif
-
-#ifdef QMC_COMPLEX
-TEST_CASE("Magnetization actual spinor Slater ratios across simultaneous crowds", "[.][magnetization_wavefunction_benchmark]")
-{
-  namespace bench = testing::benchmark;
-  using Value = QMCTraits::ValueType;
-  using Complex = std::complex<double>;
-  const int threads = omp_get_max_threads(), nw = 4, samples = 65, calls = 8;
-  const std::array<int, 3> populations{{2, 16, 64}};
-  const Complex up(std::sqrt(0.7), 0), down = std::polar(std::sqrt(0.3), 0.83);
-  for (int shape = 0; shape < populations.size(); ++shape)
-  {
-    if (bench::selectedCase() >= 0 && shape != bench::selectedCase()) continue;
-    const int np = populations[shape];
-    Lattice lattice; lattice.BoxBConds = true; lattice.R.diagonal(2); lattice.reset();
-    const SimulationCell cell(lattice);
-    ParticleSet prototype(cell); prototype.setName("e"); prototype.create({np});
-    auto& species = prototype.getSpeciesSet(); species.addSpecies("spinor");
-    species(species.addAttribute("mass"), 0) = 1;
-    prototype.resetGroups(); prototype.setSpinor(true);
-    for (int p = 0; p < np; ++p) { prototype.R[p] = {0.5, 0.5, 0.5}; prototype.spins[p] = 0.3 + 0.31 * p; }
-    prototype.update();
-    Matrix<Value> up_values(np, np), down_values(np, np);
-    for (int p = 0; p < np; ++p)
-      for (int b = 0; b < np; ++b)
-      { const double a = p == b ? 1 : 0.01; up_values(p, b) = Value(up * a); down_values(p, b) = Value(down * a); }
-    auto up_spo = std::make_unique<ConstantSPOSet<Value>>("up", np, np);
-    auto down_spo = std::make_unique<ConstantSPOSet<Value>>("down", np, np);
-    up_spo->setRefVals(up_values); down_spo->setRefVals(down_values);
-    auto spinor = std::make_unique<SpinorSet>("spinor", std::move(up_spo), std::move(down_spo));
-    std::vector<std::unique_ptr<DiracDeterminantBase>> determinants;
-    determinants.push_back(std::make_unique<DiracDeterminant<>>(*spinor, 0, np));
-    std::vector<std::unique_ptr<SPOSet>> sposets; sposets.push_back(std::move(spinor));
-    RuntimeOptions options; TrialWaveFunction psi(options);
-    psi.addComponent(std::make_unique<SlaterDet>(prototype, std::move(sposets), std::move(determinants)));
-    psi.evaluateLog(prototype);
-    Libxml2Document doc;
-    REQUIRE(doc.parseFromString("<estimator type='MagnetizationDensity' name='bench'><parameter name='grid'>1 1 1</parameter>"
-        "<parameter name='integrator'>simpsons</parameter><parameter name='samples'>65</parameter></estimator>"));
-    MagnetizationDensity rank(MagnetizationDensityInput(doc.getRoot()), prototype);
-    UPtrVector<OperatorEstBase> crowds;
-    std::vector<std::vector<std::unique_ptr<ParticleSet>>> particles(threads);
-    std::vector<std::vector<std::unique_ptr<TrialWaveFunction>>> wavefunctions(threads);
-    std::vector<std::vector<std::unique_ptr<VirtualParticleSet>>> virtuals(threads);
-    std::vector<std::vector<OperatorEstBase::MCPWalker>> walkers(threads);
-    std::vector<RefVector<ParticleSet>> particle_refs(threads);
-    std::vector<RefVector<TrialWaveFunction>> wavefunction_refs(threads);
-    std::vector<RefVector<OperatorEstBase::MCPWalker>> walker_refs(threads);
-    std::vector<std::array<double, 3>> expected(threads);
-    std::vector<int> observed(threads, -1);
-    for (int t = 0; t < threads; ++t)
-    {
-      crowds.push_back(rank.spawnCrowdClone());
-      for (int w = 0; w < nw; ++w)
-      {
-        particles[t].push_back(std::make_unique<ParticleSet>(prototype));
-        auto& pset = *particles[t].back();
-        const double weight = 1 + 0.25 * w;
-        for (int p = 0; p < np; ++p)
-        {
-          const double s = pset.spins[p] += 0.05 * t + 0.03 * w;
-          const auto a = up * std::polar(1.0, s), b = down * std::polar(1.0, -s), denominator = a + b;
-          expected[t][0] += weight * std::real((up * std::polar(1.0, -s) + down * std::polar(1.0, s)) / denominator);
-          expected[t][1] += weight * std::real(Complex(0, 1) * (up * std::polar(1.0, -s) - down * std::polar(1.0, s)) / denominator);
-          expected[t][2] += weight * std::real((a - b) / denominator);
-        }
-        pset.update(); wavefunctions[t].push_back(psi.makeClone(pset)); wavefunctions[t].back()->evaluateLog(pset);
-        virtuals[t].push_back(std::make_unique<VirtualParticleSet>(pset));
-        particle_refs[t].emplace_back(pset); wavefunction_refs[t].emplace_back(*wavefunctions[t].back());
-        walkers[t].emplace_back(np); walkers[t].back().Weight = weight;
-      }
-      walker_refs[t] = makeRefVector<OperatorEstBase::MCPWalker>(walkers[t]);
-    }
-    const auto full = bench::measure([&]() { for (auto& crowd : crowds) crowd->zero(); }, [&]() {
-#pragma omp parallel num_threads(threads)
-      {
-        const int t = omp_get_thread_num(); observed[t] = t; FakeRandom<double> rng;
-#pragma omp barrier
-        crowds[t]->accumulate(walker_refs[t], particle_refs[t], wavefunction_refs[t], {}, rng);
-      }
-    }, calls);
-    const double tolerance = std::is_same_v<QMCTraits::RealType, float> ? 1e-3 : 1e-9;
-    for (int t = 0; t < threads; ++t)
-    {
-      CHECK(observed[t] == t);
-      for (int axis = 0; axis < 3; ++axis)
-        CHECK(crowds[t]->get_data()[axis] == Approx(calls * expected[t][axis]).epsilon(tolerance).margin(tolerance));
-      CHECK(crowds[t]->get_walkers_weight() == calls * 5.5);
-    }
-    // Retained VP ratio cost is a separate stage: unlike full accumulate, this
-    // deliberately excludes within-walker VP construction and Pauli arithmetic.
-    const auto ratio_stage = bench::measure([]() {}, [&]() {
-#pragma omp parallel num_threads(threads)
-      {
-        const int t = omp_get_thread_num();
-        std::vector<ParticleSet::PosType> dr(samples, ParticleSet::PosType(0));
-        std::vector<QMCTraits::RealType> ds(samples);
-        std::vector<Value> ratios(samples);
-        for (int w = 0; w < nw; ++w)
-          for (int p = 0; p < np; ++p)
-          {
-            auto& pset = *particles[t][w]; auto& vp = *virtuals[t][w];
-            for (int s = 0; s < samples; ++s) ds[s] = 2 * M_PI * s / (samples - 1) - pset.spins[p];
-            vp.makeMovesWithSpin(pset, p, dr, ds);
-            for (int s = 0; s < samples; ++s) vp.spins[s] = 2 * M_PI * s / (samples - 1);
-            wavefunctions[t][w]->evaluateRatios(vp, ratios);
-            std::atomic_signal_fence(std::memory_order_seq_cst);
-          }
-      }
-    }, calls);
-    bench::print("MAGNETIZATION_WF_BENCH", shape, "full_accumulate", full);
-    bench::print("MAGNETIZATION_WF_BENCH", shape, "retained_VP_moves_ratio", ratio_stage);
-    if (!bench::verifyOnly()) std::cout << "MAGNETIZATION_WF_SHAPE," << shape << ',' << np << ',' << nw << ',' << samples
-        << ',' << threads << ',' << np * nw * threads << ",actual_Slater_constant_spatial_SPOs\n";
-  }
 }
 #endif
 

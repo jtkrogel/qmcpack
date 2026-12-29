@@ -58,8 +58,7 @@ inline void checkEstimatorWeightErrors(OperatorEstBase& estimator, ParticleSet& 
   }
 }
 
-inline void checkZeroWeight(OperatorEstBase& estimator, ParticleSet& particles, TrialWaveFunction& undefined_state,
-                            bool count_measurement = false)
+inline void checkZeroWeight(OperatorEstBase& estimator, ParticleSet& particles, TrialWaveFunction& undefined_state)
 {
   INFO("zero estimator=" << estimator.getMyType());
   estimator.zero();
@@ -79,7 +78,7 @@ inline void checkZeroWeight(OperatorEstBase& estimator, ParticleSet& particles, 
   OperatorEstBase::Counters counters(estimator.getCounterDataSize());
   estimator.packCounters(counters);
   for (const auto count : counters)
-    CHECK(count == (count_measurement ? 1 : 0));
+    CHECK(count == 0);
 }
 } // namespace qmcplusplus::testing
 #endif

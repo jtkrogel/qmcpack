@@ -24,13 +24,7 @@ TEST_CASE("Estimator reciprocal grid has independent cutoff and zero policy", "[
   CHECK(dot(with_zero.cartesian.front(), with_zero.cartesian.front()) == 0);
   const auto plane = EstimatorKSpaceGrid::spherical(lattice, 1, {}, true, {{true, true, false}});
   CHECK(plane.integers.size() == 5);
-}
 
-TEST_CASE("Estimator momentum grid retains shifted integer zero", "[estimators][kgrid]")
-{
-  Lattice lattice;
-  lattice.R.diagonal(2 * M_PI);
-  lattice.reset();
   const auto grid = EstimatorKSpaceGrid::spherical(lattice, 0.8, {0.25, 0, 0});
   REQUIRE(grid.integers.size() == 2);
   CHECK(grid.cartesian[0][0] == Approx(0.25));

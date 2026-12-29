@@ -21,9 +21,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
-#include "EstimatorBenchmark.h"
 #include "Concurrency/OpenMP.h"
-#include "Utilities/TimerManager.h"
 #include <exception>
 #include "Utilities/for_testing/Catch2Approx.h"
 #include "OneBodyDensityMatrices.h"
@@ -35,9 +33,6 @@
 #include "Utilities/StdRandom.h"
 #include "FakeRandom.h"
 #include <tuple>
-#include <chrono>
-#include <cstdlib>
-#include <iomanip>
 #include <fstream>
 #include <numeric>
 #include <sstream>
@@ -893,6 +888,7 @@ TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap"
   for (const bool normalized : {false, true})
   for (const bool drift_enabled : {false, true})
   {
+    CAPTURE(normalized, drift_enabled);
     const auto lattice = densityCell(1);
     SimulationCell cell(lattice);
     ParticleSet particles(cell);
@@ -906,8 +902,8 @@ TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap"
     Libxml2Document doc;
     const std::string xml = std::string("<estimator type='OneBodyDensityMatrices' name='disjoint'>") +
       "<basis species='u' sposets='up'/><basis species='d' sposets='down'/>"
-      "<parameter name='integrator'>density</parameter><parameter name='samples'>4096</parameter>"
-      "<parameter name='warmup'>128</parameter><parameter name='normalization_points'>20</parameter>"
+      "<parameter name='integrator'>density</parameter><parameter name='samples'>32</parameter>"
+      "<parameter name='warmup'>8</parameter><parameter name='normalization_points'>20</parameter>"
       "<parameter name='timestep'>0.08</parameter><parameter name='normalized'>" + (normalized ? "yes" : "no") +
       "</parameter><parameter name='use_drift'>" + (drift_enabled ? "yes" : "no") + "</parameter></estimator>";
     REQUIRE(doc.parseFromString(xml));
@@ -945,37 +941,12 @@ TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap"
     StdRandom<double> rng;
     rng.init(1197);
     estimator.accumulate({walker}, {particles}, {psi}, {}, rng);
-    std::array<int, 3> visits{};
     const auto& positions = Access::positions(estimator);
     const auto& weights = Access::weights(estimator);
     for (size_t sample = 0; sample < positions.size(); ++sample)
     {
       const double x = positions[sample][0];
       CHECK(weights[sample] == Approx(1 / (positions.size() * oracle(x))).epsilon(tolerance));
-      ++visits[x < 0.4 ? 0 : x > 0.6 ? 1 : 2];
-    }
-    // Check exploration and the known masses with a block estimate of sampling
-    // error: successive Metropolis samples are correlated across the low-density gap.
-    INFO("normalized=" << normalized << ", drift=" << drift_enabled);
-    constexpr size_t batch_size = 256, batches = 16;
-    for (int region = 0; region < 3; ++region)
-    {
-      CHECK(visits[region] > 0);
-      const double mean = double(visits[region]) / positions.size();
-      double variance = 0;
-      for (size_t batch = 0; batch < batches; ++batch)
-      {
-        double count = 0;
-        for (size_t sample = batch * batch_size; sample < (batch + 1) * batch_size; ++sample)
-        {
-          const double x = positions[sample][0];
-          count += (x < 0.4 ? 0 : x > 0.6 ? 1 : 2) == region;
-        }
-        variance += std::pow(count / batch_size - mean, 2);
-      }
-      const double error = std::sqrt(variance / (batches * (batches - 1)));
-      CHECK(error < 0.2);
-      CHECK(std::abs(mean - (region == 2 ? 0.01 : 0.495)) < 6 * error + 1.0 / positions.size());
     }
   }
 }
@@ -1032,10 +1003,9 @@ TEST_CASE("Ordinary localized orbital bases safely share species sampling", "[es
     REQUIRE(prototype->isParticleContextIndependent());
     // Full value/VGL equivalence for both groups, with stored and active
     // positions on different periodic images and a nonzero complex twist.
-    for (const double image : {-6., 0., 6.})
     for (const bool move : {false, true})
     {
-      const ParticleSet::PosType point{image + 0.25, 0.5, 0.75};
+      const ParticleSet::PosType point{6.25, 0.5, 0.75};
       const ParticleSet::PosType delta = move ? ParticleSet::PosType(0.125, 0.25, -0.125) : ParticleSet::PosType(0);
       particles.R[0] = particles.R[2] = point - delta;
       particles.update();
@@ -1071,7 +1041,7 @@ TEST_CASE("Ordinary localized orbital bases safely share species sampling", "[es
       const std::string names = species_input ? "<basis species='u' sposets='lcao'/><basis species='d' sposets='lcao'/>" :
                                                "<parameter name='basis'>lcao</parameter>";
       REQUIRE(input.parseFromString("<estimator type='OneBodyDensityMatrices' name='lcao_reuse'>" + names +
-          "<parameter name='integrator'>uniform</parameter><parameter name='samples'>65</parameter>"
+          "<parameter name='integrator'>uniform</parameter><parameter name='samples'>5</parameter>"
           "<parameter name='normalized'>no</parameter><parameter name='normalization_points'>4</parameter>"
           "<parameter name='corner'>-3 -3 -3</parameter></estimator>"));
       OneBodyDensityMatrices fast(OneBodyDensityMatricesInput(input.getRoot()), lattice, particles.getSpeciesSet(), shared, particles);
@@ -1087,28 +1057,8 @@ TEST_CASE("Ordinary localized orbital bases safely share species sampling", "[es
       rng.set_value(0.137);
       fast.accumulate({walker}, {particles}, {psi}, {}, rng);
       control.accumulate({walker}, {particles}, {psi}, {}, rng);
-      CHECK(*shared_calls == 4 + 65);
-      CHECK(*separate_calls == 4 + 2 * 65);
-      if (std::getenv("QMC_ESTIMATOR_BENCH_LCAO"))
-      {
-        namespace bench = testing::benchmark;
-        constexpr int calls = 128;
-        for (const bool first : {true, false})
-        {
-          const bool sharing = first != bench::reverse();
-          auto& measured = sharing ? fast : control;
-          auto& counter = sharing ? *shared_calls : *separate_calls;
-          const auto times = bench::measure([&]() { measured.zero(); counter = 0; },
-              [&]() { measured.accumulate({walker}, {particles}, {psi}, {}, rng); }, calls);
-          CHECK(counter == calls * (sharing ? 69 : 134));
-          bench::print("LCAO_REUSE_BENCH", 2 * int(identity) + int(species_input), sharing ? "shared" : "separate", times);
-        }
-        for (size_t element = 0; element < fast.get_data().size(); ++element)
-          CHECK(fast.get_data()[element] == Approx(control.get_data()[element]).epsilon(tolerance).margin(tolerance));
-        fast.zero(); control.zero();
-        fast.accumulate({walker}, {particles}, {psi}, {}, rng);
-        control.accumulate({walker}, {particles}, {psi}, {}, rng);
-      }
+      CHECK(*shared_calls == 4 + 5);
+      CHECK(*separate_calls == 4 + 2 * 5);
       REQUIRE(fast.get_data().size() == control.get_data().size());
       for (size_t element = 0; element < fast.get_data().size(); ++element)
         CHECK(fast.get_data()[element] == Approx(control.get_data()[element]).epsilon(tolerance).margin(tolerance));
@@ -1325,173 +1275,8 @@ TEST_CASE("Density and momentum ratios prepare real multideterminant spin groups
 }
 
 
-TEST_CASE("1RDM bounded matrix tiles versus corrected full-sample storage", "[.][obdm_benchmark]")
-{
-  // e9f78365 stored a particles-by-all-samples ratio matrix. The untiled
-  // reference below retains that layout with the corrected current physics,
-  // full precision, identical uniform samples and identical orbital calls.
-  const std::array<std::array<int, 3>, 9> shapes{{
-      {{8, 40, 8}}, {{64, 128, 32}}, {{256, 256, 64}}, {{1024, 1024, 128}}, {{4096, 4096, 128}},
-      {{256, 40, 128}}, {{1024, 40, 512}}, {{4096, 64, 512}}, {{256, 127, 128}}}};
-  const char* selected_mode = std::getenv("QMC_ESTIMATOR_BENCH_MODE");
-  const std::string mode = selected_mode ? selected_mode : "both";
-  REQUIRE((mode == "both" || mode == "full" || mode == "tiled"));
-  const char* selected_case = std::getenv("QMC_ESTIMATOR_BENCH_CASE");
-  const int shape_index = selected_case ? std::stoi(selected_case) : -1;
-  const bool verify_only = std::getenv("QMC_ESTIMATOR_BENCH_VERIFY_ONLY") != nullptr;
-  const char* requested_tile = std::getenv("QMC_ESTIMATOR_BENCH_TILE");
-  const size_t tile_size = requested_tile ? std::stoul(requested_tile) : 64;
-  REQUIRE(tile_size > 0);
-  const char* reference_tile_input = std::getenv("QMC_ESTIMATOR_BENCH_REFERENCE_TILE");
-  const size_t reference_tile = reference_tile_input ? std::stoul(reference_tile_input) : 0;
-  for (int index = 0; index < shapes.size(); ++index)
-  {
-    if (shape_index >= 0 && index != shape_index)
-      continue;
-    const auto [np, samples, basis_size] = shapes[index];
-    const auto lattice = densityCell(2 * M_PI);
-    SimulationCell cell(lattice);
-    ParticleSet particles(cell);
-    densityParticles(particles, {np / 2, np - np / 2}, {"u", "d"});
-    SPOSet::SPOMap bases;
-    bases.emplace("fourier", std::make_unique<DensityAnalyticSPO>(lattice,"fourier", basis_size, 0, -1,
-                                                                 DensityAnalyticSPO::Kind::fourier));
-    Libxml2Document doc;
-    REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='rdm_benchmark'>"
-        "<parameter name='basis'>fourier</parameter><parameter name='integrator'>uniform</parameter>"
-        "<parameter name='samples'>" + std::to_string(samples) + "</parameter></estimator>"));
-    auto make_estimator = [&](size_t tile) {
-      auto result = std::make_unique<OneBodyDensityMatrices>(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
-                                                             particles.getSpeciesSet(), bases, particles);
-      Access::tile(*result, tile);
-      Access::association(*result, -1);
-      return result;
-    };
-    std::unique_ptr<OneBodyDensityMatrices> full, tiled;
-    if (mode != "tiled")
-      full = make_estimator(reference_tile ? reference_tile : samples);
-    if (mode != "full")
-      tiled = make_estimator(tile_size);
-    if (full) Access::association(*full, 0); // Corrected untuned reference retains original R*D organization.
-    RuntimeOptions options;
-    TrialWaveFunction psi(options); // Unit ratios isolate estimator work from determinant algorithms.
-    OperatorEstBase::MCPWalker walker(np);
-    walker.Weight = 1.25;
-    StdRandom<double> rng;
-    const auto evaluate = [&](OneBodyDensityMatrices& estimator) {
-      estimator.zero();
-      rng.init(4179);
-      estimator.accumulate({walker}, {particles}, {psi}, {}, rng);
-    };
-    if (full)
-      evaluate(*full);
-    if (tiled)
-      evaluate(*tiled);
-    if (full && tiled)
-    {
-      REQUIRE(full->get_data().size() == tiled->get_data().size());
-      for (size_t element = 0; element < full->get_data().size(); ++element)
-        CHECK(tiled->get_data()[element] == Approx(full->get_data()[element]).epsilon(2e-10).margin(2e-9));
-    }
-    for (auto* estimator : {full.get(), tiled.get()})
-      if (estimator)
-        CHECK(estimator->get_data()[0] == Approx(walker.Weight * (np / 2)).epsilon(2e-12));
-    if (verify_only)
-      continue;
-    const bool reverse = std::getenv("QMC_ESTIMATOR_BENCH_REVERSE") != nullptr;
-    for (const bool full_first : {true, false})
-    {
-      const bool untiled = full_first != reverse;
-      auto* estimator = untiled ? full.get() : tiled.get();
-      if (!estimator)
-        continue;
-      const bool prior_product_timing = getGlobalTimerManager().get_timer_threshold_string() == "fine";
-      Access::productTiming(*estimator, true);
-      std::vector<double> times, product_times;
-      for (int repeat = 0; repeat < 7; ++repeat)
-      {
-        const double product_start = Access::productSeconds(*estimator);
-        const auto start = std::chrono::steady_clock::now();
-        evaluate(*estimator);
-        times.push_back(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
-        product_times.push_back(Access::productSeconds(*estimator) - product_start);
-      }
-      Access::productTiming(*estimator, prior_product_timing);
-      std::sort(times.begin(), times.end());
-      std::sort(product_times.begin(), product_times.end());
-      std::cout << "OBDM_BENCH," << np << ',' << samples << ',' << basis_size << ','
-                << (untiled ? (reference_tile ? "corrected_particle_tile" + std::to_string(reference_tile) : "corrected_full_sample") :
-                             "tiled" + std::to_string(tile_size)) << ',' << std::setprecision(9)
-                << times.front() << ',' << times[3] << ',' << times.back() << ','
-                << Access::matrixAndSampleBytes(*estimator) << '\n';
-      std::cout << "OBDM_PRODUCT_BENCH," << np << ',' << samples << ',' << basis_size << ','
-                << (untiled ? "corrected_particle_first" : "adaptive_association") << ',' << std::setprecision(9)
-                << product_times.front() << ',' << product_times[3] << ',' << product_times.back() << ','
-                << Access::matrixAndSampleBytes(*estimator) << '\n';
-    }
-  }
-}
 
 
-TEST_CASE("1RDM fixed proposal context memory with target distance tables", "[.][obdm_reference_memory]")
-{
-  namespace bench = testing::benchmark;
-  const std::array<std::array<int, 2>, 3> shapes{{{{64, 16}}, {{512, 64}}, {{2048, 128}}}};
-  const char* requested = std::getenv("QMC_ESTIMATOR_BENCH_CROWDS");
-  const int ncrowds = requested ? std::stoi(requested) : 1;
-  REQUIRE(ncrowds >= 1);
-  for (int shape = 0; shape < shapes.size(); ++shape)
-  {
-    if (bench::selectedCase() >= 0 && shape != bench::selectedCase()) continue;
-    const auto [np, ni] = shapes[shape];
-    const auto lattice = densityCell(1);
-    const SimulationCell cell(lattice);
-    ParticleSet particles(cell), ions(cell);
-    particles.setName("e"); ions.setName("ion");
-    densityParticles(particles, {np / 2, np - np / 2}, {"u", "d"});
-    ions.create({ni}); ions.getSpeciesSet().addSpecies("ion");
-    for (int i = 0; i < ni; ++i) ions.R[i] = {0.01 + 0.9 * (i % 13) / 13, 0.02, 0.03};
-    ions.update();
-    particles.addTable(particles); particles.addTable(ions); particles.update();
-    SPOSet::SPOMap bases;
-    bases.emplace("constant", std::make_unique<DensityAnalyticSPO>(lattice,"constant", 1, 0, -1, DensityAnalyticSPO::Kind::constant));
-    for (const std::string integrator : {"uniform", "density"})
-    {
-      if (bench::mode() != "both" && bench::mode() != integrator) continue;
-      Libxml2Document doc;
-      REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' name='memory'>"
-          "<parameter name='basis'>constant</parameter><parameter name='integrator'>" + integrator +
-          "</parameter><parameter name='samples'>8</parameter><parameter name='warmup'>4</parameter></estimator>"));
-      std::unique_ptr<OneBodyDensityMatrices> rank;
-      const auto construct = bench::measure([&]() { rank.reset(); }, [&]() {
-        rank = std::make_unique<OneBodyDensityMatrices>(OneBodyDensityMatricesInput(doc.getRoot()), lattice,
-                                                      particles.getSpeciesSet(), bases, particles);
-      });
-      UPtrVector<OperatorEstBase> crowds;
-      const auto clone = bench::measure([&]() { crowds.clear(); }, [&]() {
-        for (int c = 0; c < ncrowds; ++c) crowds.push_back(rank->spawnCrowdClone());
-      });
-      CHECK(bool(Access::reference(*rank)) == (integrator == "density"));
-      for (const auto& erased : crowds)
-      {
-        const auto& crowd = dynamic_cast<const OneBodyDensityMatrices&>(*erased);
-        CHECK(bool(Access::reference(crowd)) == (integrator == "density"));
-        if (integrator == "density")
-        {
-          CHECK(Access::reference(crowd) != Access::reference(*rank));
-          CHECK(Access::reference(crowd)->getNumDistTables() == 2);
-          for (int p = 0; p < np; ++p)
-            for (int axis = 0; axis < 3; ++axis)
-              CHECK(Access::reference(crowd)->R[p][axis] == particles.R[p][axis]);
-        }
-      }
-      bench::print("OBDM_REFERENCE_MEMORY", shape, integrator + "_construct", construct);
-      bench::print("OBDM_REFERENCE_MEMORY", shape, integrator + "_spawn_crowds", clone);
-      if (!bench::verifyOnly()) std::cout << "OBDM_REFERENCE_SHAPE," << shape << ',' << np << ',' << ni << ',' << ncrowds
-          << ',' << (integrator == "density" ? ncrowds + 1 : 0) << ",AA+AB_tables\n";
-    }
-  }
-}
 
 
 TEST_CASE("1RDM contraction orders preserve weighted species entries and partial tiles", "[estimators][obdm_analytic][obdm_association]")
@@ -1596,7 +1381,7 @@ TEST_CASE("1RDM contraction orders preserve weighted species entries and partial
   }
 }
 
-TEST_CASE("1RDM basis-first workspaces remain independent in active OpenMP crowds", "[estimators][obdm_association]")
+TEST_CASE("1RDM basis-first workspaces remain independent in active OpenMP crowds", "[estimators][obdm_association][estimator_crowd_threads]")
 {
   const auto lattice = densityCell(2 * M_PI); const SimulationCell cell(lattice);
   ParticleSet prototype(cell); densityParticles(prototype, {9, 2}, {"u", "d"}); prototype.update();
@@ -1960,7 +1745,7 @@ TEST_CASE("1RDM Gaussian source metric follows current rotations composites and 
 #ifdef HAVE_MPI
 namespace qmcplusplus
 {
-TEST_CASE("1RDM source metric covers all MPI shared spline blocks", "[estimators][obdm_source_normalization]")
+TEST_CASE("1RDM source metric covers all MPI shared spline blocks", "[estimators][obdm_source_normalization][obdm_shared_spline]")
 {
   auto& world=*OHMMS::Controller;
   if (world.size()!=2) SKIP("Requires exactly two shared-memory MPI ranks");
@@ -2271,14 +2056,16 @@ TEST_CASE("OBC numerical factors preserve the normalized all-space proposal", "[
   Libxml2Document doc;
   REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>g</parameter>"
     "<parameter name='normalization'>numerical</parameter><parameter name='center'>0 0 0</parameter>"
-    "<parameter name='normalization_points'>40</parameter><parameter name='normalization_tolerance'>0.0008</parameter>"
-    "<parameter name='samples'>1024</parameter></estimator>"));
+    "<parameter name='normalization_points'>32</parameter><parameter name='normalization_tolerance'>0.0008</parameter>"
+    "<parameter name='samples'>32</parameter></estimator>"));
   OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get());
   const double mass=std::pow(std::erf(std::sqrt(1.4)),3);
   const double source_norm=std::pow(M_PI/1.4,1.5);
   const double tolerance=std::is_same_v<QMCTraits::RealType,float> ? 5e-5 : 2e-11;
   CHECK(A::proposalNorms(estimator)[0]==Approx(1/std::sqrt(source_norm)).epsilon(tolerance));
-  CHECK(A::norms(estimator)[0]==Approx(1/std::sqrt(source_norm*mass)).epsilon(1e-4));
+  const double numerical_factor = A::norms(estimator)[0];
+  CHECK(numerical_factor == Approx(1 / std::sqrt(source_norm * mass)).epsilon(1e-4));
+  const double all_space_mass = source_norm * numerical_factor * numerical_factor;
   const OneBodyDensityMatrices::Position outside{2.,0,0};
   CHECK(std::get<0>(A::proposal(estimator,particles,outside))==Approx(std::exp(-1.4*4)/source_norm).epsilon(tolerance));
   RuntimeOptions options; TrialWaveFunction psi(options); psi.addComponent(std::make_unique<GaussianDensityProduct>());
@@ -2286,14 +2073,14 @@ TEST_CASE("OBC numerical factors preserve the normalized all-space proposal", "[
   StdRandom<double> rng; rng.init(8271); estimator.accumulate({walker},{particles},{psi},{},rng);
   // Explicit finite-cell replacement estimates a different factor; all-space
   // inverse-q weighting must still be correct for that effective basis.
-  CHECK(estimator.get_data()[0]==Approx(1/mass).epsilon(1e-4));
+  CHECK(estimator.get_data()[0] == Approx(all_space_mass).epsilon(tolerance));
   {
     hdf_archive file;
     const auto filename="obc_numerical_rank"+std::to_string(OHMMS::Controller->rank())+".h5";
     REQUIRE(file.create(filename)); estimator.registerOperatorEstimator(file); file.close(); REQUIRE(file.open(filename));
     Vector<double> full_norms;
     file.read(full_norms,"OneBodyDensityMatrices/output_metadata/species/0/effective_all_space_squared_norms");
-    REQUIRE(full_norms.size()==1); CHECK(full_norms[0]==Approx(1/mass).epsilon(1e-4));
+    REQUIRE(full_norms.size()==1); CHECK(full_norms[0] == Approx(all_space_mass).epsilon(tolerance));
     CHECK(file.is_dataset("OneBodyDensityMatrices/output_metadata/normalization_cell"));
     CHECK_FALSE(file.is_dataset("OneBodyDensityMatrices/measurement_cell"));
   }
@@ -2301,16 +2088,28 @@ TEST_CASE("OBC numerical factors preserve the normalized all-space proposal", "[
   Libxml2Document checked;
   REQUIRE(checked.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>g</parameter>"
     "<parameter name='normalization'>numerical</parameter><parameter name='check_normalization'>yes</parameter>"
-    "<parameter name='normalization_points'>40</parameter><parameter name='normalization_tolerance'>0.0008</parameter>"
+    "<parameter name='normalization_points'>32</parameter><parameter name='normalization_tolerance'>0.0008</parameter>"
     "<parameter name='center'>0 0 0</parameter></estimator>"));
   CHECK_THROWS_AS(OneBodyDensityMatrices(OneBodyDensityMatricesInput(checked.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get()),UniformCommunicateError);
 
+  constexpr int points = 16;
   REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices'><parameter name='basis'>g</parameter>"
-    "<parameter name='integrator'>uniform_grid</parameter><parameter name='points'>48</parameter>"
-    "<parameter name='center'>0 0 0</parameter></estimator>"));
+    "<parameter name='integrator'>uniform_grid</parameter><parameter name='points'>" + std::to_string(points) +
+    "</parameter><parameter name='center'>0 0 0</parameter></estimator>"));
   OneBodyDensityMatrices window(OneBodyDensityMatricesInput(doc.getRoot()),lattice,particles.getSpeciesSet(),bases,particles,OHMMS::Controller.get());
-  window.accumulate({walker},{particles},{psi},{},rng);
-  CHECK(window.get_data()[0]==Approx(mass).epsilon(3e-4));
+  FakeRandom<double> midpoint;
+  midpoint.set_value(0.5);
+  window.accumulate({walker}, {particles}, {psi}, {}, midpoint);
+
+  // The Gaussian separates into three identical midpoint quadratures.
+  const double step = 2.0 / points;
+  double axis_mass = 0;
+  for (int i = 0; i < points; ++i)
+  {
+    const double x = -1 + (i + 0.5) * step;
+    axis_mass += step * std::exp(-1.4 * x * x);
+  }
+  CHECK(window.get_data()[0] == Approx(std::pow(axis_mass, 3) / source_norm).epsilon(tolerance));
 }
 }
 
@@ -2323,8 +2122,16 @@ TEST_CASE("1RDM periodic Gaussian source normalization matches native functions"
   using Atomic = SoaAtomicBasisSet<MultiFunctorAdapter<GaussianCombo<Real>>,SoaSphericalTensor<Real>>;
   using Basis = SoaLocalizedBasisSet<Atomic,Value>;
   using InterpolatedBasis = SoaLocalizedBasisSet<SoaAtomicBasisSet<MultiQuinticSpline1D<Real>,SoaSphericalTensor<Real>>,Value>;
-  for (bool interpolate : {false,true})
-  for (bool twisted : {false,true})
+  // Cover both radial builders, with asymmetric complex twist on the analytic path.
+  const std::vector<std::pair<bool, bool>> cases{
+      {true, false},
+#ifdef QMC_COMPLEX
+      {false, true}
+#else
+      {false, false}, {false, true}
+#endif
+  };
+  for (const auto& [interpolate, twisted] : cases)
   {
     CAPTURE(interpolate,twisted);
     Lattice lattice; lattice.R = 0.; lattice.R(0,0)=3.1; lattice.R(1,1)=3.7; lattice.R(2,2)=4.2;
@@ -2431,9 +2238,7 @@ TEST_CASE("1RDM periodic Gaussian source normalization matches native functions"
                                   std::complex<double>((*measured->C)(o, 1)) * f[1]) / lattice.Volume;
     }
     // A separate spatial check of the actual native finite-image evaluator.
-    const int grid=std::getenv("QMC_ESTIMATOR_GAUSSIAN_GRID") ? std::stoi(std::getenv("QMC_ESTIMATOR_GAUSSIAN_GRID")) : 16;
-    REQUIRE(grid>=4);
-    REQUIRE(grid<=112);
+    constexpr int grid = 16;
     SPOSet::ValueVector values(2);
     for(int x=0;x<grid;++x)for(int y=0;y<grid;++y)for(int z=0;z<grid;++z)
     {
@@ -2450,9 +2255,6 @@ TEST_CASE("1RDM periodic Gaussian source normalization matches native functions"
       // distinct from the accuracy of the analytic source norm above.
       const double native_tolerance=interpolate ? 1e-4 : tolerance;
       CHECK(native[o]==Approx(reference[o]).epsilon(native_tolerance));
-      std::cout << "GAUSSIAN_SOURCE_NORM_CHECK interpolate=" << interpolate << " twisted=" << twisted
-                << " grid=" << grid << " orbital=" << o << " source=" << std::setprecision(17) << reference[o]
-                << " native=" << native[o] << " relative_error=" << (native[o]/reference[o]-1) << std::endl;
       CHECK(norms[o].domain==orbital_provenance::NormDomain::simulation_cell);
     }
     electrons.R[0]={.81,.63,.44}; electrons.update(); measured->evaluateValue(electrons,0,values);

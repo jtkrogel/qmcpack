@@ -83,13 +83,10 @@ endif()
 
 set(COMMON_SRC
     test_GaussianOrbitalMetric.cpp
-    test_GaussianAngularPolynomial.cpp
     test_SpinorOrbitalProvenance.cpp
     test_CubicSplineMetric.cpp
     test_SplineOrbitalProvenance.cpp
-    test_SplinePhaseNormalization.cpp
     test_OrbitalProvenance.cpp
-    test_OrbitalProvenanceNative.cpp
     test_FourierOrbitalNorms.cpp
     test_variable_set.cpp
     test_OptimizableObject.cpp

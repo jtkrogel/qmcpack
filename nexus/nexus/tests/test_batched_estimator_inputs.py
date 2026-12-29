@@ -1,12 +1,11 @@
 """Native batched estimator schemas, generation and XML round trips."""
-import os
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 from ..qmcpack_input import (
+    gofr, paircorrelation, spindensity,
     QIobj, onebodydensitymatrices, density_matrix_basis, momentumdistribution,
     structurefactor, energydensity, magnetizationdensity, generate_estimators_batched,
     momentum, wavefunction, bspline_builder, sposet, make_collection,
@@ -37,19 +36,14 @@ def native_cases():
     )
 
 
-def test_native_batched_roundtrip_and_export(monkeypatch):
+def test_native_batched_roundtrip(monkeypatch):
     monkeypatch.setattr(QIobj,'permissive_write',False)
     monkeypatch.setattr(QIobj,'permissive_read',False)
-    export = os.environ.get('QMCPACK_ESTIMATOR_XML_CASES')
-    if export:
-        Path(export).mkdir(parents=True,exist_ok=True)
-    for label,est in native_cases().items():
+    for est in native_cases().values():
         text = est.write(first=True)
         again = parse(type(est),text)
         assert again.write(first=True)==text
         assert ET.fromstring(text).get('name')==est.name
-        if export:
-            (Path(export)/(label+'.xml')).write_text(text)
     sf = native_cases()['structure']
     root = ET.fromstring(sf.write())
     points = root.find("parameter[@name='kpoints']").text.split()
@@ -182,3 +176,79 @@ def test_named_bspline_builders_preserve_1rdm_trial_and_measurement_bases():
         ['trial'], ['measurement', 'measurement_down'],
     ]
     assert wf.sposet_builders.bspline.href == 'trial.h5'
+
+@pytest.mark.parametrize('estimator', [spindensity, paircorrelation, energydensity,
+                                      momentumdistribution, structurefactor])
+def test_batched_estimators_reject_removed_spin_resolution(estimator):
+    with pytest.raises(ValueError, match='spin_resolved'):
+        estimator(name='physical_observable', spin_resolved=True)
+
+
+def test_legacy_gofr_preserves_spin_resolution():
+    estimator = parse(gofr, "<estimator type='gofr' spin_resolved='no'/>")
+    assert ET.fromstring(estimator.write()).get('spin_resolved') == 'no'
+
+
+@pytest.mark.parametrize('selection', ['yes', 'no'])
+def test_density_matrix_species_sum_round_trip(selection):
+    estimator = parse(onebodydensitymatrices, "<estimator type='OneBodyDensityMatrices'>"
+                      "<parameter name='basis'>a b</parameter>"
+                      f"<parameter name='species_summed'>{selection}</parameter></estimator>")
+    assert ET.fromstring(estimator.write()).get('species_summed') == selection
+    assert parse(onebodydensitymatrices, estimator.write()).write() == estimator.write()
+    separate = [density_matrix_basis(species='u', sposets='a'), density_matrix_basis(species='d', sposets='b')]
+    if selection == 'yes':
+        with pytest.raises(ValueError, match='explicitly shared'):
+            onebodydensitymatrices(species_summed=True, species_bases=separate).write()
+    else:
+        assert ET.fromstring(onebodydensitymatrices(species_summed=False, species_bases=separate).write()).get(
+            'species_summed') == 'no'
+
+
+@pytest.mark.parametrize('mode,check', [('source', False), ('numerical', True)])
+def test_rdm_normalization_controls_round_trip(mode,check):
+    from ..xmlreader import XMLreader
+    options=dict(name='rdm',basis=['a','b'],normalization=mode,check_normalization=check,
+                 normalization_tolerance=1e-4,normalization_points=16)
+    output=onebodydensitymatrices(**options).write()
+    tree=XMLreader('',xml=output).obj
+    tree.condense()
+    assert onebodydensitymatrices(tree.estimator).write()==output
+    assert 'name="normalization"' in output
+    assert 'name="check_normalization"' in output
+
+
+
+def test_kpoint_resolved_xml_round_trip(tmp_path):
+    import xml.etree.ElementTree as ET
+    from ..qmcpack_input import QmcpackInput
+    path = tmp_path / 'kpoint.xml'
+    path.write_text("<simulation><qmcsystem><estimators>"
+                    "<estimator type='OneBodyDensityMatrices' name='rdm'>"
+                    "<parameter name='basis'>selected</parameter>"
+                    "<parameter name='kpoint_resolved'>yes</parameter>"
+                    "</estimator></estimators></qmcsystem></simulation>")
+    estimator = ET.fromstring(QmcpackInput(path).write()).find('qmcsystem/estimators/estimator')
+    assert estimator.get('kpoint_resolved') == 'yes'
+
+
+
+def test_input_round_trip_keeps_repeated_public_types(tmp_path):
+    import xml.etree.ElementTree as ET
+    from ..qmcpack_input import QmcpackInput
+    root = ET.Element('simulation')
+    estimators = ET.SubElement(ET.SubElement(root, 'qmcsystem'), 'estimators')
+    kinds = ['SpinDensity', 'MagnetizationDensity', 'StructureFactor',
+             'MomentumDistribution', 'OneBodyDensityMatrices', 'PairCorrelation',
+             'EnergyDensity', 'SelfHealingOverlap']
+    for kind in kinds:
+        for suffix in ('first', 'second'):
+            ET.SubElement(estimators, 'estimator', type=kind, name=kind + suffix)
+    path = tmp_path / 'input.xml'
+    ET.ElementTree(root).write(path)
+    parsed = QmcpackInput(path)
+    written = ET.fromstring(parsed.write())
+    actual = written.findall('qmcsystem/estimators/estimator')
+    assert len(actual) == 16
+    assert {(e.get('type'), e.get('name')) for e in actual} == {
+        (kind, kind + suffix) for kind in kinds for suffix in ('first', 'second')}
