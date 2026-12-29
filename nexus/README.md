@@ -17,11 +17,7 @@ The vast majority Linux distributions come with Python pre-installed.
 
 To check for Python, type `python3 --version` at the command line. You should see Python 3.12 or newer, for example `Python 3.12.0`. If a suitable Python version is not present on your system, you can install it by following the instructions at [python-guide.org](https://docs.python-guide.org/starting/installation/)
 
-With Python present, check for pip using `python3 -m pip --version`. Use an up-to-date pip or [install uv](https://docs.astral.sh/uv/getting-started/installation/). To update pip, run
-```bash
-> python3 -m pip install -U pip
-```
-which will upgrade your `pip` installation to the latest version.
+Choose either pip or uv below. The commands create a virtual environment for Nexus.
 
 Nexus requires NumPy 1.26 or newer, excluding 2.4.0. Package installation selects the required dependencies automatically; see [pyproject.toml](pyproject.toml) for the full requirements. For a manual installation, install the dependencies yourself.
 
@@ -30,29 +26,33 @@ Nexus requires NumPy 1.26 or newer, excluding 2.4.0. Package installation select
 Nexus can be installed directly with `pip` or `uv`.
 
 ---
-#### `pip` installation (one line)
+#### `pip` installation
 
 ```bash
-> python3 -m pip install "nexus@git+https://github.com/QMCPACK/qmcpack.git@main#subdirectory=nexus"
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install "nexus@git+https://github.com/QMCPACK/qmcpack.git@main#subdirectory=nexus"
 ```
 ---
 #### `uv` installation (with venv)
 
 ```bash
-> uv venv .venv
-> uv pip install "nexus@git+https://github.com/QMCPACK/qmcpack.git@main#subdirectory=nexus"
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install "nexus@git+https://github.com/QMCPACK/qmcpack.git@main#subdirectory=nexus"
 ```
 ---
 
 Installing via a package manager automatically installs the required dependencies. Optional dependencies add support for more features. The optional dependencies can be installed by adding `[full]` to the install command, which would look like
 ```bash
-> <python3 -m | uv> pip install "nexus[full]@git+https://github.com/QMCPACK/qmcpack.git@main#subdirectory=nexus"
+python -m pip install "nexus[full]@git+https://github.com/QMCPACK/qmcpack.git@main#subdirectory=nexus"
 ```
 
+For uv, use `uv pip install` in the same command. In a new shell, run `source .venv/bin/activate` before using Nexus.
+
 The `[full]` optional dependencies are
-- `scipy`
-- `matplotlib`
-- `h5py`
+
 - `spglib`
 - `pydot`
     - This requires GraphViz to be installed, which can be done through your Linux distribution's package manager
@@ -62,15 +62,7 @@ The `[full]` optional dependencies are
     - `cif2cell` requires `pycifrw` to function, however `pip` and `uv` will install `pycifrw` by default when you install `cif2cell`
 - `seekpath`
 
-If you would like to install these packages manually, this can be done via `pip` or `uv`:
-
-    <python3 -m | uv> pip install --user scipy
-    <python3 -m | uv> pip install --user matplotlib
-    <python3 -m | uv> pip install --user h5py
-    <python3 -m | uv> pip install --user pydot
-    <python3 -m | uv> pip install --user spglib
-    <python3 -m | uv> pip install --user cif2cell
-    <python3 -m | uv> pip install --user seekpath
+To add an individual optional package in the active environment, use, for example, `python -m pip install spglib` or `uv pip install spglib`.
 
 Please see the [Nexus User Guide](https://nexus-workflows.readthedocs.io/en/latest/index.html) for more information about installing dependencies and how they are used by Nexus.
 
@@ -90,11 +82,11 @@ After adding this line, type `source $HOME/.bashrc`.  Now check that Nexus is av
 
 The executables packaged with Nexus can be used once they are added to the PATH environment variable.  Do this by adding the following line to your .bashrc file:
 ```bash
-export PATH=/your/path/to/nexus/bin/:$PATH
+export PATH=/your/path/to/nexus/nexus/bin/:$PATH
 ```
 Both of these steps can alternately be performed by the installer packaged with Nexus. To use it, simply type the following at the command line (shown for bash):
 ```bash
-> /your/path/to/nexus/manual_install ~/.bashrc
+/your/path/to/nexus/manual_install ~/.bashrc
 ```
 Check the end of your `.bashrc` (or equivalent) to make sure the `$PATH` and `$PYTHONPATH` variables have been set properly.
 

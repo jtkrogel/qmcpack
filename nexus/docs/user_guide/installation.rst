@@ -109,19 +109,20 @@ Standard practice is to use a virtual environment. Once ``uv`` is installed, you
 
 .. code-block:: bash
 
-    uv venv .venv
+    uv venv --python 3.12 .venv
+    source .venv/bin/activate
 
 which will create a virtual environment in the current directory inside a directory called ``.venv``. If you need or have a
 preference to use a specific version of Python, see https://docs.astral.sh/uv/#python-versions .
 
-After setting up the virtual environment you can simply prepend ``uv`` to the installation command:
+With this environment active, install Nexus with:
 
 .. code-block:: bash
 
     uv pip install "nexus@git+https://github.com/QMCPACK/qmcpack.git@main#subdirectory=nexus"
 
-which will install Nexus to your current virtual environment. As described in the ``pip`` section above, this will only install the
-minimum set of dependencies. You can also install the full set of optional dependencies via:
+This installs Nexus in ``.venv``. Activate it again in each new shell with
+``source .venv/bin/activate``. To include the optional features, use:
 
 .. code-block:: bash
 
@@ -138,7 +139,7 @@ Additionally, you can optionally use ``uv`` to set the dependencies of a script 
 
 .. code-block:: bash
 
-    uv add --script <script_name>.py "nexus@git+https://github.com/QMCPACK/qmcpack.git@main#subdirectory=nexus"
+    uv add --script workflow.py "nexus@git+https://github.com/QMCPACK/qmcpack.git@main#subdirectory=nexus"
 
 This adds a piece of `Inline Script Metadata <https://packaging.python.org/en/latest/specifications/inline-script-metadata/>`__ to
 the top of your file that specifies two main things, first the Python version, and second the dependencies of the script. For Nexus
@@ -147,13 +148,13 @@ this will look something like:
 .. code-block:: python
 
     # /// script
-    # requires-python = ">=3.14"
+    # requires-python = ">=3.12"
     # dependencies = [
     #     "nexus",
     # ]
     #
     # [tool.uv.sources]
-    # nexus = { git = "https://github.com/QMCPACK/qmcpack.git", subdirectory = "nexus", rev "main" }
+    # nexus = { git = "https://github.com/QMCPACK/qmcpack.git", subdirectory = "nexus", rev = "main" }
     # ///
 
 This metadata ensures that ``uv`` can find the required dependencies for your project and will ensure that they are loaded at
@@ -217,7 +218,7 @@ If you want to use Nexus's command line tools, add them to your PATH:
 
 .. code-block:: bash
 
-    export PATH=/your_download_path/nexus/bin:$PATH
+    export PATH=/your_download_path/nexus/nexus/bin:$PATH
 
 
 Installing Python dependencies
@@ -229,33 +230,22 @@ function at a basic level. To realize the full range of functionality available,
 supercomputing environments, most of these packages will *not* be available via system modules due to their specialized nature; you
 will need to install them via ``pip``, ``uv``, or individual manual installation.
 
-You can perform a user level installation via ``pip``. If using ``uv``, prepend ``uv``.
+In an active virtual environment, a convenient way to install the dependencies
+and keep using your checkout is an editable install. From ``qmcpack/nexus``,
+choose either command:
 
 .. code-block:: bash
 
-    pip3 install --user numpy
-    pip3 install --user scipy
-    pip3 install --user matplotlib
-    pip3 install --user h5py
-    pip3 install --user pydot
-    pip3 install --user spglib
-    pip3 install --user PyCifRW
-    pip3 install --user cif2cell
-    pip3 install --user seekpath
-    pip3 install --user pytest
+    python -m pip install -e '.[full]'
+    # Or, with uv:
+    uv pip install -e '.[full]'
 
-.. note::
-    ``PyCifRW`` is a dependency of ``cif2cell``, thus if you install ``cif2cell`` you will already have ``PyCifRW`` installed as well.
+These commands read the required versions from ``pyproject.toml``.
+``cif2cell`` also installs its ``PyCifRW`` dependency automatically.
 
-While Nexus does not have strict version requirements, most recent dependency versions that have been tested and are known to work
-can be found at ``qmcpack/nexus/pyproject.toml``. These specific library versions can be installed using the following command:
-
-.. code-block:: bash
-
-    pip3 install --user -r pyproject.toml
-
-.. note::
-    Additionally, for users of ``uv``, the project's ``uv.lock`` file can be used to install the exact versions of dependencies that Nexus is tested with using the command ``uv sync --all-extras --locked``.
+For an environment using the exact versions in ``uv.lock``, run
+``uv sync --all-extras --locked`` from ``qmcpack/nexus``. This creates or updates
+the project's ``.venv``; activate that environment before using its commands.
 
 If you are making a system-wide installation, on a Linux-based system, such as Ubuntu or Fedora, installation of these Python
 modules can be accomplished using the distribution's package manager (e.g. ``apt`` for Debian-based systems like Ubuntu). For
@@ -312,7 +302,15 @@ Testing your Nexus installation
 Nexus's testing suite requires ``pytest >= 9.0.2``.
 We make optional use of the ``pytest-cov`` and ``pytest-order`` plugins. They will not cause test failure if they are not installed.
 
-If you have installed Nexus through ``pip`` or ``uv``, you can run the Nexus testing suite through the ``nxs-test`` command line script, which will automatically run the tests for the version of Nexus installed in your Python environment.
+For a ``pip`` or ``uv`` installation, activate its environment and check the
+installed version with:
+
+.. code-block:: bash
+
+    nxs-test -m "not real_run"
+
+This excludes the optional tests that require simulation executables. Install
+``nexus[full]`` to exercise the optional features as well.
 
 If you have cloned ``qmcpack`` and are using the version of Nexus that comes with it, or if you are working on developing Nexus, you can enter the ``nexus`` directory and simply invoke the ``pytest`` command:
 
@@ -535,7 +533,7 @@ This wheel file is then usable as an installation source, which you can access v
 
 .. code-block:: bash
 
-    uv pip install qmcpack/nexus/dist/nexus-2.2.0-py3-none-any.whl
+    uv pip install dist/nexus-*.whl
 
 This will install Nexus into your virtual environment and make all of its libraries and executables available to you while you are in that virtual environment.
 
