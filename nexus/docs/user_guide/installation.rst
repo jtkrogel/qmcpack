@@ -11,6 +11,9 @@ to development or (currently) if any scripts/"binaries" are needed. Administrati
 Note that while many supercomputer systems have an outdated system Python, a recent Python version is usually provided via a
 loadable module: check the local documentation or discuss with your system administrators to find the simplest installation route.
 
+Nexus requires Python 3.12 or newer. Package installation selects the required
+library versions automatically; see ``pyproject.toml`` for the full requirements.
+
 .. contents::
 
 Installation using ``pip``
@@ -306,7 +309,7 @@ current document, but please see :ref:`install-code`.
 Testing your Nexus installation
 -------------------------------
 
-Nexus's testing suite is designed to run with ``pytest >= 6.2.4``.
+Nexus's testing suite requires ``pytest >= 9.0.2``.
 We make optional use of the ``pytest-cov`` and ``pytest-order`` plugins. They will not cause test failure if they are not installed.
 
 If you have installed Nexus through ``pip`` or ``uv``, you can run the Nexus testing suite through the ``nxs-test`` command line script, which will automatically run the tests for the version of Nexus installed in your Python environment.

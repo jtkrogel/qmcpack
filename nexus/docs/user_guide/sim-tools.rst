@@ -178,8 +178,7 @@ They are organized in the same order as the output from running a Nexus script w
 
     .. tab-item:: setup
 
-        The ``setup`` flag indicates that several stages of a simulation have been run.
-        These include creating directories, getting any required dependencies, and writing input files.
+        The ``setup`` flag means Nexus has created the directories and written the input files. In a preparation-only run, inputs may still need results from earlier calculations; normal execution supplies them when available.
 
     .. tab-item:: sent_files
 
@@ -237,6 +236,45 @@ All examples here assume the following directory structure:
                 └── sim.p
 
     6 directories, 2 files
+
+.. _workflow-retry:
+
+Retrying After Edits
+^^^^^^^^^^^^^^^^^^^^
+
+Use these recipes after the previous attempt has stopped. Rerun your Nexus
+script after making the change and updating the flags.
+
+**Changed simulation settings in the Nexus script:** reset the simulation so
+Nexus regenerates its input and submits it again:
+
+.. code-block:: bash
+
+    nxs-sim reset runs/water_scf/sim_water_scf/sim.p
+
+**Edited the simulation input file:** keep ``setup`` and ``sent_files`` set so
+Nexus retains your edited input. Clear the later flags to request another run:
+
+.. code-block:: bash
+
+    nxs-sim unset submitted finished got_output analyzed failed runs/water_scf/sim_water_scf/sim.p
+
+**Edited files and submitted the job yourself:** wait for that job to finish.
+Keep ``submitted`` and ``finished`` set, and request fresh output collection
+and analysis (also clearing ``failed`` if it was set):
+
+.. code-block:: bash
+
+    nxs-sim unset got_output analyzed failed runs/water_scf/sim_water_scf/sim.p
+
+This last case does not request another submission. If necessary, use
+``nxs-sim set submitted finished`` with the same image path before rerunning
+Nexus. These recipes also apply when continuing a copied workflow on another
+machine.
+
+Resetting or clearing ``submitted`` also clears the previous execution identity
+and archives any job-start records under ``sim_*/job-records.archive``. Keep the
+``sim_*`` directory when moving a workflow.
 
 .. _nxs-sim-commands:
 

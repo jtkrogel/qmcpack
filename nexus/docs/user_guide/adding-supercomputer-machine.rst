@@ -169,6 +169,37 @@ bookkeeping without duplicating entire methods:
 actual socket/package layout when it matters for binding or
 ``processes_per_proc``.
 
+Site Queue Commands
+--------------------
+
+Keep the existing ``queue_querier`` for the scheduler in use. Machines using
+``squeue`` do not need to switch to ``sacct``. For a restricted site command or
+alias, set ``queue_query_command`` to the complete supported command. Nexus
+does not append native scheduler options to this override.
+
+Small overrides handle differences in site output:
+
+- ``parse_queue_output(output, *, backend=None)`` reads the status response and
+  returns a dictionary of integer job IDs and Nexus state names. Raise an error
+  for an incomplete or malformed response; a valid empty live queue is different
+  from a failed query.
+- ``submission_query()`` optionally returns a command and parser that identify
+  jobs by ID, name, submission directory, and user. See ``QueueJob`` in
+  ``submission_recovery.py`` for the parsed entries. Return ``None`` when this
+  information is unavailable. Custom queue commands disable the native identity
+  query unless this method supplies a supported replacement.
+- ``queue_fallback_command`` optionally supplies a current-queue view when an
+  accounting record is missing. Its default parser expects ``squeue`` output;
+  override ``parse_queue_fallback_output(output)`` for other formats.
+- ``get_accounting_query_command(ids)`` can supply a site's supported lookup of
+  specific job IDs. Return ``None`` when that lookup is unavailable.
+
+With accounting-based monitoring, a missing allocation record means the job
+status is unknown. A failed query retains the previous queue status. Accounting
+parsers distinguish a Slurm allocation from its job steps, so a completed step does not
+finish a still-active allocation. Scientific success is determined from the
+simulation output, not solely from scheduler status.
+
 Updating the Machine Tests
 --------------------------
 

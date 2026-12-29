@@ -195,7 +195,7 @@ QMCPACK.
       )
 
   # nexus monitors all runs
-  run_project(scf,conv,qmc)
+  run_project()
 
 To fully execute the usage example provided here, copies of PWSCF,
 QMCPACK, and the orbital converter pw2qmcpack will need to be installed
@@ -600,7 +600,7 @@ attendant comments (prefixed with #).
 
 
   # nexus monitors all runs
-  run_project(sims)
+  run_project()
 
 
   # print out the total energy
@@ -988,7 +988,7 @@ and the workflow involved.
 
 
   # nexus monitors all runs
-  run_project(sims)
+  run_project()
 
 
 
@@ -1335,7 +1335,7 @@ look something like this:
       qmc = ...
       ...
   #end for
-  run_project(sims)
+  run_project()
 
 Note that the text inside the ``for`` loop and the ``if`` block must be
 indented by precisely four spaces. If you use Emacs, changes in
@@ -1703,7 +1703,7 @@ k-point grid density in one dimension.
       dependencies = (conv,'orbitals'),
       )
 
-  run_project(scf,nscf,conv,qmc)
+  run_project()
 
 .. _custom-simulations:
 
@@ -1778,7 +1778,7 @@ a script file. Here's a simplified version of the actual examples:
   )
 
   # Run the simulation
-  run_project(data_generator)
+  run_project()
 
 **Job Configuration Options**:
 
@@ -1817,7 +1817,7 @@ Assuming a suitable script is provided in ``generate_simulation`` function, foll
       outfiles=['list_directory_complete.txt']
   )
 
-  run_project(bash_executor)
+  run_project()
 
 **Input Types**:
 

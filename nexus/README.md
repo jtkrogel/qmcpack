@@ -15,24 +15,19 @@ Nexus was written by Jaron T. Krogel starting in 2012 at UIUC. Most of the code 
 
 The vast majority Linux distributions come with Python pre-installed.
 
-To check for Python, type `python3 --version` at the command line. You should see something like `Python 3.6.9`.  Nexus is only compatible with Python >3.6 (2.x is no longer supported). If Python 3 is not present on your system, you can install it by following the instructions at [python-guide.org](https://docs.python-guide.org/starting/installation/)
+To check for Python, type `python3 --version` at the command line. You should see Python 3.12 or newer, for example `Python 3.12.0`. If a suitable Python version is not present on your system, you can install it by following the instructions at [python-guide.org](https://docs.python-guide.org/starting/installation/)
 
-With Python present, check for pip.  Type `pip --version` at the command line (older versions of Python may require using `python3 -m pip --version`).  You should see something like:
-```
-> python3 -m pip --version
-pip 9.0.1 from /usr/lib/python3/dist-packages (python 3.6)
-```
-For legacy installation, this is fine, however for direct installation via a package manager such as `uv` or `pip`, you will either need to [install uv](https://docs.astral.sh/uv/getting-started/installation/) or, provided you have `pip` you should run the command
+With Python present, check for pip using `python3 -m pip --version`. Use an up-to-date pip or [install uv](https://docs.astral.sh/uv/getting-started/installation/). To update pip, run
 ```bash
 > python3 -m pip install -U pip
 ```
 which will upgrade your `pip` installation to the latest version.
 
-#### **Nexus requires `numpy>=1.13.0` to function. If you are installing via the legacy install instructions, you must download `numpy` manually through your package manager.**
+Nexus requires NumPy 1.26 or newer, excluding 2.4.0. Package installation selects the required dependencies automatically; see [pyproject.toml](pyproject.toml) for the full requirements. For a manual installation, install the dependencies yourself.
 
 ### b. Nexus Install Instructions
 
-The latest versions of Nexus include packaging as a Python project that enable the installation of Nexus directly with a package manager such as `pip` or `uv`. For installation with `pip` you will need at least version 10.0.0. 
+Nexus can be installed directly with `pip` or `uv`.
 
 ---
 #### `pip` installation (one line)
@@ -49,7 +44,7 @@ The latest versions of Nexus include packaging as a Python project that enable t
 ```
 ---
 
-Installing via a package manager will automatically install required dependencies (`numpy`), however it is strongly encouraged to install the optional dependencies as well. The optional dependencies can be installed by adding `[full]` to the install command, which would look like
+Installing via a package manager automatically installs the required dependencies. Optional dependencies add support for more features. The optional dependencies can be installed by adding `[full]` to the install command, which would look like
 ```bash
 > <python3 -m | uv> pip install "nexus[full]@git+https://github.com/QMCPACK/qmcpack.git@main#subdirectory=nexus"
 ```

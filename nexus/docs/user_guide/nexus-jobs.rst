@@ -319,6 +319,20 @@ For example:
 If a machine has defaults for ``queue`` or similar fields, leave them unset
 unless you need something specific.
 
+Riker CPU Jobs
+---------------
+
+The ``riker`` definition supports CPU jobs in the ``batch`` partition. Supply
+your allocation account, for example:
+
+.. code-block:: python
+
+   job(machine='riker', account='YOUR_ACCOUNT', cores=4, hours=1, app='pw.x')
+
+The default memory request is 1 GiB per requested CPU. To override it, use
+``sub_options=dict(memory='--mem=4G')``, for example. GPU requests are not
+supported by this definition.
+
 Local Execution and Skip-Submit
 -------------------------------
 
@@ -413,6 +427,25 @@ Batch job with scheduler metadata:
        app     = 'qmcpack',
        )
 
+
+Submission Scripts on Resume
+-----------------------------
+
+Before submission, Nexus can refresh a generated script to reflect changed
+``job`` settings if the file is still exactly as Nexus last wrote it. Nexus
+records a checksum (a fingerprint of the file contents). Timestamps and
+permissions are not part of this check. Manually edited scripts are preserved. On ordinary resume
+from older saved states without a checksum, existing scripts are preserved.
+An explicit simulation reset requests fresh file generation.
+
+For batch-job recovery, Nexus may add ``sim_*/record_job.sh`` and
+``sim_*/job-<job-ID>.started`` files. Keep these with the workflow. The generated
+submission script invokes the helper in one line; a missing helper does not
+prevent the calculation from running.
+
+If you supply a complete submission script through ``job(template=...)``, put
+``@NEXUS_RECORD_JOB@`` on its own line before the application command to include
+this optional recorder.
 
 Verifying and Debugging Generated Scripts
 -----------------------------------------
