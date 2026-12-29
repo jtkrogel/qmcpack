@@ -34,7 +34,7 @@ def versioned_metadata(group, expected_type=None):
     version = np.asarray(stored('schema_version'))
     if version.size != 1 or version.dtype.kind not in 'iu' or version.item() < 0:
         raise ValueError(f'Invalid schema_version for {name!r}')
-    if expected_type is not None and (kind != expected_type or version.item() != 0):
+    if expected_type is not None and (kind != expected_type or version.item() not in (0, 1)):
         raise ValueError(f'Unsupported estimator schema for {name!r}: {kind} version {version.item()}')
     return kind, name, int(version.item()), decode_hdf_string(stored('representation'))
 

@@ -2401,7 +2401,7 @@ class StructureFactorAnalyzer(HDFAnalyzer):
     @staticmethod
     def unpack_pair_histories(hdata):
         metadata = hdata.output_metadata
-        if np.asarray(metadata.schema_version).item() != 0:
+        if np.asarray(metadata.schema_version).item() not in (0, 1):
             raise ValueError('unsupported StructureFactor schema version')
         species = metadata.species
         count = len(species)

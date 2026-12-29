@@ -2271,9 +2271,9 @@ def metadata_scalar(field):
 
 
 def versioned_observable(qstat, options):
-    """Map version-zero measurements to the existing reference quantities."""
+    """Map supported versioned measurements to the existing reference quantities."""
     metadata = qstat.output_metadata
-    if metadata_scalar(metadata.schema_version) != 0:
+    if metadata_scalar(metadata.schema_version) not in (0, 1):
         exit_fail("unsupported estimator schema version")
     quantity = options.quantity
     if quantity in ("spindensity", "1rdm", "obdm"):

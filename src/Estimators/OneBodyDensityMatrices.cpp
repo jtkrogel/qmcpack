@@ -552,7 +552,6 @@ void OneBodyDensityMatrices::writeProposalReference(hdf_archive& file) const
     std::vector<int> boundary_axes(OHMMS_DIM);
     for (int d = 0; d < OHMMS_DIM; ++d)
       boundary_axes[d] = particles.getLattice().BoxBConds[d];
-    auto twist = particles.getTwist();
     file.write(name, "name");
     file.write(positions, "positions");
     file.write(spins, "spins");
@@ -561,7 +560,7 @@ void OneBodyDensityMatrices::writeProposalReference(hdf_archive& file) const
     file.write(cell, "simulation_cell");
     file.write(boundary, "boundary_kind");
     file.write(boundary_axes, "boundary_conditions");
-    file.write(twist, "twist");
+    file.write(TinyVector<Real, OHMMS_DIM>(particles.getTwist()), "twist");
     writeInputBoolean(file, "spinor", particles.isSpinor());
     file.push("species_attributes", true);
     const auto& species_set = particles.getSpeciesSet();
@@ -1475,7 +1474,7 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
   static auto& timer = createGlobalTimer("OneBodyDensityMatrixHDFRegistration", timer_level_fine);
   ScopedTimer measured(timer);
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
-  constexpr int schema_version = 0;
+  constexpr int schema_version = 1; // Twist metadata uses a fixed float64 storage type.
   const std::string convention = "direct";
   const bool species_summed = input_.get_species_summed();
   using Integrator = OneBodyDensityMatricesInput::Integrator;
@@ -1483,7 +1482,7 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
   const std::string sampling = integrator == Integrator::DENSITY ? "density" :
       integrator == Integrator::UNIFORM ? "uniform" : "uniform_grid";
   const std::string domain = all_space_density_ ? "all_space" : "finite_cell";
-  validateOutputIdentity(file, schema_version);
+  const int output_version = validateOutputIdentity(file, schema_version, 0);
   const bool continuing = file.is_group(my_name_);
   std::vector<std::size_t> channels;
   for (std::size_t species = 0; species < species_sizes_.size(); ++species)
@@ -1535,7 +1534,7 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
   if (instance_path.back() != '/')
     instance_path += '/';
   instance_path += my_name_;
-  writeVersionedMetadata(file, input_, schema_version, "orbital_basis");
+  writeVersionedMetadata(file, input_, output_version, "orbital_basis");
   file.push(hdf_path(my_name_) / "output_metadata");
   const std::string measure = is_spinor_ ? "dr^3*ds/(2*pi)" : "dr^3";
   const std::string normalization = input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::SOURCE ?

@@ -820,12 +820,14 @@ TEST_CASE("Native diamond source norm records match stored spline mass", "[estim
   for(const auto& entry:psi.getSPOMap())
   {
     CAPTURE(entry.first,entry.second->getClassName());
+    // The diamond fixture requests double storage, which mixed-precision builds override.
+    using Storage = QMCTraits::RealType;
 #ifdef QMC_COMPLEX
-    const auto* spline=dynamic_cast<const SplineC2C<double>*>(entry.second.get());
-    constexpr int components=2;
+    const auto* spline = dynamic_cast<const SplineC2C<Storage>*>(entry.second.get());
+    constexpr int components = 2;
 #else
-    const auto* spline=dynamic_cast<const SplineR2R<double>*>(entry.second.get());
-    constexpr int components=1;
+    const auto* spline = dynamic_cast<const SplineR2R<Storage>*>(entry.second.get());
+    constexpr int components = 1;
 #endif
     REQUIRE(spline);
     const auto recorded=obdm_source::deriveNativeNormalization(*spline,lattice);
@@ -848,6 +850,7 @@ TEST_CASE("Native diamond source norm records match stored spline mass", "[estim
     for(std::size_t orbital=0;orbital<actual.size();++orbital)
     {
       CAPTURE(orbital);
+      REQUIRE(recorded[orbital].squared_norm.has_value());
       std::cout<<"NATIVE_NORM,"<<entry.first<<","<<orbital<<",recorded,"<<*recorded[orbital].squared_norm
                <<",coefficient_mass,"<<actual[orbital]<<",cell_volume,"<<lattice.Volume<<std::endl;
       CHECK(*recorded[orbital].squared_norm==Approx(actual[orbital]).epsilon(2e-9));

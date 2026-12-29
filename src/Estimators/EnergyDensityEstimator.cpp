@@ -267,8 +267,8 @@ UPtr<OperatorEstBase> NEEnergyDensityEstimator::spawnCrowdClone() const
 void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
 {
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
-  constexpr int schema_version = 0;
-  validateOutputIdentity(file, schema_version);
+  constexpr int schema_version = 1; // Twist metadata uses a fixed float64 storage type.
+  const int output_version = validateOutputIdentity(file, schema_version, 0);
   const bool continuing = file.is_group(my_name_);
   if (continuing)
   {
@@ -313,7 +313,7 @@ void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
       throw std::runtime_error("EnergyDensity: sample counts and measurement histories are out of sync");
   }
 
-  writeVersionedMetadata(file, input_, schema_version, "cartesian_histogram");
+  writeVersionedMetadata(file, input_, output_version, "cartesian_histogram");
   file.push(hdf_path(my_name_) / "output_metadata");
   geometry_.writeMetadata(file);
   file.write(std::vector<std::string>{"W", "T", "V"}, "fields");

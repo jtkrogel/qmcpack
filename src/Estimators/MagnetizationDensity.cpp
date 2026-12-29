@@ -185,8 +185,8 @@ void MagnetizationDensity::generateRandomGrid(std::vector<Real>& nodes, RandomBa
 void MagnetizationDensity::registerOperatorEstimator(hdf_archive& file)
 {
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
-  constexpr int schema_version = 0;
-  validateOutputIdentity(file, schema_version);
+  constexpr int schema_version = 1; // Twist metadata uses a fixed float64 storage type.
+  const int output_version = validateOutputIdentity(file, schema_version, 0);
   if (file.is_group(my_name_))
   {
     requireOutputField(file, "grid", grid_);
@@ -198,7 +198,7 @@ void MagnetizationDensity::registerOperatorEstimator(hdf_archive& file)
   h5desc_.clear();
   h5desc_.emplace_back(hdf_path(my_name_) / "species" / "0");
   h5desc_.back().set_dimensions({static_cast<int>(npoints_), DIM}, 0);
-  writeVersionedMetadata(file, input_, schema_version, "cartesian_histogram");
+  writeVersionedMetadata(file, input_, output_version, "cartesian_histogram");
   file.push(hdf_path(my_name_) / "output_metadata");
   geometry_.writeMetadata(file);
   file.write(std::vector<std::string>{"x", "y", "z"}, "components");

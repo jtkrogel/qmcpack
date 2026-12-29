@@ -31,19 +31,23 @@ OperatorEstBase::OperatorEstBase(const OperatorEstBase& oth)
       particle_context_known_(oth.particle_context_known_), particle_is_spinor_(oth.particle_is_spinor_), walkers_weight_(0)
 {}
 
-void OperatorEstBase::validateOutputIdentity(hdf_archive& file, int schema_version) const
+int OperatorEstBase::validateOutputIdentity(hdf_archive& file,
+                                            int schema_version,
+                                            std::optional<int> append_compatible_version) const
 {
   if (!file.is_group(my_name_))
-    return;
+    return schema_version;
   const std::string metadata = my_name_ + "/output_metadata";
   int existing_version = -1;
   std::string existing_name, existing_type;
   if (!file.is_group(metadata) ||
-      !file.readEntry(existing_version, metadata + "/schema_version") || existing_version != schema_version ||
+      !file.readEntry(existing_version, metadata + "/schema_version") ||
+      (existing_version != schema_version && existing_version != append_compatible_version.value_or(schema_version)) ||
       !file.readEntry(existing_type, metadata + "/type") || existing_type != my_type_ ||
       !file.readEntry(existing_name, metadata + "/name") || existing_name != my_name_)
     throw std::runtime_error(my_type_ + " " + my_name_ +
                              ": incompatible output schema on continuation; use a new output series");
+  return existing_version;
 }
 
 void OperatorEstBase::validateHistoryLayout(hdf_archive& file) const
@@ -86,10 +90,10 @@ void OperatorEstBase::writeMeasurementCell(hdf_archive& file, const ParticleSet&
     file.write(lattice.R, "simulation_cell");
     file.write(std::string("Bohr"), "simulation_cell_units");
   }
-  const auto twist = particles.getTwist();
   if (lattice.SuperCellEnum != SUPERCELL_OPEN)
   {
-    file.write(twist, "twist");
+    // Existing HDF5 datasets keep their stored type when appending a version-0 history.
+    file.write(TinyVector<Real, QMCTraits::DIM>(particles.getTwist()), "twist");
     file.write(std::string("simulation_cell"), "twist_frame");
   }
 }

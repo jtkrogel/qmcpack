@@ -387,6 +387,7 @@ TEST_CASE("StructureFactor independent Fourier moments and species cross terms",
   SimulationCell cell(lattice);
   ParticleSet particles(cell);
   particles.setName("e");
+  particles.setTwist({0.25, -0.125, 0});
   particles.getSpeciesSet().addSpecies("u");
   particles.getSpeciesSet().addSpecies("d");
   particles.create({2, 1});
@@ -474,11 +475,31 @@ TEST_CASE("StructureFactor independent Fourier moments and species cross terms",
     estimator.write(file);
     CHECK(file.group_path_as_string() == parent);
     CHECK(file.is_dataset("spin_sk/output_metadata/kpoints"));
+    const std::string version_path = "spin_sk/output_metadata/schema_version";
+    const std::string twist_path = "spin_sk/output_metadata/twist";
     int version = -1;
-    REQUIRE(file.readEntry(version, "spin_sk/output_metadata/schema_version"));
-    CHECK(version == 0);
+    REQUIRE(file.readEntry(version, version_path));
+    CHECK(version == 1);
+    REQUIRE(file.is_dataset_of_type<double>(twist_path));
+    TinyVector<double, 3> twist;
+    REQUIRE(file.readEntry(twist, twist_path));
+    CHECK(twist == TinyVector<double, 3>(particles.getTwist()));
+
+    // Exercise continuation of both a new file and a version-0 mixed-precision file.
+    const bool old_schema = input.has_kmax();
+    if (old_schema)
+    {
+      file.write(0, version_path);
+      REQUIRE(H5Ldelete(file.top(), twist_path.c_str(), H5P_DEFAULT) >= 0);
+      file.write(TinyVector<float, 3>(particles.getTwist()), twist_path);
+    }
     testing::checkCustomOutputAppend(estimator, file, {"spin_sk/species/0/0/value", "spin_sk/species/0/1/value",
         "spin_sk/species/1/1/value", "spin_sk/rho/species/0/value", "spin_sk/rho/species/1/value"});
+    REQUIRE(file.readEntry(version, version_path));
+    CHECK(version == (old_schema ? 0 : 1));
+    const bool expected_twist_type =
+        old_schema ? file.is_dataset_of_type<float>(twist_path) : file.is_dataset_of_type<double>(twist_path);
+    CHECK(expected_twist_type);
     CHECK_FALSE(file.is_group("spin_sk/sofk"));
     file.pop();
     file.close();

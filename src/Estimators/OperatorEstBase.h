@@ -321,7 +321,10 @@ protected:
   static void writeSpeciesMetadata(hdf_archive& file, const ParticleSet& particles, bool fixed = false);
 
   static void writeSpeciesProperties(hdf_archive& file, const SpeciesSet& species, int group, int population);
-  void validateOutputIdentity(hdf_archive& file, int schema_version) const;
+  /// Validate identity and retain the file version when continuing a compatible history.
+  int validateOutputIdentity(hdf_archive& file,
+                             int schema_version,
+                             std::optional<int> append_compatible_version = std::nullopt) const;
   void validateHistoryLayout(hdf_archive& file) const;
   void validateSpeciesMetadata(hdf_archive& file, const ParticleSet& particles, bool fixed = false) const;
 
