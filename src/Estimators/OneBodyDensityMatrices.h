@@ -158,6 +158,13 @@ private:
   void normalizeBasisImpl(ParticleSet& particles);
   void initializeProposalContext(const ParticleSet& particles, Communicate* comm = nullptr);
   void validateProposalSources() const;
+  struct OutputChannel;
+  /// Validate existing channel layouts and register each dense or k-point value history.
+  std::vector<OutputChannel> registerMatrixChannels(hdf_archive& file, bool continuing);
+  /// The following writers expect the estimator's output_metadata group to be open.
+  void writeOrbitalManifest(hdf_archive& file) const;
+  void writeMatrixChannels(hdf_archive& file, const std::vector<OutputChannel>& channels,
+                           const std::string& instance_path) const;
   void writeProposalReference(hdf_archive& file) const;
   void generateSamples(Real weight, ParticleSet& particles, RandomBase<FullPrecReal>& rng, int steps = 0);
   void generateUniformGrid(RandomBase<FullPrecReal>& rng);

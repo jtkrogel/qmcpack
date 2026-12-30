@@ -35,6 +35,7 @@ set(QMCEST_SRC
     MomentumDistribution.cpp
     OneBodyDensityMatricesInput.cpp
     OneBodyDensityMatrices.cpp
+    OneBodyDensityMatricesOutput.cpp
     OneBodyDensityMatrixBasis.cpp
     MagnetizationDensity.cpp
     MagnetizationDensityInput.cpp
