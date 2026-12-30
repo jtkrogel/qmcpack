@@ -429,3 +429,23 @@ def test_density_analysis():
     assert(value_eq(d_mean,d_mean_ref))
 
 #end def test_density_analysis
+
+
+def test_density_matrix_layouts(tmp_path):
+    h5py = pytest.importorskip('h5py')
+    from ..hdfreader import read_hdf
+    from ..qmcpack_quantity_analyzers import DensityMatricesAnalyzer
+
+    path = tmp_path/'rdm.stat.h5'
+    direct = array([[[1., 2.], [3., 4.]]])
+    adjoint = direct.swapaxes(1,2)
+    with h5py.File(path,'w') as f:
+        f['old/number_matrix/u/value'] = adjoint
+        f['new/output_metadata/schema_version'] = 0
+        f['new/output_metadata/matrix_convention'] = 'direct'
+        f['new/sum/value'] = direct
+    data = read_hdf(str(path))
+    for name,channel in [('old','u'),('new','sum')]:
+        analyzer = DensityMatricesAnalyzer(name)
+        analyzer.load_data_local(data)
+        assert value_eq(analyzer.data.number_matrix[channel].value,adjoint)

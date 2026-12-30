@@ -1569,8 +1569,7 @@ points, integer indices, twist and species identities are in
 
 Nexus ``MomentumDistributionQMC.read_stat_h5(...,name='momentum')`` selects an
 instance by type and name. It reads older ``nofk`` files and reconstructs the
-summed occupation from the species histories. For up and down channels, it
-forms the blockwise difference before estimating the polarization error.
+summed occupation from the species histories before computing statistics.
 
 A finite momentum cutoff need not contain all occupation weight; its sum must
 not be identified with particle number without a complete reference.
@@ -2600,22 +2599,12 @@ identified dataset. An axis without a unique source orbital is recorded as
 both mappings directly under the channel metadata. Complex histories add
 a final axis containing the real and imaginary parts in that order.
 
-Nexus ``estimator_hdf.read_density_matrices(path, name='rdm')`` returns an
-instance record with ``channels``. Each channel contains a ``blocks`` list;
-a dense channel has one entry. A block exposes actual-sized complex or real
-``values[MC_block,row,column]``, ``orbital_indices``, ``axes`` and, for resolved
-output, ``kpoint``. Axis records identify the selected SPO, local index,
-source expansion, construction role and normalization. The saved matrix already
-uses that basis: do not apply the manifest transformation again. Legacy files
-without a manifest expose ``axes=None``. This reader exposes native values and
-the instance's ``matrix_convention``. The density-matrix analyzer uses its
-established adjoint convention for statistics and reports it in
-``info.matrix_convention``. The file metadata remains available under
-``info.metadata``. The analyzer keeps
-sector units separate (for example ``u/block_0``) and preserves the retained
-source-row mapping when applying its existing occupation filtering. Eigenvector
-rows refer to those retained basis axes; occupation ordering labels eigenvector
-columns rather than changing the source basis.
+The saved matrix already uses the basis described by the manifest. Do not
+apply the transformation again. For a standalone h5py example that reads
+real, dense matrices, see ``scripts_postproc/get_1rdms.py`` in the Nexus
+iron estimator example. ``QmcpackAnalyzer`` supports dense matrices and
+uses its historical adjoint convention for analysis. Read k-point blocks
+directly from the file.
 
 Selected real spline pairs and orbital identification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

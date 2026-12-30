@@ -1130,8 +1130,9 @@ class MomentumDistributionQMC(MomentumDistribution):
         #end if
 
         vlog('\nReading n(k) data from stat.h5 files',time=True)
-        collected = obj()
-        expected_channels = None
+        k   = []
+        nk  = []
+        nke = []
         if len(files)==1 and isinstance(files[0],(list,tuple)):
             files = files[0]
         #end if
@@ -1147,55 +1148,32 @@ class MomentumDistributionQMC(MomentumDistribution):
             group = stat.observable_groups(self,single=True,name=name)
             if group is None:
                 raise ValueError(f'Momentum distribution {name!r} was not found in {stat.filepath}')
+            if 'output_metadata' in group:
+                metadata = group['output_metadata']
+                if np.asarray(metadata['schema_version']).item()!=0:
+                    raise ValueError('Unsupported MomentumDistribution schema version')
+                kpoints = np.asarray(metadata['kpoints'])
+                # Sum within each block to retain covariance in the total error.
+                nofk = np.sum([channel['value'][()] for channel in group['species'].values()],axis=0)
+            else:
+                kpoints = np.asarray(group['kpoints'])
+                nofk = np.asarray(group['value'])
             #end if
-            from .estimator_hdf import indexed_species, versioned_metadata
-            modern = versioned_metadata(group, 'MomentumDistribution') is not None
-            metadata = group['output_metadata'] if modern else group
-            kpoints = np.asarray(metadata['kpoints'])
-            channels = obj()
-            if 'species' in group:
-                if modern:
-                    names = indexed_species(metadata['species'])
-                else:
-                    from .estimator_hdf import decode_hdf_string
-                    names = [(key, decode_hdf_string(group['species_names'][int(key)]))
-                             for key in group['species']]
-                for index, species_name in names:
-                    label = {'up': 'u', 'down': 'd'}.get(species_name, species_name)
-                    if label in ('tot', 'pol') or label in channels:
-                        if not modern:
-                            raise ValueError(f'Ambiguous momentum species label {species_name!r}')
-                        label = f'species/{index}'
-                    channels[label] = np.asarray(group[f'species/{index}/value'])
-                if len({values.shape for values in channels.values()}) != 1:
-                    raise ValueError('Momentum species have inconsistent history shapes')
-            channels.tot = np.sum(list(channels.values()), axis=0) if modern else np.asarray(group['value'])
-            if 'u' in channels and 'd' in channels:
-                # Form block differences first, retaining covariance in the error.
-                channels.pol = channels.u - channels.d
-            if expected_channels is None:
-                expected_channels = set(channels.keys())
-            elif expected_channels != set(channels.keys()):
-                raise ValueError('Momentum files have inconsistent species channels')
-            #end if
-            for label,values in channels.items():
-                if values.ndim!=2 or values.shape[1]!=len(kpoints) or not 0<=equil<len(values):
-                    raise ValueError('Invalid momentum block shape or equilibration count')
-                #end if
-                nk_mean,nk_var,nk_error,nk_kappa = simstats(values[equil:],dim=0)
-                if label not in collected:
-                    collected[label] = obj(k=[],nk=[],nk_err=[])
-                #end if
-                collected[label].k.extend(kpoints)
-                collected[label].nk.extend(nk_mean)
-                collected[label].nk_err.extend(nk_error)
-            #end for
+
+            nk_mean,nk_var,nk_error,nk_kappa = simstats(nofk[equil:],dim=0)
+
+            k.extend(kpoints)
+            nk.extend(nk_mean)
+            nke.extend(nk_error)
         #end for
         vlog('Converting concatenated lists to arrays',n=1,time=True)
-        data = obj()
-        for label,values in collected.items():
-            data[label] = obj(**{key:np.array(value) for key,value in values.items()})
-        #end for
+        data = obj(
+            tot = obj(
+                k      = np.array(k),
+                nk     = np.array(nk),
+                nk_err = np.array(nke),
+                )
+            )
         self.set_attribute('raw',data)
 
         if save:
@@ -1625,30 +1603,27 @@ class StatFile(DevBase):
             if name in self.scalars:
                 continue
             #end if
-            from .estimator_hdf import decode_hdf_string, versioned_metadata
-            if not isinstance(group, h5py.Group):
+            if not isinstance(group,h5py.Group):
                 continue
-            identity = versioned_metadata(group)
-            if identity is not None:
-                kind, recorded_name, version, _ = identity
-                if recorded_name != name:
-                    raise ValueError(f'Estimator identity does not match group {name!r}')
-            else:
-                kind = decode_hdf_string(group['type'][()]) if 'type' in group else None
-            identified = None
-            if kind is not None and self.condense_name(kind) == 'momentumdistribution':
-                identified = 'momentum_distribution'
-            elif kind is None:
-                for alias, observable in self.observable_aliases.items():
-                    if self.condense_name(name).startswith(self.condense_name(alias)):
-                        identified = observable
-                        break
-            if identified is not None:
-                if identified not in observable_groups:
-                    observable_groups[identified] = obj()
-                #end if
-                observable_groups[identified][name] = group
+            if 'output_metadata' in group:
+                kind = np.asarray(group['output_metadata/type'].asstr()[()]).item()
+                if kind=='MomentumDistribution':
+                    if 'momentum_distribution' not in observable_groups:
+                        observable_groups.momentum_distribution = obj()
+                    observable_groups.momentum_distribution[name] = group
+                continue
             #end if
+            # Older files identify the observable by name.
+            for alias,observable in self.observable_aliases.items():
+                cond_name  = self.condense_name(name)
+                cond_alias = self.condense_name(alias)
+                if cond_name.startswith(cond_alias):
+                    if observable not in observable_groups:
+                        observable_groups[observable] = obj()
+                    #end if
+                    observable_groups[observable][name] = group
+                #end if
+            #end for
         #end for
         if isinstance(observables,str):
             if observables=='all':

@@ -138,14 +138,14 @@ class MethodAnalyzer(QAanalyzer):
                 ham = input.get('hamiltonian')
                 ham = ham.get_single('h0')
                 ham_est  = ham.get('estimator')
-                calc_est = calc.get('estimator')
                 estimators = obj()
-                if ham_est is not None:
-                    estimators.update(**ham_est)
-                #end if
-                if calc_est is not None:
-                    estimators.update(**calc_est)
-                #end if
+                for group in (ham_est,input.simulation.qmcsystem.get('estimator'),calc.get('estimator')):
+                    if group is not None:
+                        if 'estimators' in group:
+                            group = group.estimators
+                        estimators.update(**group)
+                    #end if
+                #end for
                 for estname,est in estimators.items():
                     if est is None:
                         msg = 'estimators have not been read properly by QmcpackInput'
@@ -173,24 +173,29 @@ class MethodAnalyzer(QAanalyzer):
                         name = 'any'
                     #end if
 
+                    if ctype=='onebodydensitymatrices':
+                        ctype = 'dm1b'
                     if ctype in analyzer_quantities:
-                        analyzer_quants[name] = self.condense_name(type)
+                        analyzer_quants[name] = ctype
                     #end if
                 #end for
-                named_operators = set()
-                if 'stat' in files:
-                    from .estimator_hdf import read_estimator_instances
-                    instances = read_estimator_instances(os.path.join(source_path, files.stat))
-                    self.info.estimator_instances = instances
-                    for name, instance in instances.items():
-                        if instance['type'] is not None:
-                            ctype = self.condense_name(instance['type'])
-                            if ctype not in ('localenergy', 'cslocalenergy', 'rmclocalenergy'):
-                                named_operators.add(name)
-                            ctype = {'onebodydensitymatrices': 'dm1b'}.get(ctype, ctype)
-                            if ctype in analyzer_quantities:
-                                analyzer_quants[name] = ctype
-                not_scalars = set(analyzer_quants.keys()) | named_operators
+                not_scalars = set(analyzer_quants.keys())
+                # Versioned groups can have arbitrary instance names.
+                import h5py
+                with h5py.File(os.path.join(source_path,files.stat),'r') as archive:
+                    for name,group in archive.items():
+                        if not isinstance(group,h5py.Group) or 'output_metadata' not in group:
+                            continue
+                        kind = group['output_metadata/type'].asstr()[()]
+                        ctype = self.condense_name(kind.item() if hasattr(kind,'item') else kind)
+                        if ctype not in ('localenergy','cslocalenergy','rmclocalenergy'):
+                            not_scalars.add(name)
+                        if ctype=='onebodydensitymatrices':
+                            ctype = 'dm1b'
+                        if ctype in analyzer_quantities:
+                            analyzer_quants[name] = ctype
+                    #end for
+                #end with
 
                 self.scalars_hdf = analyzers.scalars_hdf(not_scalars,nindent=self.subindent())
 

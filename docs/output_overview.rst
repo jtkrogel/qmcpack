@@ -203,10 +203,6 @@ Those groups identify their producer as ``LocalEnergy`` and use their channel na
 as ``name``. CS/RMC do not implement batched HDF registration; the per-particle
 Hamiltonian logger is outside this metadata schema.
 
-Nexus exposes ``nexus.estimator_hdf.read_estimator_instances`` to discover all
-instances, select a canonical ``estimator_type`` or an exact ``name``, and read
-nested typed settings. Missing legacy metadata remains readable and is marked as
-legacy; an optional ``legacy_types`` mapping supplies types from the original
-input. Legacy fixed/vlen strings, singleton strings and character arrays are
-accepted. Readers validate new instance names instead of inferring types from
-names or array shapes.
+To identify an estimator, read ``output_metadata/type`` under its instance
+group. Multiple groups can have the same type. Older files may require the
+original XML input to identify the estimator.

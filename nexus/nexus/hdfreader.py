@@ -352,7 +352,8 @@ class HDFreader(DevBase):
         cur._groups[k]._parent = cur
         self.increment_level()
         self.cur[self.ilevel]  = cur._groups[k]
-        self.hcur[self.ilevel] = hcur[k]
+        # k is escaped for Python attribute access and can differ from the HDF name.
+        self.hcur[self.ilevel] = v
 
         cur   = self.cur[self.ilevel]
         hcur  = self.hcur[self.ilevel]

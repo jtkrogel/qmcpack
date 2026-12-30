@@ -349,63 +349,23 @@ def test_defined_attribute_base():
 #end def test_defined_attribute_base
 
 
-@pytest.mark.parametrize('type_layout',['scalar','fixed_array','variable_array'])
-def test_momentum_named_species_and_legacy_reader(tmp_path,type_layout):
-    import h5py
+def test_momentum_total(tmp_path):
+    h5py = pytest.importorskip('h5py')
     import numpy as np
-    from ..observables import MomentumDistributionQMC, StatFile
+    from ..observables import MomentumDistributionQMC
 
     path = tmp_path/'momentum.h5'
-    kpoints = np.array([[0.,0.,0.],[1.,0.,0.]])
-    up = np.array([[1.,0.],[2.,1.],[3.,2.],[4.,3.]])
-    down = up/2
+    kpoints = np.eye(3)[:2]
+    up = np.arange(12.).reshape(6,2)
     with h5py.File(path,'w') as f:
-        for name in ('custom','another'):
-            g = f.create_group(name)
-            if type_layout=='variable_array':
-                metadata = g.create_group('output_metadata')
-                metadata['type'] = np.array(['MomentumDistribution'], dtype=h5py.string_dtype())
-                metadata['name'] = name
-                metadata['schema_version'] = 0
-                metadata['representation'] = 'reciprocal_vector'
-                metadata['kpoints'] = kpoints
-                metadata['species/0/name'] = 'u'
-                metadata['species/1/name'] = 'd'
-            elif type_layout=='scalar':
-                g['type'] = 'MomentumDistribution'
-            elif type_layout=='fixed_array':
-                # Actual C++ hdf_archive string output is a length-one array.
-                g['type'] = np.array([b'MomentumDistribution'])
-            #end if
-            if type_layout != 'variable_array':
-                g['kpoints'] = kpoints
-                g['value'] = up+down
-                g['species_names'] = np.array(['u','d'],dtype='S')
-            g['species/0/value'] = up
-            g['species/1/value'] = down
-        #end for
-    #end with
-    momentum = MomentumDistributionQMC()
-    with pytest.raises(ValueError,match='multiple'):
-        momentum.read_stat_h5(str(path))
-    #end with
-    momentum.read_stat_h5(str(path),name='custom',equil=1)
-    raw = momentum.get_raw_data()
-    np.testing.assert_allclose(raw.tot.nk,(up+down)[1:].mean(axis=0))
-    np.testing.assert_allclose(raw.u.nk,up[1:].mean(axis=0))
-    np.testing.assert_allclose(raw.d.nk,down[1:].mean(axis=0))
-    np.testing.assert_allclose(raw.pol.nk,(up-down)[1:].mean(axis=0))
-    # Perfectly correlated blocks: error of (u-d) equals error(u)/2.
-    np.testing.assert_allclose(raw.pol.nk_err,raw.u.nk_err/2)
-    with pytest.raises(ValueError,match='was not found'):
-        momentum.read_stat_h5(str(path),name='missing')
-    #end with
-    legacy = tmp_path/'legacy_momentum.h5'
-    with h5py.File(legacy,'w') as f:
+        f['custom/output_metadata/type'] = [b'MomentumDistribution']
+        f['custom/output_metadata/schema_version'] = 0
+        f['custom/output_metadata/kpoints'] = kpoints
+        f['custom/species/0/value'] = up
+        f['custom/species/1/value'] = 2*up
         f['nofk/kpoints'] = kpoints
-        f['nofk/value'] = up
-    #end with
-    momentum.read_stat_h5(str(legacy))
-    assert set(momentum.get_raw_data().keys())=={'tot'}
-    np.testing.assert_allclose(momentum.get_raw_data().tot.nk,up.mean(axis=0))
-#end def test_momentum_named_species_and_legacy_reader
+        f['nofk/value'] = 3*up
+    momentum = MomentumDistributionQMC()
+    for name in ('custom','nofk'):
+        momentum.read_stat_h5(str(path),name=name,equil=1)
+        np.testing.assert_allclose(momentum.get_raw_data().tot.nk,3*up[1:].mean(axis=0))
