@@ -339,7 +339,8 @@ class SimulationBundle(Simulation):
         finished = Simulation.check_subcascade(self, inactive_simids)
         if (not self.block and not self.block_subcascade
                 and not submission_recovery.submission_blocked(self)
-                and (self.failed or inactive_simids is None or self.simid not in inactive_simids)):
+                and (self.failed or inactive_simids is None
+                     or self.simid not in inactive_simids)):
             # The bundle owns member progression even after its scheduler job
             # ends. Keep it active until the members' downstream graphs finish.
             if self.failed and self.job.system_id is not None and not self.job.finished:

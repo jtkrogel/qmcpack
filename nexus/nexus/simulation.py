@@ -355,29 +355,31 @@ class Simulation(NexusCore):
     def __init__(
         self,
         *,
-        job: Job,
-        identifier: str | None                                                     = None,
-        path: PathLike                                                             = '',
-        infile: PathLike | None                                                    = None,
-        outfile: PathLike | None                                                   = None,
-        errfile: PathLike | None                                                   = None,
-        nexus_logfile: PathLike | None                                             = None,
-        imagefile: PathLike | None                                                 = None,
-        input: SimulationInput | None                                              = None,
-        files: Collection[PathLike] | None                                         = None,
-        dependencies: tuple[Simulation, str] | list[tuple[Simulation, str]] | None = None,
-        analysis_request: QmcpackAnalysisRequest | None                            = None,
-        block: bool                                                                = False,
-        block_subcascade: bool                                                     = False,
-        app_name: str | PathLike | None                                            = None,
-        app_props: Collection[str] | None                                          = None,
-        system: PhysicalSystem | None                                              = None,
-        skip_submit: bool | None                                                   = None,
-        force_write: bool                                                          = False,
-        simlabel: str | None                                                       = None,
-        fake_sim: bool | None                                                      = None,
-        restartable: bool                                                          = False,
-        force_restart: bool                                                        = False,
+        job              : Job,
+        identifier       : str | None                      = None,
+        path             : PathLike                        = '',
+        infile           : PathLike | None                 = None,
+        outfile          : PathLike | None                 = None,
+        errfile          : PathLike | None                 = None,
+        nexus_logfile    : PathLike | None                 = None,
+        imagefile        : PathLike | None                 = None,
+        input            : SimulationInput | None          = None,
+        files            : Collection[PathLike] | None     = None,
+        dependencies     : (tuple[Simulation, str]
+                            | list[tuple[Simulation, str]]
+                            | None)                        = None,
+        analysis_request : QmcpackAnalysisRequest | None   = None,
+        block            : bool                            = False,
+        block_subcascade : bool                            = False,
+        app_name         : str | PathLike | None           = None,
+        app_props        : Collection[str] | None          = None,
+        system           : PhysicalSystem | None           = None,
+        skip_submit      : bool | None                     = None,
+        force_write      : bool                            = False,
+        simlabel         : str | None                      = None,
+        fake_sim         : bool | None                     = None,
+        restartable      : bool                            = False,
+        force_restart    : bool                            = False,
     ):
         cls = self.__class__
         # User specified variables
@@ -466,11 +468,14 @@ class Simulation(NexusCore):
         self.subcascade_finished               = False
         self.block                             = block
         self.block_subcascade                  = block_subcascade
-        self.skip_submit                       = skip_submit if skip_submit is not None else nexus_config.skip_submit
+        self.skip_submit                       = (
+            skip_submit if skip_submit is not None else nexus_config.skip_submit
+            )
         self.force_write                       = force_write
         self.loaded                            = False
         self.process_id                        = None
-        self.submission_state                  = None # Legacy/unknown until registered for batch submission.
+        # Legacy/unknown until registered for batch submission.
+        self.submission_state                  = None
         self.process_identity                  = None
         self.submission_script_hash            = None
         self._dependencies_deferred            = False
@@ -980,7 +985,8 @@ class Simulation(NexusCore):
         # Setup can reach a consumer before its producer has run. Revisit
         # these dependencies before submitting so placeholders never reach the job.
         unavailable = nexus_config.preparation_only and any(
-            name != 'other' and (not dep.sim.finished or not dep.sim.analyzed or dep.sim.failed)
+            name != 'other'
+            and (not dep.sim.finished or not dep.sim.analyzed or dep.sim.failed)
             for dep in self.dependencies.values() for name in dep.result_names)
         if nexus_config.generate_only or self.finished or unavailable:
             for dep in self.dependencies.values():
@@ -1016,7 +1022,8 @@ class Simulation(NexusCore):
             if not self.got_dependencies or self._dependencies_deferred:
                 real_results = any(name != 'other' for dep in self.ordered_dependencies
                                    for name in dep.results)
-                unstarted = not self.submitted or self.job.status == self.job.states.waiting
+                unstarted = (not self.submitted
+                             or self.job.status == self.job.states.waiting)
                 if (real_results and unstarted and self._dependencies_deferred
                         and (self.setup or self.sent_files)):
                     # Persist invalidation before touching generated input: a
@@ -1073,7 +1080,9 @@ class Simulation(NexusCore):
                 destination /= Path(sourcefile).name
             # Preserve copy2's same-file protection and destination symlinks.
             if destination.exists() and os.path.samefile(sourcefile,destination):
-                raise shutil.SameFileError(f'{sourcefile!r} and {str(destination)!r} are the same file')
+                raise shutil.SameFileError(
+                    f'{sourcefile!r} and {str(destination)!r} are the same file'
+                    )
             if destination.is_symlink():
                 destination = destination.resolve()
             temporary = None
@@ -1105,7 +1114,10 @@ class Simulation(NexusCore):
     #end def save_image
 
 
-    def load_image(self, imagepath: StrPath | None = None, *, preserve_paths=False) -> bool:
+    def load_image(self,
+                   imagepath: StrPath | None = None,
+                   *,
+                   preserve_paths            = False) -> bool:
         if imagepath is None:
             imagepath = os.path.join(self.imlocdir, self.sim_image)
 
@@ -1320,7 +1332,9 @@ class Simulation(NexusCore):
 
 
     def bind_submission_preparation(self):
-        self.job._prepare_submission = partial(self.prepare_submission, directory=os.getcwd())
+        self.job._prepare_submission = partial(
+            self.prepare_submission, directory=os.getcwd()
+            )
 
 
     def send_files(self,*,enter=True):
@@ -1398,7 +1412,8 @@ class Simulation(NexusCore):
                     self.submission_state = 'waiting'
                     self.process_id       = None
                     self.job.system_id    = None
-                elif isinstance(self.job.get_machine(), Workstation) and not nexus_config.generate_only:
+                elif (isinstance(self.job.get_machine(), Workstation)
+                      and not nexus_config.generate_only):
                     workstation_recovery.bind_checkpoint(self)
                     self.submission_state = 'waiting'
                     self.process_id = self.job.system_id = None
@@ -1599,7 +1614,8 @@ class Simulation(NexusCore):
         stages = nexus_config.effective_stages
         if nexus_config.preparation_only:
             finished = ((SimStage.write_input not in stages or self.setup)
-                        and (SimStage.send_files not in stages or self.sent_files)) or self.block
+                        and (SimStage.send_files not in stages
+                             or self.sent_files)) or self.block
         else:
             finished = self.finished or self.block
         if not self.block and not self.block_subcascade and not self.failed:
@@ -1708,7 +1724,8 @@ class Simulation(NexusCore):
                     self.job.system_id                = self.process_id
             else:
                 # continue from interruption
-                if self.submitted and not self.finished and not nexus_config.preparation_only:
+                if (self.submitted and not self.finished
+                        and not nexus_config.preparation_only):
                     if nexus_config.dynamic:
                         machine = get_machine(Job.machine)
                         if isinstance(machine,Workstation):
@@ -1718,9 +1735,13 @@ class Simulation(NexusCore):
 
                     machine = self.job.get_machine()
                     recovered = False
-                    if isinstance(machine, Workstation) and not nexus_config.dynamic and not nexus_config.generate_only:
+                    if (isinstance(machine, Workstation)
+                            and not nexus_config.dynamic
+                            and not nexus_config.generate_only):
                         workstation_recovery.bind_checkpoint(self)
-                        recovered = workstation_recovery.restore(self, observe_only=self.block)
+                        recovered = workstation_recovery.restore(
+                            self, observe_only=self.block
+                            )
                     if not recovered and not self.block:
                         self.bind_submission_preparation()
                         self.job.system_id = self.process_id # load process id of job
@@ -1816,7 +1837,10 @@ class Simulation(NexusCore):
                     self.record_timestamp('submitted')
                     self.job._workstation_checkpoint('attempting')
                 process = Popen(command,
-                                env       = workstation_recovery.launch_environment(job,env) if local_checkpoint else env,
+                                env       = (
+                                    workstation_recovery.launch_environment(job,env)
+                                    if local_checkpoint else env
+                                    ),
                                 stdout    = fout,
                                 stderr    = ferr,
                                 shell     = True,
@@ -2740,10 +2764,12 @@ class sim_err_handler:
                 # Logging may fail before directories exist or on a full or
                 # unwritable filesystem. Preserve the simulation exception.
                 print("".join(exc_msg),end="",file=sys.stderr)
-                print(f"Unable to write simulation log '{self.logfile}': {log_error}",file=sys.stderr)
+                print(f"Unable to write simulation log '{self.logfile}': "
+                      f"{log_error}",file=sys.stderr)
                 loc = "The original traceback was written to stderr."
             else:
-                loc = f"See the simulation log file at '{self.sim.locdir}/{self.sim.nexus_logfile}'"
+                loc = (f"See the simulation log file at "
+                       f"'{self.sim.locdir}/{self.sim.nexus_logfile}'")
 
             err = f"Error occurred in simulation '{self.sim.identifier}'."
             lenloc = len(loc) + 4 # Padding around error message

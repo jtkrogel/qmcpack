@@ -1986,7 +1986,8 @@ class Supercomputer(Machine):
         if self.queue_query_command is not None:
             return self.queue_query_command
         commands = {'qstat':'qstat -a', 'qstata':'qstat', 'llq':'llq', 'bjobs':'bjobs',
-                    'sacct':'sacct --allocations --noheader --parsable2 --format=JobIDRaw,State%64',
+                    'sacct':('sacct --allocations --noheader --parsable2 '
+                             '--format=JobIDRaw,State%64'),
                     'test_query':None}
         if self.queue_querier=='squeue':
             if self.user is False:
@@ -2000,7 +2001,8 @@ class Supercomputer(Machine):
 
 
     def process_queue_response(self,output,error,returncode):
-        """Normalize scheduler success/empty replies; sites may adapt known diagnostics."""
+        ("Normalize scheduler success/empty replies; "
+         "sites may adapt known diagnostics.")
         return normalize_queue_response(self.queue_querier, output, error, returncode)
 
 
@@ -2044,7 +2046,8 @@ class Supercomputer(Machine):
                 raise ValueError('LSF empty marker mixed with other queue output')
             spid = tokens[0]
             if '.' in spid:
-                spid = str(scalar_job_id('llq',spid)) if backend=='llq' else spid.split('.')[0]
+                spid = (str(scalar_job_id('llq',spid)) if backend=='llq'
+                        else spid.split('.')[0])
             # Recognize array/heterogeneous identifiers belonging to other
             # queue users without changing existing scalar-ID ownership.
             scalar_id = spid.split('_')[0].split('+')[0].split('[')[0]
@@ -2081,7 +2084,8 @@ class Supercomputer(Machine):
                     #endif
                     if spid.isdigit() and len(tokens)==11:
                         pid = int(spid)
-                        jid,uname,qname,jname,sessid,nodes,tasks,mem,rtime,status,etime = tokens
+                        (jid,uname,qname,jname,sessid,nodes,tasks,mem,
+                         rtime,status,etime) = tokens
                         if status in self.job_states:
                             queue[pid] = self.job_states[status]
                         else:
@@ -2221,7 +2225,8 @@ class Supercomputer(Machine):
             base,dot,suffix = native.partition('.')
             if not base.isascii() or not base.isdigit():
                 scalar = base.split('_')[0].split('+')[0].split('[')[0]
-                if scalar.isascii() and scalar.isdigit() and any(c in base for c in '_+['):
+                if (scalar.isascii() and scalar.isdigit()
+                        and any(c in base for c in '_+[')):
                     continue # unrelated array/heterogeneous record, not a scalar ID
                 raise ValueError('Invalid sacct job ID: '+native)
             pid = int(base)
@@ -2232,7 +2237,8 @@ class Supercomputer(Machine):
                 # Using the step state could release dependent jobs too early.
                 steps.add(pid)
                 continue
-            if status.startswith('CANCELLED by ') and status[len('CANCELLED by '):].isdigit():
+            if (status.startswith('CANCELLED by ')
+                    and status[len('CANCELLED by '):].isdigit()):
                 status = 'CANCELLED'
             status = status.rstrip('+')
             if status not in self.job_states:
@@ -2265,7 +2271,8 @@ class Supercomputer(Machine):
         """
         if self.queue_query_command is not None:
             return None
-        return self.get_queue_query_command()+' --jobs='+','.join(str(pid) for pid in sorted(ids))
+        return (self.get_queue_query_command()+' --jobs='
+                +','.join(str(pid) for pid in sorted(ids)))
 
 
     def _resolve_missing_allocations(self,queue,ids=None,*,query_accounting=False):
@@ -2302,7 +2309,8 @@ class Supercomputer(Machine):
             self.warn('Accounting has no allocation record for tracked jobs '
                       + ', '.join(str(pid) for pid in sorted(owned_missing))
                       + '; retaining active tracking until allocation evidence arrives. '
-                      'A site may configure queue_fallback_command for a current-queue view.')
+                      'A site may configure queue_fallback_command '
+                      'for a current-queue view.')
         self._missing_accounting_ids = owned_missing
 
 
@@ -2326,7 +2334,8 @@ class Supercomputer(Machine):
         for pid,state in queue.items():
             if (not isinstance(pid,int) or isinstance(pid,bool) or pid<=0
                     or not isinstance(state,str) or len(state)==0):
-                raise ValueError('Queue parsers must return positive integer IDs and nonempty states')
+                raise ValueError('Queue parsers must return positive integer IDs '
+                                 'and nonempty states')
 
 
     def queue_job_active(self,pid):
@@ -2342,8 +2351,10 @@ class Supercomputer(Machine):
 
     def query_queue(self,out=None):
         if self.query_with_username and self.user is None:
-            raise RuntimeError(f'querying queue on machine "{self.name}" requires user name\n'
-                               'please provide username via the "user" keyword in settings')
+            raise RuntimeError(
+                f'querying queue on machine "{self.name}" requires user name\n'
+                'please provide username via the "user" keyword in settings'
+                )
         query_accounting = out is None
         if out is None:
             command = self.get_queue_query_command()
@@ -5042,7 +5053,8 @@ class Riker(Supercomputer):
         if job.queue is None:
             job.queue = 'batch'
         if job.queue != 'batch' or job.gpus not in (None, 0):
-            raise ValueError('Riker CPU definition supports only the batch partition without GPUs')
+            raise ValueError('Riker CPU definition supports only the batch '
+                             'partition without GPUs')
         for name in ('cores', 'nodes', 'threads', 'processes_per_node'):
             value = job[name]
             if value is not None and (not isinstance(value, int) or value <= 0):
@@ -5058,7 +5070,9 @@ class Riker(Supercomputer):
             job.run_options.add(cpu_bind='--cpu-bind=cores')
 
     def write_job_header(self, job):
-        if job.threads > self.cores_per_node or (job.processes_per_node is not None and job.processes_per_node * job.threads > self.cores_per_node):
+        if (job.threads > self.cores_per_node
+                or (job.processes_per_node is not None
+                    and job.processes_per_node * job.threads > self.cores_per_node)):
             raise ValueError('Riker process/thread request exceeds CPU node capacity')
         c = '#!/bin/bash\n'
         c += f'#SBATCH --job-name={job.name}\n'

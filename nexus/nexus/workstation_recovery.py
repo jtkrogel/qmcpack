@@ -44,11 +44,13 @@ def observe_process(pid):
                 result['cwd'] = str((directory/'cwd').resolve(strict=True))
             except (PermissionError, FileNotFoundError):
                 result['cwd'] = None
-            result['command'] = (directory/'cmdline').read_bytes().decode(errors='replace').split('\0')[:-1]
+            result['command'] = ((directory/'cmdline').read_bytes()
+                                 .decode(errors='replace').split('\0')[:-1])
             try:
                 environment = (directory/'environ').read_bytes().split(b'\0')
                 result['execution_id'] = next((entry.split(b'=', 1)[1].decode()
-                    for entry in environment if entry.startswith((EXECUTION_ENV+'=').encode())), None)
+                    for entry in environment
+                    if entry.startswith((EXECUTION_ENV+'=').encode())), None)
             except PermissionError:
                 result['execution_id'] = None
             # The process can exit and its PID can be reused while we read
@@ -82,7 +84,8 @@ def observe_process(pid):
                                  text           = True,
                                  env            = dict(os.environ, LC_ALL='C')
                                  )
-    token = re.search(r'(?:^|\s)'+EXECUTION_ENV+r'=([0-9a-f]{32})(?:\s|$)', environment.stdout)
+    token = re.search(r'(?:^|\s)'+EXECUTION_ENV+r'=([0-9a-f]{32})(?:\s|$)',
+                      environment.stdout)
     return dict(host_identity(),
                 pid          = pid,
                 start        = ' '.join(fields[1:6]),
@@ -109,7 +112,8 @@ def matches_job(job, observed):
     command = observed['command']
     machine = job.get_machine()
     search_path = job.env.get('PATH') if job.env is not None else None
-    launch = (job.run_command(machine.app_launcher, serial=job.serial) if job.serial is not None
+    launch = (job.run_command(machine.app_launcher, serial=job.serial)
+              if job.serial is not None
               else job.run_command(machine.app_launcher))
     for expected in (shlex.split(job.app_command), shlex.split(launch)):
         if command == expected:
@@ -132,7 +136,11 @@ def discover_execution(job, saved):
     if Path('/proc/self/stat').is_file():
         pids = [int(path.name) for path in Path('/proc').iterdir() if path.name.isdigit()]
     else:
-        result = subprocess.run(['ps', '-axo', 'pid='], capture_output=True, text=True, check=True)
+        result = subprocess.run(['ps', '-axo', 'pid='],
+                                capture_output = True,
+                                text           = True,
+                                check          = True
+                                )
         pids = [int(value) for value in result.stdout.split()]
     matches = {}
     for pid in pids:
@@ -144,7 +152,8 @@ def discover_execution(job, saved):
                 continue
         observed = observe_process(pid)
         token = saved.get('execution_id')
-        if ((token is not None and observed is not None and observed.get('execution_id') == token)
+        if ((token is not None and observed is not None
+             and observed.get('execution_id') == token)
                 or (token is None and matches_job(job, observed))):
             matches[pid] = observed
     # A shell and its application are one execution, not two competing jobs.
@@ -204,8 +213,11 @@ def outputs_complete(sim):
     paths += [Path(probe.locdir)/name for name in probe.get_output_files()]
     # A previous attempt may have left complete output in this directory.
     # That alone cannot establish that the interrupted retry succeeded.
-    stamp = ({} if sim.process_identity is None else sim.process_identity).get('attempted_at_ns', 0)
-    if not any(path.is_file() and path.stat().st_size > 0 and path.stat().st_mtime_ns >= stamp
+    stamp = ({} if sim.process_identity is None else sim.process_identity).get(
+        'attempted_at_ns', 0
+        )
+    if not any(path.is_file() and path.stat().st_size > 0
+               and path.stat().st_mtime_ns >= stamp
                for path in paths):
         return False
     probe.check_sim_status()
@@ -216,7 +228,8 @@ def restore(sim, *, observe_only=False):
     """Adopt a verified execution or completed outputs; otherwise retain rerun."""
     machine, job = sim.job.get_machine(), sim.job
     saved = {} if sim.process_identity is None else sim.process_identity
-    different_boot = saved.get('boot') is not None and saved['boot'] != host_identity()['boot']
+    different_boot = (saved.get('boot') is not None
+                      and saved['boot'] != host_identity()['boot'])
     current = None if different_boot else observe_process(sim.process_id)
     if saved.get('start') is not None:
         observed = current if same_execution(saved, current) else None
@@ -225,7 +238,8 @@ def restore(sim, *, observe_only=False):
     if observed is None and not different_boot and (saved.get('execution_id') is not None
             or (saved.get('start') is None and sim.submission_state != 'waiting')):
         observed = discover_execution(job, saved)
-    if observed is None and not (sim.process_id is not None or sim.submission_state == 'attempting'):
+    if observed is None and not (sim.process_id is not None
+                                 or sim.submission_state == 'attempting'):
         return False
     complete = observed is None and not observe_only and outputs_complete(sim)
     if observed is None and not complete:
@@ -236,7 +250,8 @@ def restore(sim, *, observe_only=False):
     machine.waiting.discard(iid)
     if observed is not None:
         from .developer import obj
-        identity = dict(saved, **{key: observed[key] for key in ('host', 'boot', 'pid', 'start', 'uid')})
+        identity = dict(saved, **{key: observed[key]
+                                  for key in ('host', 'boot', 'pid', 'start', 'uid')})
         identity['execution_id'] = saved.get('execution_id')
         if identity['execution_id'] is None or len(identity['execution_id'])==0:
             identity['execution_id'] = observed.get('execution_id')

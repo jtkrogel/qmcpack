@@ -293,7 +293,9 @@ class NexusConfig:
 
     @property
     def preparation_only(self) -> bool:
-        return not self.effective_stages & (SimStage.submit | SimStage.get_output | SimStage.analyze)
+        return not self.effective_stages & (
+            SimStage.submit | SimStage.get_output | SimStage.analyze
+            )
 
     def restore_defaults(self) -> None:
         """Restore all config variables to their default values."""

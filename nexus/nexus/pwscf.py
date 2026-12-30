@@ -252,7 +252,8 @@ class Pwscf(Simulation):
             else: # use relative symbolic links without changing directory
                 link_loc = Path(self.locdir) / c.outdir / (c.prefix+'.save')
                 density = Path(result.location).absolute()
-                if density.name not in ('charge-density.hdf5','charge-density.dat') or not density.is_file():
+                if (density.name not in ('charge-density.hdf5','charge-density.dat')
+                        or not density.is_file()):
                     raise FileNotFoundError(f'Charge density not found at {density}')
                 #end if
                 sources = [density]
@@ -263,7 +264,8 @@ class Pwscf(Simulation):
                 link_loc.mkdir(parents=True,exist_ok=True)
                 for source in sources:
                     destination = link_loc / source.name
-                    if destination.is_symlink() and destination.resolve()==source.resolve():
+                    if (destination.is_symlink()
+                            and destination.resolve()==source.resolve()):
                         continue
                     #end if
                     # An existing file or different link is an error, never

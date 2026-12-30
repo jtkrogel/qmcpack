@@ -30,12 +30,14 @@ EXECUTION_EVENTS = ('submitted', 'exited_queue', 'timed_out', 'failed',
 def loadleveler_summary_count(text):
     """Read a complete count summary, allowing whitespace and state-label changes."""
     normalized = ' '.join(text.split()).rstrip('.').casefold()
-    match = re.fullmatch(r'([0-9]+) job step(?:s|\(s\))? in queue((?:, [0-9]+ [a-z][a-z _-]*)*)',
+    match = re.fullmatch(r'([0-9]+) job step(?:s|\(s\))? in queue'
+                         r'((?:, [0-9]+ [a-z][a-z _-]*)*)',
                          normalized)
     if match is None:
         return None
     count = int(match.group(1))
-    if count==0 and any(int(value)!=0 for value in re.findall(r', ([0-9]+) ', match.group(2))):
+    if count==0 and any(int(value)!=0
+                        for value in re.findall(r', ([0-9]+) ', match.group(2))):
         raise ValueError('Inconsistent LoadLeveler zero-job summary')
     return count
 
@@ -102,7 +104,9 @@ def checkpoint_submission(sim, state, system_id=None, *, directory):
 
 
 def bind_checkpoint(sim):
-    sim.job._submission_checkpoint = partial(checkpoint_submission, sim, directory=os.getcwd())
+    sim.job._submission_checkpoint = partial(
+        checkpoint_submission, sim, directory=os.getcwd()
+        )
 
 
 # An unavailable lookup cannot rule out a job that is already running.
@@ -239,7 +243,9 @@ def default_submission_query(machine):
             if isinstance(variables, dict):
                 directory = variables.get('PBS_O_WORKDIR')
             else:
-                match = re.search(r'(?:^|,)PBS_O_WORKDIR=(.*?)(?=,[A-Za-z_]\w*=|$)', variables)
+                match = re.search(
+                    r'(?:^|,)PBS_O_WORKDIR=(.*?)(?=,[A-Za-z_]\w*=|$)', variables
+                    )
                 directory = match.group(1) if match is not None else None
             job = QueueJob(
                 system_id = scalar_job_id('qstat', native),
@@ -263,7 +269,10 @@ def default_submission_query(machine):
             if native is None:
                 raise ValueError('Unrecognized LSF long-format response')
             def field(label):
-                match = re.search(r'(?:^|[,;]\s*|\n\s*)' + re.escape(label) + r'\s*<([^>]+)>', block)
+                match = re.search(
+                    r'(?:^|[,;]\s*|\n\s*)' + re.escape(label) + r'\s*<([^>]+)>',
+                    block
+                    )
                 if match is None:
                     raise ValueError(f'Missing LSF {label}')
                 return re.sub(r'\n[ \t]*', '', match.group(1))
@@ -337,8 +346,10 @@ def default_submission_query(machine):
     backend = machine.queue_querier
     user = machine.user if isinstance(machine.user, str) else getpass.getuser()
     readers = {
-        'squeue': (f"squeue --noheader --user={quote(user)} --format='%i|%j|%Z|%u'", parse_slurm_identity),
-        'sacct': (f"squeue --noheader --user={quote(user)} --format='%i|%j|%Z|%u'", parse_slurm_identity),
+        'squeue': (f"squeue --noheader --user={quote(user)} "
+                   "--format='%i|%j|%Z|%u'", parse_slurm_identity),
+        'sacct': (f"squeue --noheader --user={quote(user)} "
+                  "--format='%i|%j|%Z|%u'", parse_slurm_identity),
         'qstat': ('qstat -f', parse_pbs_identity),
         'bjobs': ('bjobs -l', parse_lsf_identity),
         'llq': ('llq -l', parse_loadleveler_identity),
@@ -364,7 +375,8 @@ def lookup_submissions(machine, execute):
         if reader is None:
             lookup = LookupResult(
                 status  = LookupStatus.UNSUPPORTED,
-                message = f'{backend} does not expose verified submission-directory metadata',
+                message = (f'{backend} does not expose verified '
+                           'submission-directory metadata'),
                 )
             return lookup
         command, parser = reader
@@ -379,7 +391,8 @@ def lookup_submissions(machine, execute):
         represented = {job.system_id for job in jobs}
         # A truncated reply can still contain valid rows. Missing a tracked
         # job here could make an existing submission look safe to repeat.
-        required = active_ids if machine.query_with_username else active_ids & machine.processes.keys()
+        required = (active_ids if machine.query_with_username
+                    else active_ids & machine.processes.keys())
         if backend!='sacct' and len(required-represented)>0:
             lookup = LookupResult(
                 status  = LookupStatus.UNAVAILABLE,
@@ -391,7 +404,8 @@ def lookup_submissions(machine, execute):
             jobs   = jobs,
             )
         return lookup
-    except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as error:
+    except (OSError, RuntimeError, ValueError, KeyError,
+            TypeError, AttributeError) as error:
         lookup = LookupResult(
             status  = LookupStatus.UNAVAILABLE,
             message = f'{backend} identity metadata unavailable: {error}',
@@ -413,7 +427,8 @@ def prepare_recorder(sim):
     # A job may start and leave the queue while Nexus is down. Its start
     # record lets us identify that run even if Nexus never saved the job ID.
     for path in (os.path.abspath(sim.locdir), sim.job.abs_dir):
-        if not isinstance(path, str) or not os.path.isabs(path) or '\n' in path or '\x00' in path:
+        if (not isinstance(path, str) or not os.path.isabs(path)
+                or '\n' in path or '\x00' in path):
             raise ValueError('Missing or invalid submission directory')
     fields = ['version=1', 'machine=' + machine.name, 'identifier=' + sim.identifier,
               'simulation_directory=' + os.path.realpath(os.path.abspath(sim.locdir)),
@@ -461,7 +476,8 @@ printf '%s\\n' \\
 def recording_command(job):
     # A missing recorder must not abort the application under shell errexit.
     script = job.recording_script
-    return '' if script is None else '/bin/sh ' + quote(script) + ' >/dev/null 2>&1 || :\n'
+    return ('' if script is None
+            else '/bin/sh ' + quote(script) + ' >/dev/null 2>&1 || :\n')
 
 
 def archive_receipts(image_directory):
@@ -544,7 +560,9 @@ def reconcile_submissions(manager):
     pending_ids = {sim.simid for sim in pending}
     known_by_machine = {}
     for sim in owners:
-        known_by_machine.setdefault(sim.job.machine,set()).update((sim.process_id,sim.job.system_id))
+        known_by_machine.setdefault(sim.job.machine,set()).update(
+            (sim.process_id,sim.job.system_id)
+            )
     # Passive retry discovery uses ordinary queue observations. Only new,
     # unowned IDs or a changed receipt directory cause additional inspection.
     # A user may resubmit a failed job by hand while another branch is
@@ -553,7 +571,8 @@ def reconcile_submissions(manager):
     for sim in owners:
         if sim.simid in pending_ids or sim._submission_recovery_unresolved:
             continue
-        failed = sim.failed or (sim.is_bundle and any(member.failed for member in sim.sims))
+        failed = (sim.failed
+                  or (sim.is_bundle and any(member.failed for member in sim.sims)))
         # A killed replacement adoption may have reset the failed member but
         # not yet published the owner's new ID. The old finished owner must
         # still discover that replacement, without requeueing ordinary finished
@@ -599,14 +618,19 @@ def reconcile_submissions(manager):
                     raise ValueError('Incomplete submission receipt')
                 # A copied run tree can contain records from a different
                 # submission. A matching job number alone is insufficient.
-                if fields['machine'] != machine.name or fields['identifier'] != sim.identifier:
+                if (fields['machine'] != machine.name
+                        or fields['identifier'] != sim.identifier):
                     continue
                 local = os.path.abspath(sim.locdir)
-                locations = (local, fields['simulation_directory'], fields['submission_directory'])
-                if any(not os.path.isabs(value) or '\n' in value or '\x00' in value for value in locations):
+                locations = (local, fields['simulation_directory'],
+                             fields['submission_directory'])
+                if any(not os.path.isabs(value) or '\n' in value or '\x00' in value
+                       for value in locations):
                     raise ValueError('Invalid receipt directory')
-                if (os.path.realpath(fields['simulation_directory']) != os.path.realpath(local)
-                        or os.path.realpath(fields['submission_directory']) != submission_directory):
+                if (os.path.realpath(fields['simulation_directory'])
+                        != os.path.realpath(local)
+                        or os.path.realpath(fields['submission_directory'])
+                        != submission_directory):
                     continue
                 native = fields['job_id']
                 backend = machine.queue_querier
@@ -617,7 +641,9 @@ def reconcile_submissions(manager):
                     pid = int(output.strip())
                 else:
                     pid = scalar_job_id(backend, native)
-                started = datetime.fromisoformat(fields['started_at'].replace('Z', '+00:00'))
+                started = datetime.fromisoformat(
+                    fields['started_at'].replace('Z', '+00:00')
+                    )
                 if started.tzinfo is None:
                     raise ValueError('Receipt start time lacks timezone')
                 receipt = Receipt(
@@ -639,7 +665,8 @@ def reconcile_submissions(manager):
         return scan
 
     def newest_receipt(sim, scan):
-        """Choose a strictly ordered execution; ambiguous same-time records require review."""
+        ("Choose a strictly ordered execution; "
+         "ambiguous same-time records require review.")
         records = list(scan.records)
         known = [record for record in records if record.system_id == sim.process_id]
         # Job numbers can wrap. Compare start times so an older attempt
@@ -658,7 +685,8 @@ def reconcile_submissions(manager):
             return None, ''
         newest = max(record.started for record in candidates)
         if len(known)>0 and newest == cutoff:
-            return None, 'Execution receipt ordering relative to the saved job is indistinguishable'
+            return None, ('Execution receipt ordering relative to the saved job '
+                          'is indistinguishable')
         choices = [record for record in candidates if record.started == newest]
         if len({record.system_id for record in choices}) != 1:
             return None, 'Multiple execution receipts have indistinguishable start times'
@@ -699,7 +727,9 @@ def reconcile_submissions(manager):
             lookup = lookups[machine.name]
         if passive:
             if lookup.status is LookupStatus.UNAVAILABLE:
-                sim._submission_passive_retry_at = now + float(machine.submission_recovery_wait)
+                sim._submission_passive_retry_at = (
+                    now + float(machine.submission_recovery_wait)
+                    )
             else:
                 sim._submission_seen_unowned  = unowned
                 sim._submission_receipt_stamp = _receipt_directory_stamp(sim)
@@ -725,14 +755,16 @@ def reconcile_submissions(manager):
             continue
         scan = scan_receipts(sim, machine, directory)
         # A receipt's native ID remains useful on backends without cwd queries.
-        receipt_active = [record for record in scan.records if machine.queue_job_active(record.system_id)]
+        receipt_active = [record for record in scan.records
+                          if machine.queue_job_active(record.system_id)]
         if len({record.system_id for record in receipt_active}) > 1:
             _unresolved(sim, 'Multiple receipted jobs remain active')
             continue
         if len(receipt_active)>0:
             record = receipt_active[0]
             proposals.append((sim, record.system_id, True,
-                              record.system_id != known or sim.failed or not sim.submitted))
+                              record.system_id != known or sim.failed
+                              or not sim.submitted))
             continue
         record, ambiguity = newest_receipt(sim, scan)
         if len(ambiguity)>0:
