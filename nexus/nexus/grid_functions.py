@@ -2283,7 +2283,7 @@ class ParallelotopeGrid(StructuredGridWithAxes):
             centered = True
             corner = d.corner - shift
         else:
-            centered = np.abs(shift - d.corner).max() < 1e-6
+            centered = bool(np.abs(shift - d.corner).max() < 1e-6)
             corner = None if centered else d.corner
 
         self.initialize(
