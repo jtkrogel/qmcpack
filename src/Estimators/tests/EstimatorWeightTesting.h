@@ -15,7 +15,11 @@ namespace qmcplusplus::testing
 class WeightCountingRandom : public FakeRandom<double>
 {
 public:
-  double operator()() override { ++calls; return 0.137; }
+  double operator()() override
+  {
+    ++calls;
+    return 0.137;
+  }
   size_t calls = 0;
 };
 
@@ -27,11 +31,12 @@ inline void checkEstimatorWeightErrors(OperatorEstBase& estimator, ParticleSet& 
     estimator.zero();
     PooledData<double> before, after;
     estimator.packData(before);
-    OperatorEstBase::Counters counters_before(estimator.getCounterDataSize()), counters_after(estimator.getCounterDataSize());
+    OperatorEstBase::Counters counters_before(estimator.getCounterDataSize()),
+        counters_after(estimator.getCounterDataSize());
     estimator.packCounters(counters_before);
     OperatorEstBase::MCPWalker first(particles.getTotalNum()), bad(particles.getTotalNum());
     first.Weight = 2;
-    bad.Weight = invalid;
+    bad.Weight   = invalid;
     WeightCountingRandom random;
     bool caught = false;
     try

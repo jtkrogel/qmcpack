@@ -26,17 +26,19 @@ namespace qmcplusplus
 class EstimatorKSpaceGrid
 {
 public:
-  using Real = QMCTraits::FullPrecRealType;
+  using Real          = QMCTraits::FullPrecRealType;
   using IntegerVector = TinyVector<int, OHMMS_DIM>;
-  using Position = TinyVector<Real, OHMMS_DIM>;
+  using Position      = TinyVector<Real, OHMMS_DIM>;
   static_assert(OHMMS_DIM == 3, "Estimator reciprocal enumeration requires three spatial coordinates");
 
   std::vector<IntegerVector> integers;
   std::vector<Position> cartesian;
 
-  static EstimatorKSpaceGrid spherical(const Lattice& lattice, Real cutoff,
-                                      const Position& twist = {}, bool include_zero = false,
-                                      std::array<bool, 3> directions = {{true, true, true}})
+  static EstimatorKSpaceGrid spherical(const Lattice& lattice,
+                                       Real cutoff,
+                                       const Position& twist          = {},
+                                       bool include_zero              = false,
+                                       std::array<bool, 3> directions = {{true, true, true}})
   {
     validate(lattice, twist);
     if (!qmcplusplus::isfinite(cutoff) || cutoff <= 0 || !qmcplusplus::isfinite(cutoff * cutoff))
@@ -46,25 +48,30 @@ public:
     for (int d = 0; d < 3; ++d)
     {
       // |n_d+twist_d| = |a_d.k|/(2*pi) <= |a_d|*cutoff/(2*pi).
-      const Real bound = std::sqrt(dot(lattice.Rv[d], lattice.Rv[d])) * cutoff / (2 * M_PI);
+      const Real bound  = std::sqrt(dot(lattice.Rv[d], lattice.Rv[d])) * cutoff / (2 * M_PI);
       const Real margin = 16 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), bound);
-      const Real lo = directions[d] ? std::ceil(-bound - twist[d] - margin) : 0;
-      const Real hi = directions[d] ? std::floor(bound - twist[d] + margin) : 0;
-      if (!qmcplusplus::isfinite(lo) || !qmcplusplus::isfinite(hi) ||
-          lo < std::numeric_limits<int>::min() || hi > std::numeric_limits<int>::max())
+      const Real lo     = directions[d] ? std::ceil(-bound - twist[d] - margin) : 0;
+      const Real hi     = directions[d] ? std::floor(bound - twist[d] + margin) : 0;
+      if (!qmcplusplus::isfinite(lo) || !qmcplusplus::isfinite(hi) || lo < std::numeric_limits<int>::min() ||
+          hi > std::numeric_limits<int>::max())
         throw UniformCommunicateError("Estimator k grid: integer extent is not representable");
       if (hi < lo)
         return {};
-      lower[d] = static_cast<std::int64_t>(lo);
-      upper[d] = static_cast<std::int64_t>(hi);
+      lower[d]               = static_cast<std::int64_t>(lo);
+      upper[d]               = static_cast<std::int64_t>(hi);
       const std::size_t span = upper[d] - lower[d] + 1;
       if (span > static_cast<std::size_t>(std::numeric_limits<int>::max()) / candidates)
         throw UniformCommunicateError("Estimator k grid: candidate count exceeds supported integer range");
       candidates *= span;
     }
-    struct Entry { IntegerVector n; Position k; Real k2; };
+    struct Entry
+    {
+      IntegerVector n;
+      Position k;
+      Real k2;
+    };
     std::vector<Entry> entries;
-    const Real cutoff2 = cutoff * cutoff;
+    const Real cutoff2   = cutoff * cutoff;
     const Real tolerance = 32 * std::numeric_limits<Real>::epsilon() * cutoff2;
     for (std::int64_t i = lower[0]; i <= upper[0]; ++i)
       for (std::int64_t j = lower[1]; j <= upper[1]; ++j)
@@ -72,7 +79,7 @@ public:
         {
           const IntegerVector n{static_cast<int>(i), static_cast<int>(j), static_cast<int>(k)};
           const Position q = lattice.k_cart(Position(n) + twist);
-          const Real q2 = dot(q, q);
+          const Real q2    = dot(q, q);
           if (q2 <= cutoff2 + tolerance && (include_zero || q2 != 0))
             entries.push_back({n, q, q2});
         }
@@ -97,8 +104,7 @@ public:
 
   // Directional cutoffs bound coefficients along the reciprocal cell axes:
   // |n_d+twist_d| |b_d| <= cutoff_d. This is a parallelepiped, not a Cartesian box.
-  static EstimatorKSpaceGrid reciprocalBox(const Lattice& lattice, const Position& cutoffs,
-                                           const Position& twist = {})
+  static EstimatorKSpaceGrid reciprocalBox(const Lattice& lattice, const Position& cutoffs, const Position& twist = {})
   {
     validate(lattice, twist);
     std::array<std::int64_t, 3> lower, upper;
@@ -108,17 +114,17 @@ public:
       if (!qmcplusplus::isfinite(cutoffs[d]) || cutoffs[d] < 0)
         throw UniformCommunicateError("Estimator k grid: directional cutoffs must be finite and nonnegative");
       const Real reciprocal_length = 2 * M_PI * std::sqrt(dot(lattice.Gv[d], lattice.Gv[d]));
-      const Real bound = cutoffs[d] / reciprocal_length;
-      const Real margin = 16 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), bound);
-      const Real lo = std::ceil(-bound - twist[d] - margin);
-      const Real hi = std::floor(bound - twist[d] + margin);
-      if (!qmcplusplus::isfinite(lo) || !qmcplusplus::isfinite(hi) ||
-          lo < std::numeric_limits<int>::min() || hi > std::numeric_limits<int>::max())
+      const Real bound             = cutoffs[d] / reciprocal_length;
+      const Real margin            = 16 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), bound);
+      const Real lo                = std::ceil(-bound - twist[d] - margin);
+      const Real hi                = std::floor(bound - twist[d] + margin);
+      if (!qmcplusplus::isfinite(lo) || !qmcplusplus::isfinite(hi) || lo < std::numeric_limits<int>::min() ||
+          hi > std::numeric_limits<int>::max())
         throw UniformCommunicateError("Estimator k grid: directional integer extent is not representable");
       if (hi < lo)
         return {};
-      lower[d] = static_cast<std::int64_t>(lo);
-      upper[d] = static_cast<std::int64_t>(hi);
+      lower[d]               = static_cast<std::int64_t>(lo);
+      upper[d]               = static_cast<std::int64_t>(hi);
       const std::size_t span = upper[d] - lower[d] + 1;
       if (span > static_cast<std::size_t>(std::numeric_limits<int>::max()) / candidates)
         throw UniformCommunicateError("Estimator k grid: directional candidate count exceeds supported integer range");
@@ -143,8 +149,8 @@ public:
 
   // Explicit points preserve the user's ordering, including any explicitly listed zero.
   static EstimatorKSpaceGrid explicitPoints(const Lattice& lattice,
-                                           const std::vector<IntegerVector>& points,
-                                           const Position& twist = {})
+                                            const std::vector<IntegerVector>& points,
+                                            const Position& twist = {})
   {
     validate(lattice, twist);
     if (points.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))

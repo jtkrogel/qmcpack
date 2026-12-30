@@ -13,5 +13,5 @@ namespace qmcplusplus
 // is performed, and the complete span is inspected for SIMD-friendly reduction.
 bool allFinite(const float* values, std::size_t size);
 bool allFinite(const double* values, std::size_t size);
-}
+} // namespace qmcplusplus
 #endif

@@ -33,7 +33,7 @@ struct AtomicFunction
 {
   Position center;
   std::vector<Primitive> radial;
-  std::vector<Monomial> angular; // actual normalized solid harmonic/cartesian polynomial
+  std::vector<Monomial> angular;       // actual normalized solid harmonic/cartesian polynomial
   std::optional<double> radial_cutoff; // native cutoff; not silently included in an all-space source metric
   bool radial_interpolated = false;
 
@@ -63,23 +63,26 @@ namespace detail
 inline long double binomial(int n, int k)
 {
   long double value = 1;
-  for (int j = 1; j <= k; ++j) value *= static_cast<long double>(n - k + j) / j;
+  for (int j = 1; j <= k; ++j)
+    value *= static_cast<long double>(n - k + j) / j;
   return value;
 }
 // Product-center expansion and analytic Gaussian moments. No spatial quadrature.
-inline long double axisOverlap(int a, int b, long double alpha, long double beta,
-                               long double separation)
+inline long double axisOverlap(int a, int b, long double alpha, long double beta, long double separation)
 {
-  const long double p = alpha + beta;
+  const long double p  = alpha + beta;
   const long double pa = beta * separation / p, pb = -alpha * separation / p;
-  std::array<long double,49> moments{};
-  std::array<long double,25> powers_a{}, powers_b{};
+  std::array<long double, 49> moments{};
+  std::array<long double, 25> powers_a{}, powers_b{};
   powers_a[0] = powers_b[0] = 1;
-  for (int n = 1; n <= a; ++n) powers_a[n] = powers_a[n-1]*pa;
-  for (int n = 1; n <= b; ++n) powers_b[n] = powers_b[n-1]*pb;
+  for (int n = 1; n <= a; ++n)
+    powers_a[n] = powers_a[n - 1] * pa;
+  for (int n = 1; n <= b; ++n)
+    powers_b[n] = powers_b[n - 1] * pb;
   moments[0] = std::sqrt(std::acos(-1.L) / p);
-  for (int n = 2; n <= a + b; n += 2) moments[n] = (n - 1) * moments[n - 2] / (2 * p);
-  long double result = 0;
+  for (int n = 2; n <= a + b; n += 2)
+    moments[n] = (n - 1) * moments[n - 2] / (2 * p);
+  long double result   = 0;
   long double choose_a = 1;
   for (int i = 0; i <= a; ++i)
   {
@@ -87,10 +90,10 @@ inline long double axisOverlap(int a, int b, long double alpha, long double beta
     for (int j = 0; j <= b; ++j)
     {
       if ((i + j) % 2 == 0)
-        result += choose_a * choose_b * powers_a[a-i] * powers_b[b-j] * moments[i+j];
-      choose_b *= static_cast<long double>(b-j)/(j+1);
+        result += choose_a * choose_b * powers_a[a - i] * powers_b[b - j] * moments[i + j];
+      choose_b *= static_cast<long double>(b - j) / (j + 1);
     }
-    choose_a *= static_cast<long double>(a-i)/(i+1);
+    choose_a *= static_cast<long double>(a - i) / (i + 1);
   }
   return result;
 }
@@ -138,12 +141,14 @@ class MolecularMetric
 {
   std::size_t size_;
   std::vector<double> overlaps_;
+
 public:
   explicit MolecularMetric(const std::vector<AtomicFunction>& functions) : size_(functions.size())
   {
     if (size_ == 0 || size_ > overlaps_.max_size() / size_)
       throw std::invalid_argument("Gaussian orbital metric: invalid basis size");
-    for (const auto& function : functions) function.validate();
+    for (const auto& function : functions)
+      function.validate();
     overlaps_.resize(size_ * size_);
     for (std::size_t i = 0; i < size_; ++i)
       for (std::size_t j = 0; j <= i; ++j)
@@ -157,7 +162,8 @@ public:
   std::size_t size() const { return size_; }
   double operator()(std::size_t i, std::size_t j) const
   {
-    if (i >= size_ || j >= size_) throw std::out_of_range("Gaussian orbital metric: AO index out of range");
+    if (i >= size_ || j >= size_)
+      throw std::out_of_range("Gaussian orbital metric: AO index out of range");
     return overlaps_[i * size_ + j];
   }
 

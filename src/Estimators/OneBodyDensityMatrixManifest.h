@@ -34,8 +34,8 @@ public:
     if (inserted)
       entry->second = readESHDF(source.file);
     const auto& offsets = entry->second;
-    if (source.kpoint < 0 || source.kpoint >= offsets.size() ||
-        source.spin < 0 || source.spin >= offsets[source.kpoint].size() || source.band < 0)
+    if (source.kpoint < 0 || source.kpoint >= offsets.size() || source.spin < 0 ||
+        source.spin >= offsets[source.kpoint].size() || source.band < 0)
       return -1;
     const auto& range = offsets[source.kpoint][source.spin];
     return source.band < range.second ? range.first + source.band : -1;
@@ -57,7 +57,7 @@ private:
       for (int spin = 0; spin < spins; ++spin)
       {
         const auto group = "/electrons/kpoint_" + std::to_string(k) + "/spin_" + std::to_string(spin);
-        int count = 0;
+        int count        = 0;
         if (!file.readEntry(count, group + "/number_of_states") || count < 0)
           return {};
         offsets[k].emplace_back(start, count);
@@ -76,7 +76,7 @@ inline void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& i
   std::vector<int> sector_known;
   std::vector<int> auxiliaries;
   Matrix<double> sectors(info.functions.size(), 3), sector_cells(info.functions.size(), 9);
-  sectors = 0;
+  sectors      = 0;
   sector_cells = 0;
   std::vector<std::uint64_t> offsets{0}, source_indices;
   std::vector<orbital_provenance::Position> phase_shifts;
@@ -102,8 +102,9 @@ inline void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& i
     const auto& norm = function.normalization;
     norm_known.push_back(bool(norm.squared_norm));
     squared_norms.push_back(norm.squared_norm.value_or(0));
-    domains.push_back(norm.domain == orbital_provenance::NormDomain::simulation_cell ? "simulation_cell" :
-        norm.domain == orbital_provenance::NormDomain::all_space ? "all_space" : "unknown");
+    domains.push_back(norm.domain == orbital_provenance::NormDomain::simulation_cell ? "simulation_cell"
+                          : norm.domain == orbital_provenance::NormDomain::all_space ? "all_space"
+                                                                                     : "unknown");
     derivations.push_back(norm.derivation.empty() ? "unavailable" : norm.derivation);
     if (norm.domain == orbital_provenance::NormDomain::simulation_cell)
       std::copy(norm.cell.begin(), norm.cell.end(), cells[i]);
@@ -184,7 +185,7 @@ inline void writeManifestSources(hdf_archive& file, const OrbitalProvenance& inf
     }
     if (source.gaussian_basis)
     {
-      const auto* basis = source.gaussian_basis.get();
+      const auto* basis            = source.gaussian_basis.get();
       const auto [entry, inserted] = gaussian_basis_indices.emplace(basis, gaussian_bases.size());
       if (inserted)
         gaussian_bases.push_back(basis);
@@ -267,8 +268,8 @@ void writeBasisManifest(hdf_archive& file, const BasisConstruction& construction
   std::vector<std::complex<double>> raw, normalized;
   bool normalization_known = true;
   for (const auto& function : construction.contributors().functions)
-    normalization_known = normalization_known && function.normalization.squared_norm &&
-        *function.normalization.squared_norm > 0;
+    normalization_known =
+        normalization_known && function.normalization.squared_norm && *function.normalization.squared_norm > 0;
   for (std::size_t i = 0; i < construction.logical().functions.size(); ++i)
   {
     for (const auto& term : construction.row(i))

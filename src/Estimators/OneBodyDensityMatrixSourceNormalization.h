@@ -14,13 +14,14 @@ void validateNativeConstruction(const SPOSet& functions, const Lattice& lattice)
 
 // Resolve single-component eligibility from source coefficient conjugation, not
 // just nearly equal norm and square moments.
-bool needsIndependentImaginaryComponent(const SPOSet& original, const OrbitalProvenance& info,
-                                       std::size_t index);
+bool needsIndependentImaginaryComponent(const SPOSet& original, const OrbitalProvenance& info, std::size_t index);
 
 // For C2R, emit the original channels and appended imaginary helpers in one
 // native evaluation, sharing the existing complex coefficient table.
 std::unique_ptr<SPOSet> makePackedC2RMeasurementComponents(const SPOSet& original,
-    const OrbitalProvenance& info, const std::vector<std::size_t>& indices, std::size_t native_count);
+                                                           const OrbitalProvenance& info,
+                                                           const std::vector<std::size_t>& indices,
+                                                           std::size_t native_count);
 
 // Rebuild only missing imaginary measurement channels from accessible source
 // coefficients at the original mesh/phase. Trial evaluation is unchanged.
@@ -31,17 +32,18 @@ struct GaussianImaginaryComponents
 };
 
 GaussianImaginaryComponents recoverGaussianImaginaryComponents(const SPOSet& original,
-                                                              const OrbitalProvenance& provenance,
-                                                              std::size_t offset);
+                                                               const OrbitalProvenance& provenance,
+                                                               std::size_t offset);
 
 std::unique_ptr<SPOSet> recoverImaginaryMeasurementComponents(const SPOSet& original,
-    const OrbitalProvenance& info, const std::vector<std::size_t>& indices);
+                                                              const OrbitalProvenance& info,
+                                                              const std::vector<std::size_t>& indices);
 
 // Construction-derived norms associated with the supplied computational functions.
 // Gaussian records describe the analytic source before image truncation/radial interpolation/cutoff.
 // A logical source-basis adapter must request norms after its reconstruction;
 // these records do not prescribe undoing a selected rotation or repairing a Gram matrix.
 std::vector<orbital_provenance::Normalization> deriveNativeNormalization(const SPOSet& functions,
-                                                                        const Lattice& lattice);
-}
+                                                                         const Lattice& lattice);
+} // namespace qmcplusplus::obdm_source
 #endif

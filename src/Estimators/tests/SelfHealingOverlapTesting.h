@@ -10,12 +10,17 @@ class PresetDeterminantRatios : public MultiSlaterDetBase
 public:
   Vector<ValueType> values;
   explicit PresetDeterminantRatios(std::size_t count = 2) : MultiSlaterDetBase("preset"), values(count)
-  { C = std::make_shared<std::vector<ValueType>>(count, 1); }
+  {
+    C = std::make_shared<std::vector<ValueType>>(count, 1);
+  }
   std::string getClassName() const override { return "PresetDeterminantRatios"; }
   void calcIndividualDetRatios(Vector<ValueType>& output) override { output = values; }
   std::vector<TWFFastDerivWrapper::MultiDiracDetView> getMultiDiracDetViews() const override { return {}; }
   PsiValue ratio(ParticleSet&, int) override { return 1; }
-  LogValue evaluateLog(const ParticleSet&, ParticleSet::ParticleGradient&, ParticleSet::ParticleLaplacian&) override { return 0; }
+  LogValue evaluateLog(const ParticleSet&, ParticleSet::ParticleGradient&, ParticleSet::ParticleLaplacian&) override
+  {
+    return 0;
+  }
   void acceptMove(ParticleSet&, int, bool) override {}
   void restore(int) override {}
   void registerData(ParticleSet&, WFBufferType&) override {}
@@ -23,7 +28,9 @@ public:
   void copyFromBuffer(ParticleSet&, WFBufferType&) override {}
   void evaluateDerivatives(ParticleSet&, const OptVariables&, Vector<ValueType>&, Vector<ValueType>&) override {}
   std::unique_ptr<WaveFunctionComponent> makeClone(ParticleSet&) const override
-  { return std::make_unique<PresetDeterminantRatios>(*this); }
+  {
+    return std::make_unique<PresetDeterminantRatios>(*this);
+  }
 };
-}
+} // namespace qmcplusplus::testing
 #endif

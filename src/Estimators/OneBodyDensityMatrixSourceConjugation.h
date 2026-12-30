@@ -13,8 +13,10 @@ namespace qmcplusplus::obdm_source
 // field. R2R interpolation preserves that identity. A norm/square cancellation
 // cannot establish it: arbitrarily small independent coefficients may be hidden.
 template<class GVectors, class Coefficients>
-bool sourceIsRealUpToPhase(const GVectors& vectors, const Coefficients& coefficients,
-                          const std::array<int, 3>& mesh, const orbital_provenance::Position& twist)
+bool sourceIsRealUpToPhase(const GVectors& vectors,
+                           const Coefficients& coefficients,
+                           const std::array<int, 3>& mesh,
+                           const orbital_provenance::Position& twist)
 {
   if (vectors.size() != coefficients.size())
     throw std::invalid_argument("1RDM source conjugation: coefficient/vector extent mismatch");
@@ -23,8 +25,7 @@ bool sourceIsRealUpToPhase(const GVectors& vectors, const Coefficients& coeffici
   for (int d = 0; d < 3; ++d)
   {
     const double value = 2 * twist[d];
-    if (!orbital_provenance::finite(value) ||
-        std::abs(value) > std::numeric_limits<int>::max())
+    if (!orbital_provenance::finite(value) || std::abs(value) > std::numeric_limits<int>::max())
       throw std::invalid_argument("1RDM source conjugation: unsupported translation sector");
     if (std::abs(value - std::round(value)) > 1e-8)
       return false;
@@ -47,25 +48,26 @@ bool sourceIsRealUpToPhase(const GVectors& vectors, const Coefficients& coeffici
     {
       const std::int64_t n = mesh[d], lower = (n - 1) / 2 - n + 1;
       const auto value = -g[d] - shift[d];
-      result[d] = ((value - lower) % n + n) % n + lower;
+      result[d]        = ((value - lower) % n + n) % n + lower;
     }
     return result;
   };
-  const auto largest = std::max_element(retained.begin(), retained.end(),
-      [](const auto& a, const auto& b) { return std::abs(a.second) < std::abs(b.second); });
+  const auto largest = std::max_element(retained.begin(), retained.end(), [](const auto& a, const auto& b) {
+    return std::abs(a.second) < std::abs(b.second);
+  });
   if (largest == retained.end() || std::abs(largest->second) == 0)
     throw std::invalid_argument("1RDM source conjugation: zero retained source");
   const auto partner = retained.find(opposite(largest->first));
   if (partner == retained.end() || std::abs(partner->second) == 0)
     return false;
-  auto phase_squared = partner->second / std::conj(largest->second);
+  auto phase_squared     = partner->second / std::conj(largest->second);
   const double tolerance = 64 * std::numeric_limits<double>::epsilon();
   if (std::abs(std::abs(phase_squared) - 1) > tolerance)
     return false;
   phase_squared /= std::abs(phase_squared);
   for (const auto& [g, coefficient] : retained)
   {
-    const auto found = retained.find(opposite(g));
+    const auto found  = retained.find(opposite(g));
     const auto paired = found == retained.end() ? std::complex<double>{} : found->second;
     // Scale to each pair, so a tiny independently phased coefficient is not
     // classified as zero simply because the orbital norm is dominated elsewhere.

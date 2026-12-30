@@ -25,80 +25,92 @@ std::complex<double> evaluate(const OrbitalProvenance& info, std::size_t orbital
   for (const auto& term : info.functions[orbital].expansion)
   {
     const auto& k = *info.sources[term.source].cartesian_k;
-    value += term.coefficient * std::exp(std::complex<double>(0, k[0]*r[0]+k[1]*r[1]+k[2]*r[2]));
+    value += term.coefficient * std::exp(std::complex<double>(0, k[0] * r[0] + k[1] * r[1] + k[2] * r[2]));
   }
   return value;
 }
-}
-TEST_CASE("HEG provenance reproduces native real functions and independent cell norms", "[wavefunction][orbital_provenance]")
+} // namespace
+TEST_CASE("HEG provenance reproduces native real functions and independent cell norms",
+          "[wavefunction][orbital_provenance]")
 {
-  const auto info = makePlaneWaveProvenance("real", {{0,0,0}, {pi,0,0}, {0,2*pi/3,0}}, reference_cell, {0,0,0}, false, true);
+  const auto info = makePlaneWaveProvenance("real", {{0, 0, 0}, {pi, 0, 0}, {0, 2 * pi / 3, 0}}, reference_cell,
+                                            {0, 0, 0}, false, true);
   REQUIRE(info.functions.size() == 5);
   info.validate(5);
-  CHECK(info.functions[0].normalization.factor() == Catch::Approx(1/std::sqrt(30.0)));
+  CHECK(info.functions[0].normalization.factor() == Catch::Approx(1 / std::sqrt(30.0)));
   for (std::size_t i = 1; i < 5; ++i)
-    CHECK(info.functions[i].normalization.factor() == Catch::Approx(1/std::sqrt(15.0)));
-  const Position r{.37,.41,.29};
+    CHECK(info.functions[i].normalization.factor() == Catch::Approx(1 / std::sqrt(15.0)));
+  const Position r{.37, .41, .29};
   CHECK(evaluate(info, 0, r).real() == Catch::Approx(1));
-  CHECK(evaluate(info, 1, r).real() == Catch::Approx(std::cos(pi*r[0])));
-  CHECK(evaluate(info, 2, r).real() == Catch::Approx(std::sin(pi*r[0])));
-  CHECK(evaluate(info, 3, r).real() == Catch::Approx(std::cos(2*pi*r[1]/3)));
-  CHECK(evaluate(info, 4, r).real() == Catch::Approx(std::sin(2*pi*r[1]/3)));
+  CHECK(evaluate(info, 1, r).real() == Catch::Approx(std::cos(pi * r[0])));
+  CHECK(evaluate(info, 2, r).real() == Catch::Approx(std::sin(pi * r[0])));
+  CHECK(evaluate(info, 3, r).real() == Catch::Approx(std::cos(2 * pi * r[1] / 3)));
+  CHECK(evaluate(info, 4, r).real() == Catch::Approx(std::sin(2 * pi * r[1] / 3)));
   // Reference functions are evaluated directly, independently of source expansions.
   double gram[5][5]{};
   constexpr int n = 24;
   for (int x = 0; x < n; ++x)
     for (int y = 0; y < n; ++y)
     {
-      const double a = 2*pi*(x+.5)/n, b = 2*pi*(y+.5)/n;
+      const double a = 2 * pi * (x + .5) / n, b = 2 * pi * (y + .5) / n;
       const double values[]{1, std::cos(a), std::sin(a), std::cos(b), std::sin(b)};
       for (int i = 0; i < 5; ++i)
         for (int j = 0; j < 5; ++j)
-          gram[i][j] += 30.0/(n*n) * values[i]*values[j];
+          gram[i][j] += 30.0 / (n * n) * values[i] * values[j];
     }
   for (int i = 0; i < 5; ++i)
     for (int j = 0; j < 5; ++j)
     {
-      const double normalized = gram[i][j]*info.functions[i].normalization.factor()*info.functions[j].normalization.factor();
+      const double normalized =
+          gram[i][j] * info.functions[i].normalization.factor() * info.functions[j].normalization.factor();
       CHECK(std::abs(normalized - (i == j ? 1.0 : 0.0)) < 2e-14);
     }
 }
 TEST_CASE("Complex HEG retains physical phase, twist and full cell normalization", "[wavefunction][orbital_provenance]")
 {
-  const auto info = makePlaneWaveProvenance("complex", {{pi/4,0,0},{5*pi/4,0,0}}, reference_cell, {.25,0,0}, true, true);
+  const auto info =
+      makePlaneWaveProvenance("complex", {{pi / 4, 0, 0}, {5 * pi / 4, 0, 0}}, reference_cell, {.25, 0, 0}, true, true);
   REQUIRE(info.functions.size() == 2);
-  const Position r{.37,.41,.29};
-  CHECK(std::abs(evaluate(info, 1, r) - std::exp(std::complex<double>(0, 5*pi*r[0]/4))) < 1e-14);
-  CHECK(info.functions[1].normalization.factor() == Catch::Approx(1/std::sqrt(30.0)));
+  const Position r{.37, .41, .29};
+  CHECK(std::abs(evaluate(info, 1, r) - std::exp(std::complex<double>(0, 5 * pi * r[0] / 4))) < 1e-14);
+  CHECK(info.functions[1].normalization.factor() == Catch::Approx(1 / std::sqrt(30.0)));
   REQUIRE(info.functions[1].sector.reduced_k);
   CHECK((*info.functions[1].sector.reduced_k)[0] == .25);
   CHECK(info.functions[1].sector.cell == reference_cell);
   CHECK(info.sources[1].phase_convention == "exp(+i k.r)");
   CHECK(info.functions[1].complex_valued);
 }
-TEST_CASE("Missing normalization and incompatible analytic provenance are diagnosed", "[wavefunction][orbital_provenance]")
+TEST_CASE("Missing normalization and incompatible analytic provenance are diagnosed",
+          "[wavefunction][orbital_provenance]")
 {
-  auto info = makePlaneWaveProvenance("open", {{0,0,0},{pi,0,0}}, reference_cell, {0,0,0}, false, false);
+  auto info = makePlaneWaveProvenance("open", {{0, 0, 0}, {pi, 0, 0}}, reference_cell, {0, 0, 0}, false, false);
   CHECK_FALSE(info.functions[0].normalization.squared_norm);
   CHECK_THROWS_AS(info.functions[0].normalization.factor(), std::runtime_error);
-  for (double value : {0.0,-1.0,std::numeric_limits<double>::infinity(),std::numeric_limits<double>::quiet_NaN()})
+  for (double value : {0.0, -1.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
   {
-    Normalization norm{value,NormDomain::all_space,{},"controlled invalid input"};
+    Normalization norm{value, NormDomain::all_space, {}, "controlled invalid input"};
     CHECK_THROWS_AS(norm.factor(), std::invalid_argument);
   }
-  CHECK_THROWS_AS(makePlaneWaveProvenance("bad", {}, reference_cell, {0,0,0}, true, true),std::invalid_argument);
-  CHECK_THROWS_AS(makePlaneWaveProvenance("bad", {{0,0,0},{0,0,0}}, reference_cell, {0,0,0}, false, true),std::invalid_argument);
-  CHECK_THROWS_AS(makePlaneWaveProvenance("bad", {{0,0,0},{pi,0,0},{-pi,0,0}}, reference_cell, {0,0,0}, false, true),std::invalid_argument);
-  CHECK_THROWS_AS(makePlaneWaveProvenance("bad", {{.4,0,0}}, reference_cell, {0,0,0}, true, true),std::invalid_argument);
-  CHECK_THROWS_AS(makePlaneWaveProvenance("bad", {{0,0,0}}, Cell{}, {0,0,0}, false, true),std::invalid_argument);
+  CHECK_THROWS_AS(makePlaneWaveProvenance("bad", {}, reference_cell, {0, 0, 0}, true, true), std::invalid_argument);
+  CHECK_THROWS_AS(makePlaneWaveProvenance("bad", {{0, 0, 0}, {0, 0, 0}}, reference_cell, {0, 0, 0}, false, true),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(makePlaneWaveProvenance("bad", {{0, 0, 0}, {pi, 0, 0}, {-pi, 0, 0}}, reference_cell, {0, 0, 0}, false,
+                                          true),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(makePlaneWaveProvenance("bad", {{.4, 0, 0}}, reference_cell, {0, 0, 0}, true, true),
+                  std::invalid_argument);
+  CHECK_THROWS_AS(makePlaneWaveProvenance("bad", {{0, 0, 0}}, Cell{}, {0, 0, 0}, false, true), std::invalid_argument);
   info.functions[0].expansion[0].source = 99;
-  CHECK_THROWS_AS(info.validate(3),std::invalid_argument);
+  CHECK_THROWS_AS(info.validate(3), std::invalid_argument);
 }
-TEST_CASE("Composite provenance preserves source indices, factors and unknown components", "[wavefunction][orbital_provenance]")
+TEST_CASE("Composite provenance preserves source indices, factors and unknown components",
+          "[wavefunction][orbital_provenance]")
 {
-  auto first = std::make_shared<const OrbitalProvenance>(makePlaneWaveProvenance("first",{{0,0,0}},reference_cell,{0,0,0},true,true));
-  auto second = std::make_shared<const OrbitalProvenance>(makePlaneWaveProvenance("second",{{pi,0,0}},reference_cell,{0,0,0},true,true));
-  auto combined = concatenateOrbitalProvenance({{"first",1,first},{"unknown",2,nullptr},{"second",1,second}});
+  auto first = std::make_shared<const OrbitalProvenance>(
+      makePlaneWaveProvenance("first", {{0, 0, 0}}, reference_cell, {0, 0, 0}, true, true));
+  auto second = std::make_shared<const OrbitalProvenance>(
+      makePlaneWaveProvenance("second", {{pi, 0, 0}}, reference_cell, {0, 0, 0}, true, true));
+  auto combined = concatenateOrbitalProvenance({{"first", 1, first}, {"unknown", 2, nullptr}, {"second", 1, second}});
   combined.validate(4);
   REQUIRE(combined.sources.size() == 2);
   CHECK(combined.functions[0].expansion[0].source == 0);
@@ -107,33 +119,33 @@ TEST_CASE("Composite provenance preserves source indices, factors and unknown co
   CHECK(combined.functions[1].sposet == "unknown");
   CHECK(combined.functions[2].local_index == 1);
   CHECK_FALSE(combined.functions[1].normalization.squared_norm);
-  CHECK_THROWS_AS(combined.functions[1].normalization.factor(),std::runtime_error);
+  CHECK_THROWS_AS(combined.functions[1].normalization.factor(), std::runtime_error);
   CHECK(combined.functions[3].normalization.factor() == first->functions[0].normalization.factor());
-  CHECK_THROWS_AS(concatenateOrbitalProvenance({{"wrong",2,first}}),std::invalid_argument);
+  CHECK_THROWS_AS(concatenateOrbitalProvenance({{"wrong", 2, first}}), std::invalid_argument);
 }
 
 TEST_CASE("Native HEG and composite clones retain exact source construction", "[wavefunction][orbital_provenance]")
 {
   Lattice lattice;
-  lattice.R = Tensor<QMCTraits::FullPrecRealType,3>(4,0,0,0,4,0,0,0,4);
+  lattice.R         = Tensor<QMCTraits::FullPrecRealType, 3>(4, 0, 0, 0, 4, 0, 0, 0, 4);
   lattice.BoxBConds = 1;
   lattice.reset();
   SimulationCell cell(lattice);
   ParticleSet particles(cell);
   particles.create({1});
-  particles.R[0] = ParticleSet::PosType(.31,.47,.53);
+  particles.R[0] = ParticleSet::PosType(.31, .47, .53);
   Libxml2Document xml;
   REQUIRE(xml.parseFromString("<sposet name='plane' size='3'/>"));
-  FreeOrbitalBuilder builder(particles,*OHMMS::Controller,xml.getRoot());
+  FreeOrbitalBuilder builder(particles, *OHMMS::Controller, xml.getRoot());
   auto functions = builder.createSPOSetFromXML(xml.getRoot());
-  auto info = functions->getOrbitalProvenance();
+  auto info      = functions->getOrbitalProvenance();
   REQUIRE(info);
   REQUIRE(info->functions.size() == 3);
   auto clone = functions->makeClone();
   CHECK(clone->getOrbitalProvenance().get() == info.get());
   SPOSet::ValueVector values(3), copied(3);
-  functions->evaluateValue(particles,0,values);
-  clone->evaluateValue(particles,0,copied);
+  functions->evaluateValue(particles, 0, values);
+  clone->evaluateValue(particles, 0, copied);
   // Native free orbital values and their Cartesian k vectors use base precision.
   const double tolerance = std::max(1e-12, 8.0 * std::numeric_limits<SPOSet::RealType>::epsilon());
   for (std::size_t i = 0; i < 3; ++i)
@@ -141,12 +153,12 @@ TEST_CASE("Native HEG and composite clones retain exact source construction", "[
     std::complex<double> expected{};
     for (const auto& term : info->functions[i].expansion)
     {
-      const auto& k = *info->sources[term.source].cartesian_k;
-      const double phase = k[0]*particles.R[0][0]+k[1]*particles.R[0][1]+k[2]*particles.R[0][2];
-      expected += term.coefficient * std::exp(std::complex<double>(0,phase));
+      const auto& k      = *info->sources[term.source].cartesian_k;
+      const double phase = k[0] * particles.R[0][0] + k[1] * particles.R[0][1] + k[2] * particles.R[0][2];
+      expected += term.coefficient * std::exp(std::complex<double>(0, phase));
     }
-    CHECK(std::abs(std::complex<double>(values[i])-expected) < tolerance);
-    CHECK(std::abs(std::complex<double>(copied[i])-expected) < tolerance);
+    CHECK(std::abs(std::complex<double>(values[i]) - expected) < tolerance);
+    CHECK(std::abs(std::complex<double>(copied[i]) - expected) < tolerance);
 #ifdef QMC_COMPLEX
     CHECK(*info->functions[i].normalization.squared_norm == Catch::Approx(64));
 #else
@@ -156,7 +168,7 @@ TEST_CASE("Native HEG and composite clones retain exact source construction", "[
   std::vector<std::unique_ptr<SPOSet>> components;
   components.push_back(std::move(clone));
   components.push_back(functions->makeClone());
-  CompositeSPOSet<QMCTraits::ValueType> composite("joined",std::move(components));
+  CompositeSPOSet<QMCTraits::ValueType> composite("joined", std::move(components));
   auto construction = composite.getOrbitalProvenance();
   REQUIRE(construction);
   REQUIRE(construction->functions.size() == 6);
@@ -178,6 +190,6 @@ TEST_CASE("Native HEG and composite clones retain exact source construction", "[
   CHECK(composite.components[0]->getOrbitalProvenance() == functions->getOrbitalProvenance());
   CHECK(composite_clone->getOrbitalProvenance()->functions[0].normalization.squared_norm.has_value());
   REQUIRE(xml.parseFromString("<sposet name='bad' size='0'/>"));
-  CHECK_THROWS_AS(builder.createSPOSetFromXML(xml.getRoot()),std::runtime_error);
+  CHECK_THROWS_AS(builder.createSPOSetFromXML(xml.getRoot()), std::runtime_error);
 }
-}
+} // namespace qmcplusplus

@@ -26,19 +26,27 @@ namespace
 class WeightedObservable : public OperatorEstBase
 {
 public:
-  explicit WeightedObservable(const std::string& name = "observable") : OperatorEstBase(DataLocality::crowd, name, "test") { data_.resize(2); }
+  explicit WeightedObservable(const std::string& name = "observable")
+      : OperatorEstBase(DataLocality::crowd, name, "test")
+  {
+    data_.resize(2);
+  }
   WeightedObservable(const WeightedObservable& other) : OperatorEstBase(other) { data_.resize(2); }
   void startBlock(int) override {}
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override
-  { return std::make_unique<WeightedObservable>(*this); }
+  {
+    return std::make_unique<WeightedObservable>(*this);
+  }
   void registerOperatorEstimator(hdf_archive&) override
   {
     h5desc_.clear();
     h5desc_.emplace_back(hdf_path{getMyName()});
     h5desc_.back().set_dimensions({2}, 0);
   }
-  void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>&,
-                  const RefVector<TrialWaveFunction>&, const RefVector<QMCHamiltonian>&,
+  void accumulate(const RefVector<MCPWalker>& walkers,
+                  const RefVector<ParticleSet>&,
+                  const RefVector<TrialWaveFunction>&,
+                  const RefVector<QMCHamiltonian>&,
                   RandomBase<FullPrecRealType>&) override
   {
     for (const MCPWalker& walker : walkers)
@@ -50,17 +58,17 @@ public:
     }
   }
 };
-}
+} // namespace
 
 TEST_CASE("OperatorEstBase weighted blocks and independent crowd clones", "[estimators][operator_contract]")
 {
   WeightedObservable rank;
-  auto first = rank.spawnCrowdClone();
+  auto first  = rank.spawnCrowdClone();
   auto second = rank.spawnCrowdClone();
-  auto empty = rank.spawnCrowdClone();
+  auto empty  = rank.spawnCrowdClone();
   OperatorEstBase::MCPWalker light(1), heavy(1);
-  light.Weight = 1;
-  heavy.Weight = 3;
+  light.Weight                                             = 1;
+  heavy.Weight                                             = 3;
   light.Properties(WalkerProperties::Indexes::LOCALENERGY) = 2;
   heavy.Properties(WalkerProperties::Indexes::LOCALENERGY) = 4;
   FakeRandom<QMCTraits::FullPrecRealType> rng;
@@ -114,7 +122,8 @@ TEST_CASE("EstimatorManagerCrowd retains full precision block weights", "[estima
   CHECK(crowd.get_block_num_samples() == 0);
 }
 
-TEST_CASE("OperatorEstBase accumulates independent concurrent crowds", "[estimators][operator_contract][estimator_crowd_threads]")
+TEST_CASE("OperatorEstBase accumulates independent concurrent crowds",
+          "[estimators][operator_contract][estimator_crowd_threads]")
 {
   WeightedObservable rank;
   std::array<WeightedObservable, 2> crowds;
@@ -127,9 +136,9 @@ TEST_CASE("OperatorEstBase accumulates independent concurrent crowds", "[estimat
 #pragma omp parallel num_threads(requested)
   {
     const int id = omp_get_thread_num();
-    threads[id] = id;
+    threads[id]  = id;
     OperatorEstBase::MCPWalker walker(1);
-    walker.Weight = id + 1;
+    walker.Weight                                             = id + 1;
     walker.Properties(WalkerProperties::Indexes::LOCALENERGY) = id + 2;
     FakeRandom<QMCTraits::FullPrecRealType> rng;
 #pragma omp barrier
@@ -198,8 +207,8 @@ TEST_CASE("EstimatorManagerNew rejects unsafe and colliding output names", "[est
   QMCHamiltonian ham;
   EstimatorManagerNew manager(ham, *OHMMS::Controller);
   CHECK_THROWS_AS(manager.addEstOperator(nullptr), UniformCommunicateError);
-  for (const auto& name : {std::string{}, std::string{"."}, std::string{".."}, std::string{"nested/name"},
-                           std::string{"null\0tail", 9}})
+  for (const auto& name :
+       {std::string{}, std::string{"."}, std::string{".."}, std::string{"nested/name"}, std::string{"null\0tail", 9}})
     CHECK_THROWS_AS(manager.addEstOperator(std::make_unique<WeightedObservable>(name)), UniformCommunicateError);
   CHECK(manager.addEstOperator(std::make_unique<WeightedObservable>("first")) == 0);
   CHECK_THROWS_AS(manager.addEstOperator(std::make_unique<WeightedObservable>("first")), UniformCommunicateError);
@@ -222,7 +231,7 @@ TEST_CASE("EstimatorManagerNew restarts file records and closes each output", "[
   auto& observable = access.getOperatorEstimators()[0].get();
   FakeRandom<QMCTraits::FullPrecRealType> rng;
   OperatorEstBase::MCPWalker walker(1);
-  walker.Weight = 2;
+  walker.Weight                                             = 2;
   walker.Properties(WalkerProperties::Indexes::LOCALENERGY) = 3;
   std::array<std::string, 2> headers;
   for (int run = 0; run < 2; ++run)
@@ -269,7 +278,7 @@ namespace qmcplusplus
 TEST_CASE("EstimatorManagerNew append preserves existing scalar and operator histories",
           "[estimators][operator_contract][estimator_append]")
 {
-  auto& comm = *OHMMS::Controller;
+  auto& comm             = *OHMMS::Controller;
   const std::string root = "estimator_append_contract";
   QMCHamiltonian ham;
   FakeRandom<QMCTraits::FullPrecRealType> rng;
@@ -285,7 +294,7 @@ TEST_CASE("EstimatorManagerNew append preserves existing scalar and operator his
     for (int i = 0; i < operators.size(); ++i)
     {
       OperatorEstBase::MCPWalker walker(1);
-      walker.Weight = i + 1;
+      walker.Weight                                             = i + 1;
       walker.Properties(WalkerProperties::Indexes::LOCALENERGY) = value + comm.rank() + 100 * i;
       operators[i].get().accumulate({walker}, {}, {}, {}, rng);
     }
@@ -335,8 +344,8 @@ TEST_CASE("EstimatorManagerNew append preserves existing scalar and operator his
       REQUIRE(history.cols() == 2);
       for (int row = 0; row < values.size(); ++row)
       {
-        const double offset = values[row] + 100 * instance;
-        const double rank_mean = (comm.size() - 1) / 2.0;
+        const double offset           = values[row] + 100 * instance;
+        const double rank_mean        = (comm.size() - 1) / 2.0;
         const double rank_square_mean = (comm.size() - 1) * (2 * comm.size() - 1) / 6.0;
         CHECK(history(row, 0) == Approx(offset + rank_mean));
         CHECK(history(row, 1) == Approx(offset * offset + 2 * offset * rank_mean + rank_square_mean));
@@ -361,10 +370,9 @@ TEST_CASE("EstimatorManagerNew append preserves existing scalar and operator his
   }
 }
 
-TEST_CASE("EstimatorManagerNew nonappend starts a fresh history",
-          "[estimators][operator_contract][estimator_append]")
+TEST_CASE("EstimatorManagerNew nonappend starts a fresh history", "[estimators][operator_contract][estimator_append]")
 {
-  auto& comm = *OHMMS::Controller;
+  auto& comm             = *OHMMS::Controller;
   const std::string root = "estimator_fresh_history_contract";
   QMCHamiltonian ham;
   FakeRandom<QMCTraits::FullPrecRealType> rng;
@@ -380,7 +388,7 @@ TEST_CASE("EstimatorManagerNew nonappend starts a fresh history",
     {
       manager.startBlock(1);
       OperatorEstBase::MCPWalker walker(1);
-      walker.Weight = 1;
+      walker.Weight                                             = 1;
       walker.Properties(WalkerProperties::Indexes::LOCALENERGY) = 11 + block + comm.rank();
       access.getOperatorEstimators()[0].get().accumulate({walker}, {}, {}, {}, rng);
       manager.stopBlock(1, 0, 1);
@@ -406,7 +414,7 @@ namespace
 {
 void checkAsciiOnlyAppend(int initial_blocks)
 {
-  auto& comm = *OHMMS::Controller;
+  auto& comm             = *OHMMS::Controller;
   const std::string root = "ascii_only_append_" + std::to_string(initial_blocks);
   QMCHamiltonian ham;
   const auto block = [](EstimatorManagerNew& manager) {
@@ -433,10 +441,10 @@ void checkAsciiOnlyAppend(int initial_blocks)
     scalar.close();
     if (initial_blocks > 0)
     {
-      const auto last = original.find_last_not_of("\r\n");
-      const auto newline = last == std::string::npos ? std::string::npos : original.rfind('\n', last);
-      const auto first = newline == std::string::npos ? 0 : newline + 1;
-      const auto index = original.find_first_not_of(" \t", first);
+      const auto last      = original.find_last_not_of("\r\n");
+      const auto newline   = last == std::string::npos ? std::string::npos : original.rfind('\n', last);
+      const auto first     = newline == std::string::npos ? 0 : newline + 1;
+      const auto index     = original.find_first_not_of(" \t", first);
       const auto separator = index == std::string::npos ? std::string::npos : original.find_first_of(" \t", index);
       CHECK(separator != std::string::npos);
       if (separator != std::string::npos)

@@ -16,7 +16,7 @@ namespace qmcplusplus::obdm
 class BasisConstruction
 {
 public:
-  using Complex = std::complex<double>;
+  using Complex       = std::complex<double>;
   using Normalization = orbital_provenance::Normalization;
   struct Term
   {
@@ -24,18 +24,21 @@ public:
     Complex coefficient;
   };
 
-  BasisConstruction(OrbitalProvenance native, const std::vector<Normalization>& norms,
+  BasisConstruction(OrbitalProvenance native,
+                    const std::vector<Normalization>& norms,
                     const std::vector<std::size_t>& selected_axes = {})
-      : native_(std::move(native)), logical_(native_), rows_(norms.size()),
+      : native_(std::move(native)),
+        logical_(native_),
+        rows_(norms.size()),
         roles_(norms.size(), "selected_native_function")
   {
     native_.validate(norms.size());
     for (std::size_t i = 0; i < norms.size(); ++i)
     {
       norms[i].validate();
-      native_.functions[i].normalization = norms[i];
+      native_.functions[i].normalization  = norms[i];
       logical_.functions[i].normalization = norms[i];
-      rows_[i] = {{i, {1, 0}}};
+      rows_[i]                            = {{i, {1, 0}}};
     }
     std::vector<bool> used(norms.size(), false);
     for (std::size_t i = 0; i < norms.size(); ++i)
@@ -48,8 +51,7 @@ public:
         if (used[j])
           continue;
         const auto second = realSource(native_, native_.functions[j]);
-        if (!second || first->source != second->source ||
-            first->conjugate != second->conjugate ||
+        if (!second || first->source != second->source || first->conjugate != second->conjugate ||
             native_.functions[i].sposet != native_.functions[j].sposet ||
             native_.functions[i].storage_index != native_.functions[j].storage_index)
           continue;
@@ -57,7 +59,7 @@ public:
         // coefficients differing by +/-i. Keep the actual construction phase.
         const Complex minus_i(0, -1);
         const bool imag_second = close(second->coefficient, minus_i * first->coefficient);
-        const bool imag_first = close(second->coefficient, -minus_i * first->coefficient);
+        const bool imag_first  = close(second->coefficient, -minus_i * first->coefficient);
         if (!imag_second && !imag_first)
           continue;
         const Complex phase = 2.0 * first->coefficient;
@@ -66,7 +68,8 @@ public:
         if (!norms[i].squared_norm || !norms[j].squared_norm)
           throw std::runtime_error("1RDM basis: real-pair source norms are unavailable");
         const auto selected = [&](std::size_t index) {
-          return selected_axes.empty() || std::find(selected_axes.begin(), selected_axes.end(), index) != selected_axes.end();
+          return selected_axes.empty() ||
+              std::find(selected_axes.begin(), selected_axes.end(), index) != selected_axes.end();
         };
         if ((*norms[i].squared_norm <= 0 || *norms[j].squared_norm <= 0) && selected(i) && selected(j))
           throw std::runtime_error("1RDM basis: a zero real contributor cannot define two independent orbitals");
@@ -77,7 +80,7 @@ public:
         // |Re(phase*phi)|^2+|Im(phase*phi)|^2=|phi|^2 pointwise.
         // This identity does not assume equal individual helper norms.
         norm.squared_norm = *norms[i].squared_norm + *norms[j].squared_norm;
-        norm.derivation = "source complex function: sum of squared norms of the native real/imaginary contributors";
+        norm.derivation   = "source complex function: sum of squared norms of the native real/imaginary contributors";
         norm.validate();
         const Complex imaginary(0, imag_second ? 1 : -1);
         rows_[i] = {{i, std::conj(phase)}, {j, imaginary * std::conj(phase)}};
@@ -87,7 +90,7 @@ public:
         roles_[i] = "source_orbital";
         roles_[j] = "derived_conjugate";
         used[i] = used[j] = true;
-        reconstructed_ = true;
+        reconstructed_    = true;
         break;
       }
     }
@@ -106,12 +109,12 @@ public:
         if (std::abs(term.coefficient) == 0)
           throw std::runtime_error("1RDM basis: zero complex spline construction coefficient");
         const Complex inverse = 1.0 / term.coefficient;
-        rows_[i] = {{i, inverse}};
-        auto norm = norms[i];
+        rows_[i]              = {{i, inverse}};
+        auto norm             = norms[i];
         if (norm.squared_norm)
           *norm.squared_norm *= std::norm(inverse);
         setLogical(i, term.source, norm, false);
-        roles_[i] = "source_orbital";
+        roles_[i]      = "source_orbital";
         reconstructed_ = reconstructed_ || !close(inverse, {1, 0});
         continue;
       }
@@ -119,7 +122,7 @@ public:
       if (!source)
         continue;
       const auto& record = native_.sources[source->source];
-      const auto& k = record.reduced_k;
+      const auto& k      = record.reduced_k;
       if (k && std::any_of(k->begin(), k->end(), [](double value) {
             return std::abs(2 * value - std::round(2 * value)) > 1e-8;
           }))
@@ -128,8 +131,7 @@ public:
       // For a self-conjugate sector a single real component is sufficient only
       // if the source is real up to a global phase. Cauchy-Schwarz equality,
       // |integral(phi^2)|=integral(|phi|^2), determines that phase analytically.
-      if (!record.norm_per_volume || !record.square_per_volume ||
-          *record.norm_per_volume <= 0)
+      if (!record.norm_per_volume || !record.square_per_volume || *record.norm_per_volume <= 0)
         throw std::runtime_error("1RDM basis: self-conjugate source phase requires analytic norm and square moments");
       const double magnitude = *record.norm_per_volume;
       if (std::abs(std::abs(*record.square_per_volume) - magnitude) > 1e-10 * magnitude)
@@ -140,24 +142,25 @@ public:
       if (std::abs(denominator) < 1e-10)
         throw std::runtime_error("1RDM basis: the stored real contributor vanishes for the requested source orbital");
       const Complex inverse = 1.0 / denominator;
-      rows_[i] = {{i, inverse}};
-      auto norm = norms[i];
+      rows_[i]              = {{i, inverse}};
+      auto norm             = norms[i];
       if (norm.squared_norm)
       {
         *norm.squared_norm *= std::norm(inverse);
-        norm.derivation = "source complex function reconstructed from analytic norm/square moments and one real contributor";
+        norm.derivation =
+            "source complex function reconstructed from analytic norm/square moments and one real contributor";
       }
       setLogical(i, source->source, norm, false);
       logical_.functions[i].complex_valued = std::abs(inverse.imag()) > 1e-10;
-      roles_[i] = "source_orbital";
-      reconstructed_ = reconstructed_ || !close(inverse, {1, 0});
+      roles_[i]                            = "source_orbital";
+      reconstructed_                       = reconstructed_ || !close(inverse, {1, 0});
     }
     if (!selected_axes.empty())
     {
       std::set<std::size_t> distinct;
       auto all_functions = std::move(logical_.functions);
-      auto all_rows = std::move(rows_);
-      auto all_roles = std::move(roles_);
+      auto all_rows      = std::move(rows_);
+      auto all_roles     = std::move(roles_);
       logical_.functions.clear();
       rows_.clear();
       roles_.clear();
@@ -176,22 +179,22 @@ public:
   // A genuinely complex source in a self-conjugate sector needs its discarded
   // imaginary component. This does not add a second reported source axis.
   static std::optional<orbital_provenance::Function> independentImaginaryPartner(
-      const OrbitalProvenance& native, const orbital_provenance::Function& function, bool force = false)
+      const OrbitalProvenance& native,
+      const orbital_provenance::Function& function,
+      bool force = false)
   {
     const auto source = realSource(native, function);
     if (!source)
       return {};
     const auto& record = native.sources[source->source];
-    if (!record.reduced_k || !record.norm_per_volume || !record.square_per_volume ||
-        *record.norm_per_volume <= 0 ||
-        std::any_of(record.reduced_k->begin(), record.reduced_k->end(), [](double value) {
-          return std::abs(2 * value - std::round(2 * value)) > 1e-8;
-        }) ||
-        (!force && std::abs(std::abs(*record.square_per_volume) - *record.norm_per_volume) <=
-            1e-10 * *record.norm_per_volume))
+    if (!record.reduced_k || !record.norm_per_volume || !record.square_per_volume || *record.norm_per_volume <= 0 ||
+        std::any_of(record.reduced_k->begin(), record.reduced_k->end(),
+                    [](double value) { return std::abs(2 * value - std::round(2 * value)) > 1e-8; }) ||
+        (!force &&
+         std::abs(std::abs(*record.square_per_volume) - *record.norm_per_volume) <= 1e-10 * *record.norm_per_volume))
       return {};
-    auto imaginary = function;
-    imaginary.local_index = -1; // a recovered channel, not another selected SPO
+    auto imaginary                  = function;
+    imaginary.local_index           = -1; // a recovered channel, not another selected SPO
     imaginary.measurement_auxiliary = true;
     for (auto& term : imaginary.expansion)
       term.coefficient *= Complex(0, term.source == source->source ? -1 : 1);
@@ -201,8 +204,8 @@ public:
   // For a truncated native C2R pair, identify the already-stored imaginary
   // component. The caller verifies exact CPU C2R support and translation-sector
   // commensurability before using the copied squared norm.
-  static std::optional<orbital_provenance::Function> omittedImaginaryPartner(
-      const OrbitalProvenance& native, const orbital_provenance::Function& last)
+  static std::optional<orbital_provenance::Function> omittedImaginaryPartner(const OrbitalProvenance& native,
+                                                                             const orbital_provenance::Function& last)
   {
     const auto source = realSource(native, last);
     if (!source || last.local_index < 0 || last.local_index % 2 != 0)
@@ -264,35 +267,32 @@ private:
   static bool close(double a, double b) { return std::abs(a - b) < 1e-10; }
 
   static std::optional<RealSource> realSource(const OrbitalProvenance& native,
-                                               const orbital_provenance::Function& function)
+                                              const orbital_provenance::Function& function)
   {
-    if (function.complex_valued || function.spinor || function.storage_index < 0 ||
-        function.expansion.size() != 2)
+    if (function.complex_valued || function.spinor || function.storage_index < 0 || function.expansion.size() != 2)
       return {};
     const auto* a = &function.expansion[0];
     const auto* b = &function.expansion[1];
     if (native.sources[a->source].conjugated)
       std::swap(a, b);
-    const auto& source = native.sources[a->source];
+    const auto& source    = native.sources[a->source];
     const auto& conjugate = native.sources[b->source];
-    if ((source.format != "eshdf_plane_wave" && source.format != "gaussian_hdf5") ||
-        source.conjugated || !conjugate.conjugated ||
-        source.file != conjugate.file || source.dataset != conjugate.dataset ||
+    if ((source.format != "eshdf_plane_wave" && source.format != "gaussian_hdf5") || source.conjugated ||
+        !conjugate.conjugated || source.file != conjugate.file || source.dataset != conjugate.dataset ||
         source.spin != conjugate.spin || source.kpoint != conjugate.kpoint || source.band != conjugate.band ||
-        source.row != conjugate.row ||
-        !close(b->coefficient, std::conj(a->coefficient)))
+        source.row != conjugate.row || !close(b->coefficient, std::conj(a->coefficient)))
       return {};
     return RealSource{a->source, b->source, a->coefficient};
   }
 
   void setLogical(std::size_t i, std::size_t source_index, const Normalization& norm, bool derived)
   {
-    auto& function = logical_.functions[i];
-    const auto& source = logical_.sources[source_index];
-    function.normalization = norm;
+    auto& function          = logical_.functions[i];
+    const auto& source      = logical_.sources[source_index];
+    function.normalization  = norm;
     function.complex_valued = true;
-    function.expansion = {{source_index, {1, 0}}};
-    function.sector = {};
+    function.expansion      = {{source_index, {1, 0}}};
+    function.sector         = {};
     if (source.reduced_k && source.defining_cell)
     {
       auto k = *source.reduced_k;

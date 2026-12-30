@@ -18,14 +18,19 @@ namespace qmcplusplus::obdm
 // and computes D^T=P^T Q (B^T)^H. Real trial ratios can be staged in complex Q.
 // Storage and its ownership remain with the caller; no tile allocates memory.
 template<class T>
-void accumulateTile(bool basis_first, bool first_tile, std::size_t count,
-                    const Matrix<T>& particle_basis, const Matrix<T>& weighted_ratios,
-                    const Matrix<T>& sampled_basis, Matrix<T>& integrated_basis,
-                    Matrix<T>& projected_ratios, Matrix<T>& number_matrix)
+void accumulateTile(bool basis_first,
+                    bool first_tile,
+                    std::size_t count,
+                    const Matrix<T>& particle_basis,
+                    const Matrix<T>& weighted_ratios,
+                    const Matrix<T>& sampled_basis,
+                    Matrix<T>& integrated_basis,
+                    Matrix<T>& projected_ratios,
+                    Matrix<T>& number_matrix)
 {
   const int particles = particle_basis.rows();
-  const int orbitals = particle_basis.cols();
-  const int tile = weighted_ratios.cols();
+  const int orbitals  = particle_basis.cols();
+  const int tile      = weighted_ratios.cols();
   assert(weighted_ratios.rows() == particles);
   assert(count <= tile && count <= sampled_basis.rows());
   assert(sampled_basis.cols() == orbitals);
@@ -36,27 +41,26 @@ void accumulateTile(bool basis_first, bool first_tile, std::size_t count,
   if (basis_first)
   {
     assert(projected_ratios.rows() == tile && projected_ratios.cols() == orbitals);
-    BLAS::gemm('N', 'T', orbitals, static_cast<int>(count), particles, T(1),
-               particle_basis.data(), orbitals, weighted_ratios.data(), tile,
-               T(0), projected_ratios.data(), orbitals);
-    BLAS::gemm('N', sample_adjoint, orbitals, orbitals, static_cast<int>(count), T(1),
-               projected_ratios.data(), orbitals, sampled_basis.data(), orbitals,
-               T(first_tile ? 0 : 1), number_matrix.data(), orbitals);
+    BLAS::gemm('N', 'T', orbitals, static_cast<int>(count), particles, T(1), particle_basis.data(), orbitals,
+               weighted_ratios.data(), tile, T(0), projected_ratios.data(), orbitals);
+    BLAS::gemm('N', sample_adjoint, orbitals, orbitals, static_cast<int>(count), T(1), projected_ratios.data(),
+               orbitals, sampled_basis.data(), orbitals, T(first_tile ? 0 : 1), number_matrix.data(), orbitals);
   }
   else
   {
     assert(integrated_basis.rows() == orbitals && integrated_basis.cols() == particles);
     if (first_tile)
       integrated_basis = T(0);
-    BLAS::gemm('T', sample_adjoint, particles, orbitals, static_cast<int>(count), T(1),
-               weighted_ratios.data(), tile, sampled_basis.data(), orbitals,
-               T(1), integrated_basis.data(), particles);
+    BLAS::gemm('T', sample_adjoint, particles, orbitals, static_cast<int>(count), T(1), weighted_ratios.data(), tile,
+               sampled_basis.data(), orbitals, T(1), integrated_basis.data(), particles);
   }
 }
 
 template<class T>
-void finishMatrix(bool basis_first, const Matrix<T>& particle_basis,
-                  const Matrix<T>& integrated_basis, Matrix<T>& number_matrix)
+void finishMatrix(bool basis_first,
+                  const Matrix<T>& particle_basis,
+                  const Matrix<T>& integrated_basis,
+                  Matrix<T>& number_matrix)
 {
   if (particle_basis.rows() == 0)
     number_matrix = T(0);

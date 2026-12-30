@@ -26,9 +26,13 @@ public:
   ReductionObservable(const ReductionObservable& other) : OperatorEstBase(other) { data_.resize(2); }
   void startBlock(int) override {}
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override
-  { return std::make_unique<ReductionObservable>(*this); }
-  void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>&,
-                  const RefVector<TrialWaveFunction>&, const RefVector<QMCHamiltonian>&,
+  {
+    return std::make_unique<ReductionObservable>(*this);
+  }
+  void accumulate(const RefVector<MCPWalker>& walkers,
+                  const RefVector<ParticleSet>&,
+                  const RefVector<TrialWaveFunction>&,
+                  const RefVector<QMCHamiltonian>&,
                   RandomBase<FullPrecRealType>&) override
   {
     for (const MCPWalker& walker : walkers)
@@ -49,7 +53,7 @@ public:
   void unpackCounters(const Counters& values) override { count = values[0]; }
 };
 
-}
+} // namespace
 
 TEST_CASE("Batched reductions allow empty local ranks and preserve successive blocks", "[batched_reduction]")
 {
@@ -72,7 +76,7 @@ TEST_CASE("Batched reductions allow empty local ranks and preserve successive bl
     if (comm.size() == 1 || comm.rank() != 0)
     {
       OperatorEstBase::MCPWalker walker(1);
-      walker.Weight = comm.rank() + 1.25;
+      walker.Weight                                             = comm.rank() + 1.25;
       walker.Properties(WalkerProperties::Indexes::LOCALENERGY) = comm.rank() + 2;
       FakeRandom<QMCTraits::FullPrecRealType> rng;
       estimator.accumulate({walker}, {}, {}, {}, rng);
@@ -89,8 +93,8 @@ TEST_CASE("Batched reductions allow empty local ranks and preserve successive bl
   if (comm.rank() == 0)
   {
     OperatorEstBase::MCPWalker large(1), small(1);
-    large.Weight = 16777216;
-    small.Weight = 1;
+    large.Weight                                             = 16777216;
+    small.Weight                                             = 1;
     large.Properties(WalkerProperties::Indexes::LOCALENERGY) = 0;
     small.Properties(WalkerProperties::Indexes::LOCALENERGY) = 1;
     FakeRandom<QMCTraits::FullPrecRealType> rng;
@@ -113,10 +117,10 @@ TEST_CASE("Batched reductions combine simultaneous crowds across ranks", "[batch
   const int threads = std::min(4, omp_get_max_threads());
 #pragma omp parallel num_threads(threads)
   {
-    const int id = omp_get_thread_num();
+    const int id         = omp_get_thread_num();
     observed_threads[id] = id;
     OperatorEstBase::MCPWalker walker(1);
-    walker.Weight = id + 0.5;
+    walker.Weight                                             = id + 0.5;
     walker.Properties(WalkerProperties::Indexes::LOCALENERGY) = comm.rank() + id + 1;
     FakeRandom<QMCTraits::FullPrecRealType> rng;
 #pragma omp barrier
@@ -176,7 +180,7 @@ TEST_CASE("Batched managers collect genuinely absent local crowds", "[batched_re
     crowd = std::make_unique<EstimatorManagerCrowd>(manager);
     crowd->startBlock(1);
     OperatorEstBase::MCPWalker walker(1);
-    walker.Weight = comm.rank() + 1.25;
+    walker.Weight                                             = comm.rank() + 1.25;
     walker.Properties(WalkerProperties::Indexes::LOCALENERGY) = comm.rank() + 2;
     FakeRandom<QMCTraits::FullPrecRealType> rng;
     crowd->accumulate({walker}, {}, {}, {}, rng);
@@ -211,10 +215,10 @@ TEST_CASE("Batched reductions preserve a carry between counter limbs", "[batched
   QMCHamiltonian ham;
   EstimatorManagerNew manager(ham, comm);
   testing::EstimatorManagerNewTestAccess access(manager);
-  auto observable = std::make_unique<CountingObservable>();
-  auto& counter = *observable;
+  auto observable                      = std::make_unique<CountingObservable>();
+  auto& counter                        = *observable;
   constexpr std::uint64_t low_limb_max = (std::uint64_t{1} << 32) - 1;
-  counter.count = comm.rank() == 0 ? low_limb_max : 2;
+  counter.count                        = comm.rank() == 0 ? low_limb_max : 2;
   OperatorEstBase::MCPWalker walker(1);
   walker.Weight = 1;
   FakeRandom<QMCTraits::FullPrecRealType> rng;
@@ -256,7 +260,6 @@ TEST_CASE("Batched manager reports root file creation failure on every rank", "[
   CHECK_NOTHROW(manager.startDriverRun(blocked_root));
   manager.stopDriverRun();
 }
-
 
 
 } // namespace qmcplusplus
