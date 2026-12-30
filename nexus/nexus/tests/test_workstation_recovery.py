@@ -1,19 +1,30 @@
 """Actual survivor/dead-process recovery and independently checked PID identity."""
-from collections import Counter
+
 import json
 import os
-from pathlib import Path
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+from collections import Counter
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from nexus import workstation_recovery as recovery
-from .test_workflow_dags import make_sim, workflow_context
-from .workflow_support import starts, wait_for
+from .. import workstation_recovery as recovery
+from . import NexusTestOrder
+from .workflow_support import (
+    make_sim,
+    read_simulation_state,
+    start_driver,
+    starts,
+    stop_owned_processes,
+    wait_for,
+)
+
+pytestmark = pytest.mark.order(NexusTestOrder.PROJECT_MANAGER)
 
 
 def identity(pid=101, **changes):
@@ -28,38 +39,45 @@ def identity(pid=101, **changes):
                   )
     result.update(changes)
     return result
+#end def identity
 
 
-def test_reused_pid_cannot_be_attached(workflow_context, monkeypatch):
+def test_reused_pid(workflow_context, monkeypatch):
     # After an interruption the OS can assign the saved PID to an unrelated process.
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
     sim.submitted                        = True; sim.process_id = 101
     sim.process_identity                 = identity()
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: identity(start='99'))
     assert not recovery.restore(sim)
-    assert len(workflow_context.machine.processes)==0
+    assert len(workflow_context.machine.processes) == 0
+#end def test_reused_pid
 
 
-def test_foreign_host_is_not_treated_as_the_local_pid(workflow_context, monkeypatch):
+def test_foreign_host(workflow_context, monkeypatch):
+    # The same PID on another workstation can belong to unrelated work.
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
     sim.process_id                             = 101; sim.process_identity = identity(host='different-host', boot='another-boot')
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: pytest.fail('Foreign-host PID inspected locally'))
     assert not recovery.restore(sim)
-    assert len(workflow_context.machine.processes)==0
+    assert len(workflow_context.machine.processes) == 0
+#end def test_foreign_host
 
 
-def test_hostname_change_does_not_reject_a_verified_local_process(workflow_context, monkeypatch):
+def test_hostname_change(workflow_context, monkeypatch):
+    # A changed hostname alone cannot disqualify a verified live process.
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
-    sim.process_id                             = 101; sim.process_identity = identity(host='old-hostname')
+    sim.process_id       = 101
+    sim.process_identity = identity(host='old-hostname')
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: identity())
     assert recovery.restore(sim)
     assert workflow_context.machine.processes[101].job is sim.job
+#end def test_hostname_change
 
 
 @pytest.mark.parametrize('blocked', [False, True])
 @pytest.mark.parametrize('complete', [False, True])
-def test_copied_workstation_state_never_requires_the_former_host(
-        workflow_context, monkeypatch, blocked, complete):
+def test_copied_state(workflow_context, monkeypatch, blocked, complete):
+    # A copied workstation run must resume without access to the original host.
     context = workflow_context
     sim = make_sim(context, 'A', 5); sim.create_directories()
     sim.get_dependencies(); sim.write_inputs(); sim.send_files()
@@ -80,16 +98,18 @@ def test_copied_workstation_state_never_requires_the_former_host(
     sim.block = blocked
     sim.reconstruct_cascade()
     if blocked:
-        assert len(context.machine.processes)==0 and len(context.machine.waiting)==0
+        assert len(context.machine.processes) == 0 and len(context.machine.waiting) == 0
         assert not sim.finished and not sim.job.finished
     else:
-        from .test_workflow_dags import run_project
+        from .workflow_support import run_project
         run_project(context, [sim])
         assert sim.completed() and not sim.failed
         assert Counter(event['label'] for event in starts(context.root)) == Counter(A=1)
+#end def test_copied_state
 
 
-def test_recovered_processes_reserve_original_cores_and_do_not_use_waitpid(workflow_context, monkeypatch):
+def test_reserved_cores(workflow_context, monkeypatch):
+    # Reserve the original cores without waiting on a process owned by another controller.
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories(); sim.submitted = True
     sim.process_id                                                                    = 101; sim.process_identity                                        = identity()
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: identity())
@@ -107,10 +127,11 @@ def test_recovered_processes_reserve_original_cores_and_do_not_use_waitpid(workf
     assert not sim.job.finished
     monkeypatch.setattr('nexus.machines.observe_process', lambda pid: None)
     machine.query_queue()
-    assert sim.job.finished and len(machine.processes)==0
+    assert sim.job.finished and len(machine.processes) == 0
+#end def test_reserved_cores
 
 
-def test_zombie_is_not_a_running_execution(tmp_path):
+def test_zombie_process(tmp_path):
     if not Path('/proc/self/stat').is_file():
         pytest.skip('Linux zombie observation')
     child = subprocess.Popen([sys.executable, '-c', 'pass'])
@@ -120,9 +141,10 @@ def test_zombie_is_not_a_running_execution(tmp_path):
         assert recovery.observe_process(child.pid) is None
     finally:
         child.wait(timeout=15)
+#end def test_zombie_process
 
 
-def test_posix_process_observation_fallback(monkeypatch):
+def test_posix_fallback(monkeypatch):
     monkeypatch.setattr(Path, 'is_file', lambda path: False)
     monkeypatch.setattr(subprocess, 'run', lambda *args, **kwargs: SimpleNamespace(
         returncode = 0,
@@ -132,18 +154,21 @@ def test_posix_process_observation_fallback(monkeypatch):
     observed = recovery.observe_process(101)
     assert observed['pid'] == 101 and observed['command'] == ['/usr/bin/app', 'input.in']
     assert observed['start'] == 'Tue Dec 22 16:00:00 2026'
+#end def test_posix_fallback
 
 
-def test_unreadable_environment_does_not_erase_the_execution_tag(workflow_context, monkeypatch):
+def test_unreadable_environment(workflow_context, monkeypatch):
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
     recovery.checkpoint(sim, 'attempting', directory=str(workflow_context.root))
     token = sim.process_identity['execution_id']
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: identity(execution_id=None))
     recovery.checkpoint(sim, 'accepted', 101, directory=str(workflow_context.root))
     assert sim.process_identity['execution_id'] == token
+#end def test_unreadable_environment
 
 
-def test_legacy_pid_can_identify_an_execed_mpi_launcher(workflow_context, monkeypatch):
+def test_legacy_launcher(workflow_context, monkeypatch):
+    # Older images may identify an MPI launcher after it replaced the shell.
     sim = make_sim(workflow_context, 'A', 1)
     sim.job.app_props = {'serial', 'mpi'}
     sim.job.serial    = False
@@ -154,9 +179,11 @@ def test_legacy_pid_can_identify_an_execed_mpi_launcher(workflow_context, monkey
     command[0] = launcher
     observed = identity(cwd=os.path.realpath(sim.job.abs_dir), command=command)
     assert recovery.matches_job(sim.job, observed)
+#end def test_legacy_launcher
 
 
-def test_unknown_legacy_core_request_is_reserved_conservatively(workflow_context, monkeypatch):
+def test_unknown_cores(workflow_context, monkeypatch):
+    # Avoid oversubscription when a legacy image lacks the original core count.
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
     sim.process_id                                                   = 101; sim.process_identity                       = None; sim.submitted = True
     observed = identity(cwd=os.path.realpath(sim.job.abs_dir), command=shlex.split(sim.job.app_command))
@@ -164,9 +191,11 @@ def test_unknown_legacy_core_request_is_reserved_conservatively(workflow_context
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: observed)
     assert recovery.restore(sim)
     assert workflow_context.machine.processes[101].cores == workflow_context.machine.cores
+#end def test_unknown_cores
 
 
-def test_foreign_uid_does_not_require_reading_private_process_data(monkeypatch):
+def test_foreign_user(monkeypatch):
+    # Reject a different owner before reading private process data.
     original_stat, original_read = Path.stat, Path.read_text
     monkeypatch.setattr(Path, 'stat', lambda path, *args, **kwargs:
         SimpleNamespace(st_uid=os.getuid()+1) if str(path) == '/proc/101'
@@ -180,18 +209,21 @@ def test_foreign_uid_does_not_require_reading_private_process_data(monkeypatch):
     observed = recovery.observe_process(101)
     assert observed['uid'] == os.getuid()+1
     assert not recovery.matches_job(SimpleNamespace(), observed)
+#end def test_foreign_user
 
 
-def test_posix_fallback_observes_a_real_process(monkeypatch):
+def test_posix_process(monkeypatch):
     original = Path.is_file
     monkeypatch.setattr(Path, 'is_file', lambda path:
         False if str(path) == '/proc/self/stat' else original(path))
     observed = recovery.observe_process(os.getpid())
     assert observed['pid'] == os.getpid() and observed['uid'] == os.getuid()
-    assert len(observed['start'])>0 and len(observed['command'])>0
+    assert len(observed['start']) > 0 and len(observed['command']) > 0
+#end def test_posix_process
 
 
-def test_process_replacement_during_observation_is_not_a_candidate(monkeypatch):
+def test_replaced_process(monkeypatch):
+    # Do not attach if the PID changes hands during inspection.
     if not Path('/proc/self/stat').is_file():
         pytest.skip('Linux proc identity')
     original = Path.read_text
@@ -210,9 +242,10 @@ def test_process_replacement_during_observation_is_not_a_candidate(monkeypatch):
         return value
     monkeypatch.setattr(Path, 'read_text', read)
     assert recovery.observe_process(os.getpid()) is None
+#end def test_replaced_process
 
 
-def test_departure_alone_is_not_success_evidence(workflow_context, monkeypatch):
+def test_process_departure(workflow_context, monkeypatch):
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
     (Path(sim.locdir)/sim.outfile).write_text('partial application output\n')
     # Bind the normal subclass contract to each checking instance.
@@ -222,16 +255,17 @@ def test_departure_alone_is_not_success_evidence(workflow_context, monkeypatch):
     monkeypatch.setattr(type(sim), 'check_sim_status', check_sim_status)
     assert not recovery.outputs_complete(sim)
     assert not sim.finished and not sim.job.finished
+#end def test_process_departure
 
 
-def test_completion_probe_cannot_restart_or_move_a_real_pwscf_attempt(workflow_context):
+def test_pwscf_probe(workflow_context):
     # Some status checks move files for an automatic restart. Merely
     # inspecting old output must leave it intact.
-    from nexus.developer import obj
-    from nexus.machines import job
-    from nexus.pwscf import Pwscf
-    from nexus.pwscf_input import PwscfInput
-    input = PwscfInput(); input.control = obj(restart_mode='from_scratch')
+    from ..machines import job
+    from ..pwscf import Pwscf
+    from ..pwscf_input import PwscfInput
+    input = PwscfInput()
+    input.control.restart_mode = 'from_scratch'
     sim = Pwscf(
                 identifier  = 'pw',
                 path        = 'pw',
@@ -249,11 +283,13 @@ def test_completion_probe_cannot_restart_or_move_a_real_pwscf_attempt(workflow_c
     assert sim.input.control.restart_mode == 'from_scratch'
     assert sim.setup and sim.sent_files and sim.submitted and not sim.finished
     assert not list(Path(sim.locdir).glob('pw_attempt*'))
+#end def test_pwscf_probe
 
 
-def test_dead_workstation_attempt_restarts_and_feeds_its_consumer(workflow_context, monkeypatch):
-    from nexus.simulation import Simulation
-    from .test_workflow_dags import run_project
+def test_workstation_restart(workflow_context, monkeypatch):
+    # Restart a dead attempt before passing results to its consumer.
+    from ..simulation import Simulation
+    from .workflow_support import run_project
     context = workflow_context
     old = make_sim(context, 'A', 5)
     old.create_directories(); old.get_dependencies(); old.write_inputs(); old.send_files()
@@ -274,3 +310,56 @@ def test_dead_workstation_attempt_restarts_and_feeds_its_consumer(workflow_conte
     assert a.process_id != old.process_id
     assert Counter(e['label'] for e in starts(context.root)) == Counter(A=1, B=1)
     assert json.loads(b.result_path().read_text())['value'] == 13
+#end def test_workstation_restart
+
+
+def test_surviving_process(tmp_path):
+    # Keep A alive across restarts. A new controller must neither
+    # duplicate A nor hold up independent C.
+    spec = dict(
+        monitor         = False,
+        expect_complete = False,
+        nodes           = [
+        dict(label='A', seed=5, gate=str(tmp_path/'release'))]
+        )
+    manifest = tmp_path/'manifest.json'; manifest.write_text(json.dumps(spec))
+    drivers = []
+    try:
+        original_id = None
+        for phase in ['first-controller', 'second-controller']:
+            spec['monitor'] = phase == 'second-controller'
+            manifest.write_text(json.dumps(spec))
+            controller = start_driver(tmp_path, manifest, phase); drivers.append(controller)
+            if phase == 'first-controller':
+                assert controller.wait(timeout=120) == 0
+            else:
+                wait_for(lambda: (tmp_path/'driver_reconstructed').read_text() == str(controller.pid), timeout=60)
+                controller.kill()
+                assert controller.wait(timeout=10) == -signal.SIGKILL
+            wait_for(lambda: len(starts(tmp_path)) > 0, timeout=60)
+            layout = json.loads((tmp_path/'layout.json').read_text())
+            saved = read_simulation_state(layout['A']['image'])
+            if original_id is None:
+                original_id = saved.process_id
+            assert saved.process_id == original_id
+            assert Counter(row['label'] for row in starts(tmp_path)) == Counter(A=1)
+        spec.pop('monitor'); spec.pop('expect_complete')
+        spec['nodes'] += [dict(
+            label        = 'B',
+            seed         = 3,
+            dependencies = [
+            dict(producer='A', results=['value', 'artifact'])]
+            ), dict(label='C', seed=7)]
+        manifest.write_text(json.dumps(spec))
+        final = start_driver(tmp_path, manifest, 'extended-controller'); drivers.append(final)
+        wait_for(lambda: (tmp_path/'runs/C/C.result.json').is_file(), timeout=60)
+        assert Counter(row['label'] for row in starts(tmp_path)) == Counter(A=1, C=1)
+        (tmp_path/'release').touch()
+        assert final.wait(timeout=120) == 0
+        assert Counter(row['label'] for row in starts(tmp_path)) == Counter(A=1, B=1, C=1)
+        layout = json.loads((tmp_path/'layout.json').read_text())
+        assert json.loads(Path(layout['B']['result']).read_text())['value'] == 13
+        assert read_simulation_state(layout['A']['image']).process_id == original_id
+    finally:
+        stop_owned_processes(tmp_path, drivers)
+#end def test_surviving_process

@@ -1,27 +1,29 @@
-"""Persistent submission boundaries and #6485 compatibility, without a live queue."""
+"""Protect saved simulation images and required files during interruption."""
+
 import os
-from pathlib import Path
 import pickle
+import shutil
 import signal
 import stat
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from nexus import submission_recovery as recovery
-from nexus.project_manager import ProjectManager
-from .test_submission_recovery import batch_context
-from .test_workflow_dags import make_sim, workflow_context
-from .workflow_support import SOURCE_ROOT, read_simulation_state
-from .test_workflow_slurm import emulated_queue
+from .. import submission_recovery as recovery
+from ..project_manager import ProjectManager
+from . import NexusTestOrder
+from .workflow_support import SOURCE_ROOT, make_sim, read_simulation_state
+
+pytestmark = pytest.mark.order(NexusTestOrder.SIMULATION)
 
 
 @pytest.mark.parametrize('image_kind', ['current', 'legacy_dict', 'legacy_object'])
 @pytest.mark.parametrize('status', list(recovery.LookupStatus))
-def test_queue_limited_work_remains_eligible_when_metadata_is_optional(
-        batch_context, monkeypatch, image_kind, status):
+def test_queue_limit(batch_context, monkeypatch, image_kind, status):
+    # Work waiting for an internal queue slot remains eligible without scheduler metadata.
     machine = batch_context.machine
     sims = [make_sim(batch_context, label, i) for i, label in enumerate('ABCD', 1)]
     for i, sim in enumerate(sims):
@@ -59,9 +61,10 @@ def test_queue_limited_work_remains_eligible_when_metadata_is_optional(
     assert len(submitted) == 1 and waiting.process_id == 104
     assert waiting.job.internal_id not in machine.waiting
     assert not batch_context.event_log.exists()
+#end def test_queue_limit
 
 
-def test_waiting_and_attempted_checkpoints_have_distinct_recovery(batch_context, monkeypatch):
+def test_submission_states(batch_context, monkeypatch):
     # Both images lack a job ID. Retrying both risks a duplicate,
     # while blocking both strands queued work.
     machine = batch_context.machine
@@ -80,13 +83,14 @@ def test_waiting_and_attempted_checkpoints_have_distinct_recovery(batch_context,
     assert not recovery.submission_blocked(waiting)
     assert recovery.recovery_unresolved(attempted)
     assert attempted.job.internal_id not in machine.waiting
+#end def test_submission_states
 
 
 @pytest.mark.parametrize('previous_id', [None, 87])
 @pytest.mark.parametrize('relative_paths', [False, True])
-def test_scheduler_call_is_bracketed_by_persistent_checkpoints(batch_context, monkeypatch, previous_id, relative_paths):
+def test_submission_checkpoints(batch_context, monkeypatch, previous_id, relative_paths):
     if relative_paths:
-        from nexus.nexus_base import nexus_config
+        from ..nexus_base import nexus_config
         monkeypatch.chdir(batch_context.root)
         nexus_config.local_directory = nexus_config.remote_directory = '.'
     sim = make_sim(batch_context, 'scf', 5)
@@ -112,9 +116,11 @@ def test_scheduler_call_is_bracketed_by_persistent_checkpoints(batch_context, mo
     assert saved.submission_state == 'accepted' and saved.process_id == sim.job.system_id == 104
     assert not list(Path(sim.imlocdir).glob('.nexus-image-*'))
     assert not (Path(sim.imlocdir) / 'submission-attempt').exists()
+#end def test_submission_checkpoints
 
 
-def test_failed_attempt_checkpoint_prevents_external_submission(batch_context, monkeypatch):
+def test_checkpoint_failure(batch_context, monkeypatch):
+    # If Nexus cannot record the attempt, the scheduler must not receive it.
     sim = make_sim(batch_context, 'scf', 5)
     sim.create_directories(); sim.get_dependencies(); sim.write_inputs(); sim.send_files(); sim.submit()
     monkeypatch.setattr(sim, 'save_image', lambda: (_ for _ in ()).throw(OSError('checkpoint denied')))
@@ -122,18 +128,19 @@ def test_failed_attempt_checkpoint_prevents_external_submission(batch_context, m
                         lambda command: pytest.fail('Scheduler called without the attempt checkpoint'))
     with pytest.raises(OSError, match='checkpoint denied'):
         batch_context.machine.submit_jobs()
+#end def test_checkpoint_failure
 
 
 @pytest.mark.parametrize('existing', [False, True])
 @pytest.mark.parametrize('failure', ['serialize', 'replace'])
-def test_atomic_image_errors_preserve_previous_checkpoint(workflow_context, monkeypatch, existing, failure):
+def test_image_save_failure(workflow_context, monkeypatch, existing, failure):
     sim = make_sim(workflow_context, 'save', 1); sim.create_directories()
     image = Path(sim.imlocdir) / sim.sim_image
     if existing:
         sim.submission_state = 'waiting'; sim.save_image()
     before = image.read_bytes() if existing else None
     if failure == 'serialize':
-        def failed_dump(obj, stream, *args, **kwargs):
+        def failed_dump(value, stream, *args, **kwargs):
             stream.write(b'partial pickle'); stream.flush()
             raise OSError('serialization interrupted')
         monkeypatch.setattr(pickle, 'dump', failed_dump)
@@ -144,9 +151,10 @@ def test_atomic_image_errors_preserve_previous_checkpoint(workflow_context, monk
         sim.save_image()
     assert (image.read_bytes() if image.exists() else None) == before
     assert not list(image.parent.glob('.nexus-image-*'))
+#end def test_image_save_failure
 
 
-def test_atomic_image_keeps_symlink_and_existing_permissions(workflow_context):
+def test_image_symlink(workflow_context):
     sim = make_sim(workflow_context, 'save', 1); sim.create_directories()
     image = Path(sim.imlocdir) / sim.sim_image
     referent = image.parent/'actual.p'; image.symlink_to(referent.name)
@@ -155,46 +163,223 @@ def test_atomic_image_keeps_symlink_and_existing_permissions(workflow_context):
     assert image.is_symlink() and image.readlink() == Path('actual.p')
     assert stat.S_IMODE(referent.stat().st_mode) == 0o640
     assert read_simulation_state(image).submission_state == 'waiting'
+#end def test_image_symlink
 
 
-@pytest.mark.parametrize('existing', [True])
-@pytest.mark.parametrize('boundary', ['serialize'])
-def test_sigkill_at_atomic_image_boundaries(workflow_context, existing, boundary):
+def test_interrupted_save(workflow_context):
     # A truncated sim.p can make a restart lose track of an accepted job.
     sim = make_sim(workflow_context, 'save', 1); sim.create_directories()
     image = Path(sim.imlocdir) / sim.sim_image
-    if existing:
-        sim.submission_state = 'waiting'; sim.save_image()
-    before = image.read_bytes() if existing else None
+    sim.submission_state = 'waiting'
+    sim.save_image()
+    before = image.read_bytes()
     script = '''import os,pickle,signal,sys
 from pathlib import Path
 from nexus.simulation import save_simulation_image
-image,boundary=Path(sys.argv[1]),sys.argv[2]
-if boundary == 'serialize':
-    def dump(obj,stream,*args,**kwargs):
-        stream.write(b'partial');stream.flush();os.kill(os.getpid(),signal.SIGKILL)
-    pickle.dump=dump
-else:
-    replace=os.replace
-    def barrier(src,dst):
-        if boundary == 'before_replace':os.kill(os.getpid(),signal.SIGKILL)
-        replace(src,dst)
-        os.kill(os.getpid(),signal.SIGKILL)
-    os.replace=barrier
+image = Path(sys.argv[1])
+
+def dump(value, stream, *args, **kwargs):
+    stream.write(b'partial')
+    stream.flush()
+    os.kill(os.getpid(), signal.SIGKILL)
+
+pickle.dump = dump
 save_simulation_image({'submission_state':'attempting','process_id':None},image)
 '''
     env = os.environ.copy(); env['PYTHONPATH'] = str(SOURCE_ROOT)
-    child = subprocess.run([sys.executable, '-B', '-c', script, str(image), boundary],
+    child = subprocess.run([sys.executable, '-B', '-c', script, str(image)],
                            env            = env,
                            cwd            = workflow_context.root,
                            capture_output = True,
                            timeout        = 30
                            )
     assert child.returncode == -signal.SIGKILL, child.stderr.decode()
-    if boundary == 'after_replace':
-        assert pickle.loads(image.read_bytes()) == {'submission_state': 'attempting', 'process_id': None}
-    else:
-        assert (image.read_bytes() if image.exists() else None) == before
+    assert image.read_bytes() == before
     # A fresh save ignores orphan temporary files and publishes a complete image.
     sim.submission_state = 'waiting'; sim.save_image()
     assert read_simulation_state(image).submission_state == 'waiting'
+#end def test_interrupted_save
+
+
+def prepare_copy(context, label='stage'):
+    sim = make_sim(context, label, 1)
+    root = context.root
+    source_directory = root/'source'
+    destination = root/'destination'
+    source_directory.mkdir()
+    destination.mkdir()
+    source = source_directory/'C pseudo.UPF'
+    source.write_bytes(bytes(range(256))*4097)
+    source.chmod(0o640)
+    os.utime(source, ns=(1660000000123456789, 1660000000123456789))
+    return sim, source, destination
+#end def prepare_copy
+
+
+@pytest.mark.parametrize('existing', [False, True])
+@pytest.mark.parametrize('destination_kind', ['directory', 'filename'])
+def test_copy_visibility(workflow_context, monkeypatch, existing, destination_kind):
+    # Readers should see only complete files, with the original metadata.
+    sim, source, directory = prepare_copy(workflow_context)
+    target = directory/(source.name if destination_kind == 'directory' else 'renamed pseudo.bin')
+    old = b'previous complete file'
+    if existing:
+        target.write_bytes(old)
+    payload = source.read_bytes()
+    original_copy = shutil.copy2
+    observations = []
+    def copy_with_observer(src, dst):
+        Path(dst).write_bytes(payload[:128])
+        observations.append(target.read_bytes() if target.exists() else None)
+        return original_copy(src, dst)
+    monkeypatch.setattr(shutil, 'copy2', copy_with_observer)
+    sim.copy_file(source, directory if destination_kind == 'directory' else target)
+    assert observations == [old if existing else None]
+    assert target.read_bytes() == payload == source.read_bytes()
+    assert stat.S_IMODE(target.stat().st_mode) == stat.S_IMODE(source.stat().st_mode)
+    assert target.stat().st_mtime_ns == source.stat().st_mtime_ns
+    assert not list(directory.glob('.nexus-copy-*'))
+#end def test_copy_visibility
+
+
+@pytest.mark.parametrize('existing', [False, True])
+def test_copy_failure(workflow_context, monkeypatch, existing):
+    sim, source, directory = prepare_copy(workflow_context)
+    target = directory/source.name
+    old = b'previous complete file'
+    if existing:
+        target.write_bytes(old)
+    def interrupted(src, dst):
+        Path(dst).write_bytes(b'partial')
+        raise OSError('copy failed')
+    monkeypatch.setattr(shutil, 'copy2', interrupted)
+    with pytest.raises(OSError, match='copy failed'):
+        sim.copy_file(source, directory)
+    assert (target.read_bytes() if target.exists() else None) == (old if existing else None)
+    assert not list(directory.glob('.nexus-copy-*'))
+#end def test_copy_failure
+
+
+def test_publication_failure(workflow_context, monkeypatch):
+    sim, source, directory = prepare_copy(workflow_context)
+    target = directory/source.name
+    target.write_bytes(b'previous complete file')
+    def failed_replace(src, dst):
+        raise OSError('publication denied')
+    monkeypatch.setattr(os, 'replace', failed_replace)
+    with pytest.raises(OSError, match='publication denied'):
+        sim.copy_file(source, directory)
+    assert target.read_bytes() == b'previous complete file'
+    assert not list(directory.glob('.nexus-copy-*'))
+#end def test_publication_failure
+
+
+@pytest.mark.parametrize('alias', [False, True])
+def test_same_file(workflow_context, alias):
+    sim, source, directory = prepare_copy(workflow_context)
+    inode = source.stat().st_ino
+    if alias:
+        directory.rmdir(); directory.symlink_to(source.parent, target_is_directory=True)
+        with pytest.raises(shutil.SameFileError):
+            sim.copy_file(source, directory)
+    else:
+        sim.copy_file(source, source.parent)
+    assert source.stat().st_ino == inode
+    assert source.read_bytes() == bytes(range(256))*4097
+#end def test_same_file
+
+
+@pytest.mark.parametrize('existing', [False, True])
+def test_destination_symlink(workflow_context, monkeypatch, existing):
+    # Publish to the referent without replacing the link.
+    sim, source, directory = prepare_copy(workflow_context)
+    referent_directory = workflow_context.root/'referent'
+    referent_directory.mkdir()
+    referent = referent_directory/'stored pseudopotential'
+    if existing:
+        referent.write_bytes(b'previous complete file')
+    target = directory/source.name
+    target.symlink_to(referent)
+    link = target.readlink()
+    payload = source.read_bytes()
+    original_copy = shutil.copy2
+    def observed_copy(src, dst):
+        Path(dst).write_bytes(payload[:128])
+        assert (referent.read_bytes() if referent.exists() else None) == (b'previous complete file' if existing else None)
+        assert Path(dst).parent == referent_directory
+        return original_copy(src, dst)
+    monkeypatch.setattr(shutil, 'copy2', observed_copy)
+    sim.copy_file(source, directory)
+    assert target.is_symlink() and target.readlink() == link
+    assert referent.read_bytes() == target.read_bytes() == payload
+    assert not list(referent_directory.glob('.nexus-copy-*'))
+#end def test_destination_symlink
+
+
+def test_source_symlink(workflow_context):
+    sim, source, directory = prepare_copy(workflow_context)
+    alias = source.parent/'alternate.UPF'; alias.symlink_to(source.name)
+    sim.copy_file(alias, directory)
+    target = directory/alias.name
+    assert alias.is_symlink() and not target.is_symlink()
+    assert target.read_bytes() == source.read_bytes()
+#end def test_source_symlink
+
+
+def test_local_file_override(workflow_context):
+    # Prefer a local edit over the original source of a staged file.
+    from ..nexus_base import nexus_config
+    sim, source, _ = prepare_copy(workflow_context, 'local_override')
+    sim.files.add(source.name)
+    nexus_config.file_locations.append(str(source.parent))
+    sim.create_directories(); sim.get_dependencies(); sim.write_inputs()
+    local = Path(sim.locdir)/source.name
+    local.write_bytes(b'intentional local pseudopotential')
+    sim.send_files()
+    assert local.read_bytes() == b'intentional local pseudopotential'
+    assert sim.sent_files and not sim.submitted
+#end def test_local_file_override
+
+
+KILL_COPY = r'''
+import os, signal, sys
+from pathlib import Path
+import nexus.simulation as module
+from nexus.machines import job
+from nexus.simulation import Simulation
+source, directory = map(Path, sys.argv[1:])
+sim = Simulation(identifier='stage', job=job(machine='ws1', app_command='test.x'))
+
+def interrupted(src, dst):
+    with open(src, 'rb') as inp, open(dst, 'wb') as out:
+        out.write(inp.read(128))
+        out.flush()
+    os.kill(os.getpid(), signal.SIGKILL)
+
+module.shutil.copy2 = interrupted
+sim.copy_file(source,directory)
+'''
+
+
+def test_interrupted_copy(workflow_context):
+    # A partial copy left in the run directory can become the source on retry.
+    sim, source, directory = prepare_copy(workflow_context)
+    payload = source.read_bytes()
+    target = directory/source.name
+    old = b'previous complete file'
+    target.write_bytes(old)
+    environment = os.environ.copy(); environment['PYTHONPATH'] = str(SOURCE_ROOT)
+    killed = subprocess.run([sys.executable, '-B', '-c', KILL_COPY, str(source),
+                             str(directory)],
+                            cwd            = workflow_context.root,
+                            env            = environment,
+                            capture_output = True,
+                            text           = True,
+                            timeout        = 60
+                            )
+    assert killed.returncode == -signal.SIGKILL, killed.stdout + killed.stderr
+    assert target.read_bytes() == old
+    assert source.read_bytes() == payload
+    sim.copy_file(source, directory)
+    assert target.read_bytes() == payload == source.read_bytes()
+#end def test_interrupted_copy

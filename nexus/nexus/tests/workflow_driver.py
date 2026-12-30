@@ -3,16 +3,16 @@
 import argparse
 import json
 import os
-from pathlib import Path
+import shutil
 import sys
+import time
+from pathlib import Path
 
 import nexus
-import time
-
-from nexus.machines import Workstation, job
-from nexus.nexus_base import SimStage, nexus_config
-from nexus.project_manager import ProjectManager
-from nexus.tests.workflow_support import WorkflowInput, WorkflowSimulation
+from ..machines import Workstation, job
+from ..nexus_base import SimStage, nexus_config
+from ..project_manager import ProjectManager
+from .workflow_support import WorkflowInput, WorkflowSimulation, generic_machine
 
 
 def main():
@@ -21,6 +21,7 @@ def main():
     parser.add_argument('--manifest', type=Path, required=True)
     arguments = parser.parse_args()
     run(arguments.root, arguments.manifest)
+#end def main
 
 
 def run(root, manifest):
@@ -31,15 +32,13 @@ def run(root, manifest):
     }))
     manifest = json.loads(Path(manifest).read_text())
     if manifest.get('backend') == 'generic_slurm':
-        from nexus.tests.test_workflow_slurm import generic_machine
-        import shutil
         queue = Path(os.environ['NEXUS_TEST_QUEUE'])
         for command in ('sbatch', 'squeue', 'scancel'):
             assert Path(shutil.which(command)) == queue/'bin'/command
         machine = generic_machine()
         identity_status = manifest.get('identity_status', 'complete')
         if identity_status != 'complete':
-            from nexus.submission_recovery import LookupResult, LookupStatus
+            from ..submission_recovery import LookupResult, LookupStatus
             machine.lookup_submissions = lambda: LookupResult(
                 LookupStatus[identity_status.upper()], message='test optional metadata unavailable')
     else:
@@ -78,7 +77,7 @@ def run(root, manifest):
                         for item in entry.get('dependencies', [])]
         simulations[entry['label']].depends(*dependencies)
     for entry in manifest.get('bundles', []):
-        from nexus.bundle import bundle
+        from ..bundle import bundle
         label = entry['label']
         assert label not in simulations
         simulations[label] = bundle(
@@ -110,6 +109,7 @@ def run(root, manifest):
     (root/'driver_result.json').write_text(json.dumps(report))
     if manifest.get('expect_complete', not nexus_config.generate_only) and not all(item['completed'] for item in report.values()):
         raise SystemExit(1)
+#end def run
 
 
 if __name__ == '__main__':

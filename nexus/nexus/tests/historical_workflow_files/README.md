@@ -62,7 +62,7 @@ their SHA-256 values match the generating report. Paths were relative from
 creation. The fixture also retains the small actual SCF output, modern QE XML
 and charge-density HDF5 data.
 
-`test_workflow_historical_native.py` reconstructs that state, completes current
+`test_workflow_historical.py::test_native_scf` reconstructs that state, completes current
 analysis and passes the genuine density to a real Pwscf consumer's written
 input. It performs no scientific execution or job submission. The existing
 full C.BFD.upf example asset supplies the pseudopotential for local analysis.

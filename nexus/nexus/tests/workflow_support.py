@@ -2,17 +2,20 @@
 
 import json
 import os
+import pickle
+import shlex
 import signal
 import subprocess
-import time
-import pickle
-from types import SimpleNamespace
-import shlex
 import sys
+import time
+from collections import Counter
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
-from nexus.developer import obj
-from nexus.simulation import Simulation, SimulationAnalyzer, SimulationInput
+from ..machines import Supercomputer, job
+from ..project_manager import ProjectManager
+from ..simulation import Simulation, SimulationAnalyzer, SimulationInput
 
 
 class WorkflowInput(SimulationInput):
@@ -68,9 +71,9 @@ class WorkflowSimulation(Simulation):
 
     def get_result(self, result_name, sim):
         if result_name == 'value':
-            return obj(value=self.load_analyzer_image().result['value'])
+            return SimpleNamespace(value=self.load_analyzer_image().result['value'])
         if result_name == 'artifact':
-            return obj(path=str(self.result_path()))
+            return SimpleNamespace(path=str(self.result_path()))
         raise ValueError(result_name)
 
     def incorporate_result(self, result_name, result, sim):
@@ -102,6 +105,7 @@ def read_simulation_state(path):
         saved = pickle.load(stream)
     fields = saved if isinstance(saved, dict) else vars(saved)
     return SimpleNamespace(**fields)
+#end def read_simulation_state
 
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
@@ -110,6 +114,7 @@ SOURCE_ROOT = Path(__file__).resolve().parents[2]
 def require_precondition(condition, message):
     if not condition:
         raise RuntimeError('Workflow test precondition failed: ' + message)
+#end def require_precondition
 
 
 def start_driver(root, manifest, phase):
@@ -125,6 +130,7 @@ def start_driver(root, manifest, phase):
                                 stderr            = subprocess.STDOUT,
                                 start_new_session = True
                                 )
+#end def start_driver
 
 
 def wait_for(predicate, timeout=10):
@@ -139,6 +145,7 @@ def wait_for(predicate, timeout=10):
             return value
         time.sleep(0.01)
     raise TimeoutError('Expected driver/application state was not reached')
+#end def wait_for
 
 
 def starts(root):
@@ -146,6 +153,7 @@ def starts(root):
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text().splitlines()]
+#end def starts
 
 
 def stop_owned_processes(root, drivers):
@@ -168,6 +176,7 @@ def stop_owned_processes(root, drivers):
                 os.kill(event['pid'], signal.SIGKILL)
         except (FileNotFoundError, ProcessLookupError):
             pass
+#end def stop_owned_processes
 
 
 def run_script(root, manifest, phase):
@@ -176,14 +185,14 @@ def run_script(root, manifest, phase):
     start_driver remains the separate-process route for live/kill tests.
     """
     from contextlib import redirect_stderr, redirect_stdout
+    from copy import deepcopy
     from io import StringIO
     from unittest.mock import patch
-    import nexus.machines as machines_module
+
+    from .. import machines as machines_module
+    from ..machines import Job, Machine
+    from ..nexus_base import nexus_config
     from . import fake_slurm
-    from copy import deepcopy
-    from nexus.machines import Job, Machine
-    from nexus.nexus_base import nexus_config
-    from nexus.project_manager import ProjectManager
     from .workflow_driver import run
     config = {key: (nexus_config.main_log_handler if key == 'main_log_handler'
                    else deepcopy(getattr(nexus_config, key)))
@@ -194,7 +203,7 @@ def run_script(root, manifest, phase):
     execute = machines_module.execute
     def query(command, *args, **kwargs):
         arguments = shlex.split(command)
-        if len(arguments)>0 and arguments[0] == 'squeue':
+        if len(arguments) > 0 and arguments[0] == 'squeue':
             output, error = StringIO(), StringIO()
             with redirect_stdout(output), redirect_stderr(error):
                 code = fake_slurm.main(arguments)
@@ -228,3 +237,139 @@ def run_script(root, manifest, phase):
         Simulation.sim_directories.update(directories); Simulation.sim_count = count
         Job.job_count, Job.machine, ProjectManager.machine = job_count, job_machine, manager_machine
         os.chdir(cwd)
+#end def run_script
+
+
+def make_sim(context, label, seed, dependencies=(), fail=False):
+    return WorkflowSimulation(
+        identifier   = label,
+        path         = label,
+        job          = job(machine=context.machine.name, cores=1, serial=True),
+        input        = WorkflowInput(label, seed, context.event_log, fail=fail),
+        dependencies = list(dependencies),
+        )
+#end def make_sim
+
+
+def run_project(context, simulations, on_progress=None):
+    manager = ProjectManager()
+    manager.add_simulations(simulations)
+    original = manager.progress_cascades
+    deadline = time.monotonic() + 30
+
+    def bounded_progress():
+        if time.monotonic() > deadline:
+            pending = {sim.identifier: sorted(sim.wait_ids) for sim in simulations if not sim.completed()}
+            raise AssertionError('Workflow exceeded its deadline; pending=' + repr(pending))
+        original()
+        if on_progress is not None:
+            on_progress()
+
+    manager.progress_cascades = bounded_progress
+    manager.run_project()
+    return manager
+#end def run_project
+
+
+def read_starts(context):
+    return Counter(json.loads(line)['label'] for line in context.event_log.read_text().splitlines())
+#end def read_starts
+
+
+class GenericSlurm(Supercomputer):
+    batch_capable   = True
+    redirect_output = True
+
+    def write_job_header(self, request):
+        return ('#!/bin/bash\n#SBATCH --job-name=' + shlex.quote(request.name) +
+                '\n#SBATCH --output=' + shlex.quote(request.outfile) +
+                '\n#SBATCH --error=' + shlex.quote(request.errfile) + '\nset -e\n')
+
+
+def generic_machine():
+    machine = GenericSlurm(
+                        nodes          = 2,
+                        procs_per_node = 1,
+                        cores_per_proc = 2,
+                        ram_per_node   = 4,
+                        queue_size     = 3,
+                        app_launcher   = 'srun',
+                        sub_launcher   = 'sbatch',
+                        queue_querier  = 'squeue',
+                        job_remover    = 'scancel',
+                        name           = 'workflow_generic_slurm'
+                        )
+    machine.submission_recovery_wait = 0.02
+    return machine
+#end def generic_machine
+
+
+def wait_for_distinct_execution_time(image):
+    # Receipts record whole seconds. Keep manual retries distinguishable
+    # from the original run, as they would be after a user notices failure.
+    records = list(Path(image).parent.glob('job-*.started'))
+    if len(records) > 0:
+        starts = []
+        for path in records:
+            for line in path.read_text().splitlines():
+                if line.startswith('started_at='):
+                    stamp = line.split('=', 1)[1].replace('Z', '+00:00')
+                    starts.append(datetime.fromisoformat(stamp).timestamp())
+                    break
+        assert len(starts) == len(records)
+        wait_for(lambda: time.time() >= max(starts) + 1, timeout=5)
+#end def wait_for_distinct_execution_time
+
+
+def set_flags(image, command, *flags):
+    import runpy
+    from unittest.mock import patch
+    tool = Path(__file__).parents[1]/'bin/nxs-sim'
+    with patch.object(sys, 'argv', [str(tool), command, *flags, str(image)]), \
+         patch.object(sys, 'path', list(sys.path)):
+        try:
+            runpy.run_path(str(tool), run_name='__main__')
+        except SystemExit as error:
+            assert error.code in (None, 0)
+#end def set_flags
+
+
+def exercise_graph(context, graph, mixed_control=False, root_gate=None, on_progress=None):
+    simulations = {}
+    expected = {}
+    edge_types = {}
+    for index, (label, parents) in enumerate(graph.items(), 1):
+        dependencies = []
+        expected[label] = index
+        for parent_index, parent in enumerate(parents):
+            # Includes analyzer-backed scalars, actual JSON artifacts, and two
+            # distinct results from one producer; expectations use the spec.
+            results = ('value', 'artifact') if parent_index == 0 else ('artifact',)
+            dependencies.append((simulations[parent], *results))
+            expected[label] += len(results) * expected[parent]
+            edge_types[parent, label] = results
+        if mixed_control and label in ('A7_0', 'C7_0'):
+            control = label[0] + '1_0'
+            dependencies.append((simulations[control], 'other'))
+        simulations[label] = make_sim(context, label, index, dependencies)
+        if len(parents) == 0 and root_gate is not None:
+            simulations[label].input.gate = str(root_gate)
+
+    manager = run_project(context, list(simulations.values()), on_progress=on_progress)
+    assert len(manager.progressing_cascades) == 0
+    for label, sim in simulations.items():
+        assert sim.completed(), label
+        result = json.loads(sim.result_path().read_text())
+        written_input = json.loads((Path(sim.locdir)/sim.infile).read_text())
+        assert result['value'] == expected[label]
+        expected_scalars = {parent: expected[parent] for parent in graph[label] if 'value' in edge_types[parent, label]}
+        assert result['scalar_inputs'] == written_input['scalar_inputs'] == expected_scalars
+        expected_artifacts = {parent: str(simulations[parent].result_path()) for parent in graph[label] if 'artifact' in edge_types[parent, label]}
+        assert written_input['artifact_inputs'] == expected_artifacts
+        assert {parent: item['value'] for parent, item in result['artifact_inputs'].items()} == {parent: expected[parent] for parent in expected_artifacts}
+        assert {parent: item['path'] for parent, item in result['artifact_inputs'].items()} == expected_artifacts
+    assert read_starts(context) == Counter({label: 1 for label in graph})
+    run_project(context, list(simulations.values()))
+    assert read_starts(context) == Counter({label: 1 for label in graph})
+    return simulations, expected
+#end def exercise_graph

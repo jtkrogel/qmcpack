@@ -2,27 +2,29 @@
 
 No scientific executable is invoked. Vasp uses the repository's recorded
 POSCAR; charge/HDF5 files below carry test data and do not represent validated
-scientific wavefunctions. Tests exercise wiring, incorporation, and inputs.
-"""
+scientific wavefunctions. Tests exercise wiring, incorporation, and inputs."""
 
-from pathlib import Path
 import shutil
+from pathlib import Path
 from xml.etree import ElementTree
 
 import h5py
 import numpy as np
 import pytest
 
-from nexus.machines import job
-from nexus.nexus_base import nexus_config
-from nexus.pwscf import generate_pwscf
-from nexus.pwscf_input import PwscfInput
-from . import create_pseudo_files, isolate_nexus_core
+from ..machines import job
+from ..nexus_base import nexus_config
+from ..pwscf import generate_pwscf
+from ..pwscf_input import PwscfInput
+from ..testing import value_eq
+from . import NexusTestOrder, create_pseudo_files, isolate_nexus_core
 from .test_pwscf_simulation import get_system
 from .test_qmcpack_converter_simulations import get_pw2qmcpack_sim
 from .test_qmcpack_simulation import get_qmcpack_sim
 from .test_vasp_input import c_potcar_text
 from .test_vasp_simulation import setup_vasp_sim
+
+pytestmark = pytest.mark.order(NexusTestOrder.QMCPACK_SIMULATION)
 
 
 def configure(root):
@@ -31,6 +33,7 @@ def configure(root):
     nexus_config.runs             = ''
     nexus_config.results          = ''
     nexus_config.quiet            = True
+#end def configure
 
 
 def pwscf(label, **kwargs):
@@ -48,10 +51,11 @@ def pwscf(label, **kwargs):
     if sync is not None:
         simulation.sync_from_scf = sync
     return simulation
+#end def pwscf
 
 
 @isolate_nexus_core
-def test_vasp_structure_passes_to_pwscf_written_input(tmp_path):
+def test_vasp_structure(tmp_path):
     configure(tmp_path)
     create_pseudo_files(tmp_path, ['C.POTCAR', 'C.BFD.upf'], [c_potcar_text, ''])
     producer_directory = tmp_path/'relax'
@@ -74,11 +78,15 @@ def test_vasp_structure_passes_to_pwscf_written_input(tmp_path):
         structure = written.return_structure()
         structure.change_units('A')
         assert written.system.nat == 16
-        np.testing.assert_allclose(structure.pos[0], expected_first_position, atol=1e-7)
-        np.testing.assert_allclose(structure.pos[1], expected_second_position, atol=1e-7)
+        assert np.isfinite(structure.pos[:2]).all()
+        assert value_eq(structure.pos[0], expected_first_position, atol=1e-7, rtol=1e-7)
+        assert value_eq(structure.pos[1], expected_second_position, atol=1e-7, rtol=1e-7)
     first.system.structure.pos[0] += 0.25
-    assert np.allclose(second.system.structure.pos[0], 0)
-    assert np.allclose(producer.get_result('structure', second).structure.pos[0], 0)
+    original = producer.get_result('structure', second).structure
+    for structure in (second.system.structure, original):
+        assert np.isfinite(structure.pos[0]).all()
+        assert value_eq(structure.pos[0], expected_first_position, atol=1e-8)
+#end def test_vasp_structure
 
 
 def charge_density_case(tmp_path, hdf5_density):
@@ -110,20 +118,23 @@ def charge_density_case(tmp_path, hdf5_density):
         else:
             assert target.read_text() == 'controlled density 2 7\n'
             assert target.with_name('spin-polarization.dat').read_text() == 'controlled spin 1 0\n'
+#end def charge_density_case
 
 
 @isolate_nexus_core
-def test_pwscf_binary_charge_density_fanout(tmp_path):
+def test_binary_density(tmp_path):
     charge_density_case(tmp_path, hdf5_density=False)
+#end def test_binary_density
 
 
 @isolate_nexus_core
-def test_pwscf_hdf5_charge_density_fanout(tmp_path):
+def test_hdf5_density(tmp_path):
     charge_density_case(tmp_path, hdf5_density=True)
+#end def test_hdf5_density
 
 
 @isolate_nexus_core
-def test_pw2qmcpack_orbitals_fanout_changes_written_qmcpack_inputs(tmp_path):
+def test_orbital_fanout(tmp_path):
     # A correct in-memory dependency is insufficient if the written
     # input still points to stale orbitals.
     configure(tmp_path)
@@ -148,127 +159,138 @@ def test_pw2qmcpack_orbitals_fanout_changes_written_qmcpack_inputs(tmp_path):
         assert referenced == artifact.resolve()
         with h5py.File(referenced, 'r') as received:
             np.testing.assert_array_equal(received['workflow_test_provenance'][...], [17, 23])
+#end def test_orbital_fanout
 
 
 @isolate_nexus_core
-def test_incomplete_output_after_queue_exit_has_bounded_failure(tmp_path):
+def test_incomplete_output(tmp_path):
     # A crashed calculation can create all expected files without
     # ever writing a completion marker.
-    from datetime import datetime,timedelta
+    from datetime import datetime, timedelta
     configure(tmp_path)
-    create_pseudo_files(tmp_path,['C.BFD.upf'])
-    sim=pwscf('abrupt_application_exit',calculation='scf')
+    create_pseudo_files(tmp_path, ['C.BFD.upf'])
+    sim = pwscf('abrupt_application_exit', calculation='scf')
     sim.create_directories()
     (Path(sim.locdir)/sim.outfile).write_text('Application began initialization\n')
     (Path(sim.locdir)/sim.errfile).write_text('External launcher exited unexpectedly\n')
-    sim.job.finished            =True
-    nexus_config.timeout        =1
-    sim.timestamps.exited_queue =(datetime.now().astimezone()-timedelta(minutes=10)).isoformat()
+    sim.job.finished            = True
+    nexus_config.timeout        = 1
+    sim.timestamps.exited_queue = (datetime.now().astimezone()-timedelta(minutes=10)).isoformat()
     sim.check_status()
     # Current status handling starts its countdown on the first poll.
     # A second ordinary poll must enforce the already-expired grace budget.
     sim.check_status()
-    assert sim.failed and sim.finished,'Departed application remains unfinished beyond its grace budget'
+    assert sim.failed and sim.finished, 'Departed application remains unfinished beyond its grace budget'
     assert not sim.got_output and not sim.analyzed
+#end def test_incomplete_output
 
 
 @isolate_nexus_core
-def test_partial_output_can_complete_during_grace_period(tmp_path):
+def test_late_output(tmp_path):
+    # Allow output to arrive after queue departure within the grace period.
     from datetime import datetime
     configure(tmp_path)
-    create_pseudo_files(tmp_path,['C.BFD.upf'])
-    sim=pwscf('delayed_output',calculation='scf')
+    create_pseudo_files(tmp_path, ['C.BFD.upf'])
+    sim = pwscf('delayed_output', calculation='scf')
     sim.create_directories()
-    output=Path(sim.locdir)/sim.outfile
+    output = Path(sim.locdir)/sim.outfile
     output.write_text('Application began initialization\n')
     (Path(sim.locdir)/sim.errfile).touch()
-    sim.job.finished            =True
-    sim.timestamps.exited_queue =datetime.now().astimezone().isoformat()
+    sim.job.finished            = True
+    sim.timestamps.exited_queue = datetime.now().astimezone().isoformat()
     sim.check_status()
     assert not sim.finished and not sim.failed
     output.write_text('Application began initialization\nJOB DONE.\n')
     sim.check_status()
     assert sim.finished and not sim.failed
+#end def test_late_output
 
 
 @isolate_nexus_core
-def test_analyzer_selected_jastrow_passes_to_written_consumers(tmp_path):
-    from nexus.qmcpack import Qmcpack, generate_qmcpack
-    from nexus.qmcpack_analyzer import QmcpackAnalysisRequest
-    from nexus.qmcpack_input import QmcpackInput
+def test_jastrow_transfer(tmp_path):
+    # Write the Jastrow chosen by the analyzer into each consumer input.
+    from ..qmcpack import Qmcpack, generate_qmcpack
+    from ..qmcpack_analyzer import QmcpackAnalysisRequest
+    from ..qmcpack_input import QmcpackInput
     from . import TEST_DIR
     configure(tmp_path)
     create_pseudo_files(tmp_path, ['C.BFD.xml'])
-    recorded=TEST_DIR/'test_qmcpack_analyzer_files/diamond_gamma/opt'
-    optimizer=Qmcpack(
+    recorded = TEST_DIR/'test_qmcpack_analyzer_files/diamond_gamma/opt'
+    optimizer = Qmcpack(
                      identifier = 'opt',
                      path       = 'optimization',
-                     job        = job(machine='ws1',cores=1),
+                     job        = job(machine='ws1', cores=1),
                      system     = get_system(),
                      input      = QmcpackInput(recorded/'opt.in.xml')
                      )
     optimizer.create_directories()
-    shutil.copytree(recorded,optimizer.locdir,dirs_exist_ok=True)
-    optimizer.analysis_request=QmcpackAnalysisRequest(
+    shutil.copytree(recorded, optimizer.locdir, dirs_exist_ok=True)
+    optimizer.analysis_request = QmcpackAnalysisRequest(
         source        = str(Path(optimizer.locdir)/optimizer.infile),
         equilibration = 5
         )
-    optimizer.finished=True  # recorded completed application, no executable run
+    optimizer.finished = True  # recorded completed application, no executable run
     optimizer.analyze()
     assert optimizer.analyzed
-    assert optimizer.check_result('jastrow',None)
-    analyzer=optimizer.load_analyzer_image()
-    assert analyzer.results.optimization.optimal_file=='opt.s003.opt.xml'
-    chosen=Path(optimizer.locdir)/'opt.s003.opt.xml'
-    expected={item.attrib['id']:np.fromstring(item.text,sep=' ')
+    assert optimizer.check_result('jastrow', None)
+    analyzer = optimizer.load_analyzer_image()
+    assert analyzer.results.optimization.optimal_file == 'opt.s003.opt.xml'
+    chosen = Path(optimizer.locdir)/'opt.s003.opt.xml'
+    expected = {item.attrib['id']: np.fromstring(item.text, sep=' ')
               for item in ElementTree.parse(chosen).findall('.//jastrow//coefficients')}
-    assert len(expected)>0
-    for label in ('jastrow_left','jastrow_right'):
-        consumer=generate_qmcpack(
+    assert len(expected) > 0
+    for label in ('jastrow_left', 'jastrow_right'):
+        consumer = generate_qmcpack(
                      identifier = label,
                      path       = label,
-                     job        = job(machine='ws1',cores=1),
+                     job        = job(machine='ws1', cores=1),
                      system     = get_system(),
                      pseudos    = ['C.BFD.xml'],
                      jastrows   = []
                      )
-        consumer.depends(optimizer,'jastrow')
+        consumer.depends(optimizer, 'jastrow')
         consumer.create_directories()
         consumer.get_dependencies()
-        destination=Path(consumer.locdir)/consumer.infile
+        destination = Path(consumer.locdir)/consumer.infile
         consumer.input.write(destination)
-        actual={item.attrib['id']:np.fromstring(item.text,sep=' ')
+        actual = {item.attrib['id']: np.fromstring(item.text, sep=' ')
                 for item in ElementTree.parse(destination).findall('.//jastrow//coefficients')}
-        assert actual.keys()==expected.keys()
-        for key in expected:np.testing.assert_allclose(actual[key],expected[key],rtol=1e-8,atol=1e-10)
+        assert actual.keys() == expected.keys()
+        for key in expected:
+            assert np.isfinite(actual[key]).all()
+            assert value_eq(actual[key], expected[key], rtol=1e-8, atol=1e-10)
+#end def test_jastrow_transfer
 
 
 @isolate_nexus_core
-def test_pwscf_charge_density_paths_with_spaces(tmp_path):
+def test_density_path_spaces(tmp_path):
     configure(tmp_path)
-    create_pseudo_files(tmp_path,['C.BFD.upf'])
-    producer=pwscf('scf',path='source with spaces',calculation='scf')
-    source=Path(producer.locdir)/producer.input.control.outdir/'pwscf.save/charge-density.hdf5'
+    create_pseudo_files(tmp_path, ['C.BFD.upf'])
+    producer = pwscf('scf', path='source with spaces', calculation='scf')
+    source = Path(producer.locdir)/producer.input.control.outdir/'pwscf.save/charge-density.hdf5'
     source.parent.mkdir(parents=True)
-    with h5py.File(source,'w') as data:data['test_density']=[17.0,23.0]
-    consumer=pwscf('nscf',path='consumer with spaces',calculation='nscf',sync_from_scf=False)
-    consumer.depends(producer,'charge_density')
+    with h5py.File(source, 'w') as data: data['test_density'] = [17.0, 23.0]
+    consumer = pwscf('nscf', path='consumer with spaces', calculation='nscf', sync_from_scf=False)
+    consumer.depends(producer, 'charge_density')
     consumer.create_directories()
     consumer.get_dependencies()
-    target=Path(consumer.locdir)/consumer.input.control.outdir/'pwscf.save/charge-density.hdf5'
-    assert target.is_symlink(),'Dependency incorporation did not create the charge-density link'
-    assert target.resolve()==source.resolve()
-    with h5py.File(target,'r') as received:
-        np.testing.assert_array_equal(received['test_density'][...],[17.0,23.0])
+    target = Path(consumer.locdir)/consumer.input.control.outdir/'pwscf.save/charge-density.hdf5'
+    assert target.is_symlink(), 'Dependency incorporation did not create the charge-density link'
+    assert target.resolve() == source.resolve()
+    with h5py.File(target, 'r') as received:
+        np.testing.assert_array_equal(received['test_density'][...], [17.0, 23.0])
+#end def test_density_path_spaces
 
 
 @isolate_nexus_core
-def test_pwscf_binary_density_paths_with_spaces(tmp_path):
+def test_binary_path_spaces(tmp_path):
     charge_density_case(tmp_path / 'workflow with spaces', hdf5_density=False)
+#end def test_binary_path_spaces
 
 
 @pytest.mark.parametrize('existing', ['file', 'different_link'])
-def test_pwscf_density_destination_conflict_preserves_existing_data(tmp_path, existing):
+def test_density_conflict(tmp_path, existing):
+    # A file or unrelated link at the destination must survive a failed transfer.
     @isolate_nexus_core
     def check(tmp_path):
         configure(tmp_path)
@@ -295,3 +317,4 @@ def test_pwscf_density_destination_conflict_preserves_existing_data(tmp_path, ex
         assert target.read_bytes() == b'existing user density'
         assert target.is_symlink() == (existing == 'different_link')
     check(tmp_path)
+#end def test_density_conflict

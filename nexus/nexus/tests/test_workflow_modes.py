@@ -1,22 +1,33 @@
-"""Selected execution paths and stage transitions with real controlled children."""
-from collections import Counter
+"""Local execution, stage selection and saved controls."""
+
 import hashlib
 import json
 import os
-from pathlib import Path
 import shlex
 import sys
+from collections import Counter
+from pathlib import Path
 
 import pytest
 
-from .workflow_support import run_script, require_precondition, starts
+from ..nexus_base import SimStage, nexus_config
+from ..testing import value_eq
+from . import NexusTestOrder, isolate_nexus_core
+from .workflow_support import (
+    make_sim,
+    read_simulation_state,
+    read_starts,
+    require_precondition,
+    run_project,
+    run_script,
+    starts,
+)
 
-from nexus.nexus_base import SimStage, nexus_config
-from . import isolate_nexus_core
-from .test_workflow_dags import make_sim, read_starts, run_project, workflow_context
+pytestmark = pytest.mark.order(NexusTestOrder.PROJECT_MANAGER)
 
 
-def test_direct_local_chain_uses_environment_and_presub_commands(workflow_context):
+def test_local_environment(workflow_context):
+    # Pass the environment and pre-run commands through a local dependency chain.
     a = make_sim(workflow_context, 'A', 5)
     b = make_sim(workflow_context, 'B', 3, [(a, 'value', 'artifact')])
     for sim in (a, b):
@@ -26,17 +37,18 @@ def test_direct_local_chain_uses_environment_and_presub_commands(workflow_contex
     run_project(workflow_context, [a, b])
     assert all(sim.completed() and not sim.failed for sim in (a, b))
     assert read_starts(workflow_context) == Counter(A=1, B=1)
-    assert len(workflow_context.machine.processes)==0 and len(workflow_context.machine.running)==0
+    assert len(workflow_context.machine.processes) == 0 and len(workflow_context.machine.running) == 0
     for sim, expected in ((a, 5), (b, 13)):
         data = json.loads(sim.result_path().read_text())
         assert data['value'] == expected
         assert data['command_value'] == '23'
     run_project(workflow_context, [a, b])
     assert read_starts(workflow_context) == Counter(A=1, B=1)
+#end def test_local_environment
 
 
 @pytest.mark.parametrize('direct', [False, True])
-def test_postsub_command_does_not_change_application_arguments(workflow_context, direct):
+def test_postsub_arguments(workflow_context, direct):
     # A missing newline can turn the first word of the post-run
     # command into an application argument.
     a = make_sim(workflow_context, 'A', 5)
@@ -47,12 +59,14 @@ def test_postsub_command_does_not_change_application_arguments(workflow_context,
     assert json.loads(a.result_path().read_text())['value'] == 5
     assert (Path(a.locdir)/'postsub.marker').read_text() == 'complete'
     assert read_starts(workflow_context) == Counter(A=1)
+#end def test_postsub_arguments
 
 
 @pytest.mark.parametrize('direct', [False, True])
 @pytest.mark.parametrize('accept_result', [False, True])
-def test_nonzero_launch_status_preserves_subclass_outcome(workflow_context, monkeypatch, direct, accept_result):
-    from nexus.machines import job
+def test_launch_status(workflow_context, monkeypatch, direct, accept_result):
+    # Leave the scientific outcome to the simulation after a nonzero exit.
+    from ..machines import job
     from .workflow_support import WorkflowInput, WorkflowSimulation
     class OutcomeSimulation(WorkflowSimulation):
         def check_sim_status(self):
@@ -77,7 +91,7 @@ def test_nonzero_launch_status_preserves_subclass_outcome(workflow_context, monk
                                    a.infile, a.result_path().name])
     observed = []
     if direct:
-        import nexus.simulation as module
+        from .. import simulation as module
         actual_popen = module.Popen
         def observe_popen(*args, **kwargs):
             process = actual_popen(*args, **kwargs)
@@ -108,9 +122,10 @@ def test_nonzero_launch_status_preserves_subclass_outcome(workflow_context, monk
         assert json.loads(b.result_path().read_text())['value'] == 13
     else:
         assert not b.result_path().exists() and not b.submitted
+#end def test_launch_status
 
 
-def test_setup_only_chain_does_not_require_completed_producer(workflow_context):
+def test_setup_chain(workflow_context):
     # During setup the upstream calculation has no output yet for a
     # consumer to read.
     a = make_sim(workflow_context, 'A', 5)
@@ -118,13 +133,15 @@ def test_setup_only_chain_does_not_require_completed_producer(workflow_context):
     nexus_config.stages = SimStage.setup
     manager = run_project(workflow_context, [a, b])
     assert not a.failed and not b.failed, 'Preparation requested an unavailable runtime result'
-    assert len(manager.progressing_cascades)==0
+    assert len(manager.progressing_cascades) == 0
     assert all(sim.setup and not sim.submitted for sim in (a, b))
     assert not workflow_context.event_log.exists()
     assert all((Path(sim.locdir)/sim.infile).is_file() for sim in (a, b))
+#end def test_setup_chain
 
 
-def test_finished_unanalyzed_producer_resumes_then_feeds_new_consumer(tmp_path):
+def test_pending_analysis(tmp_path):
+    # Analyze the finished producer before supplying its result to a new consumer.
     manifest = tmp_path/'manifest.json'
     nodes = [{'label': 'A', 'seed': 5}]
     manifest.write_text(json.dumps({'nodes': nodes, 'stages': ['setup', 'submit', 'get_output'],
@@ -143,9 +160,11 @@ def test_finished_unanalyzed_producer_resumes_then_feeds_new_consumer(tmp_path):
     layout = json.loads((tmp_path/'layout.json').read_text())
     assert json.loads(Path(layout['B']['result']).read_text())['value'] == 13
     assert all(s['completed'] for s in json.loads((tmp_path/'driver_result.json').read_text()).values())
+#end def test_pending_analysis
 
 
-def test_status_only_completed_script_preserves_input_bytes_and_mtime(tmp_path):
+def test_status_only(tmp_path):
+    # Reading status must preserve the contents and timestamps of completed inputs.
     manifest = tmp_path/'manifest.json'
     specification = {'nodes': [
         {'label': 'A', 'seed': 5},
@@ -165,11 +184,14 @@ def test_status_only_completed_script_preserves_input_bytes_and_mtime(tmp_path):
     run_script(tmp_path, manifest, 'status-only')
     assert inputs() == before
     assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1, B=1)
+#end def test_status_only
 
 
 @pytest.mark.parametrize('stage_spelling', ['string', 'flag'])
-def test_public_generate_only_prepares_runtime_dependency_chain(workflow_context, monkeypatch, stage_spelling):
-    from nexus import settings, run_project as public_run_project
+def test_generate_only(workflow_context, monkeypatch, stage_spelling):
+    # Prepare deferred dependencies without claiming that the calculation ran.
+    from .. import run_project as public_run_project
+    from .. import settings
     context = workflow_context
     monkeypatch.chdir(context.root)
     settings(
@@ -188,12 +210,15 @@ def test_public_generate_only_prepares_runtime_dependency_chain(workflow_context
     assert all(sim.sent_files == (stage_spelling == 'flag') for sim in (a, b))
     assert all((Path(sim.locdir)/sim.infile).is_file() for sim in (a, b))
     assert not context.event_log.exists()
-    assert len(context.machine.waiting)==0 and len(context.machine.processes)==0
+    assert len(context.machine.waiting) == 0 and len(context.machine.processes) == 0
+#end def test_generate_only
 
 
 @pytest.mark.parametrize('stage_spelling', ['string', 'flag'])
-def test_public_setup_without_generation_can_execute_in_the_same_interpreter(workflow_context, monkeypatch, stage_spelling):
-    from nexus import settings, run_project as public_run_project
+def test_setup_then_run(workflow_context, monkeypatch, stage_spelling):
+    # Setup must leave the graph runnable in the same Python process.
+    from .. import run_project as public_run_project
+    from .. import settings
     context = workflow_context
     monkeypatch.chdir(context.root)
     settings(
@@ -225,17 +250,21 @@ def test_public_setup_without_generation_can_execute_in_the_same_interpreter(wor
     assert all(sim.completed() and not sim.failed for sim in (a, b))
     assert read_starts(context) == Counter(A=1, B=1)
     assert json.loads(b.result_path().read_text())['value'] == 13
+#end def test_setup_then_run
 
 
 @pytest.mark.parametrize('producer_complete', [False, True])
-def test_setup_real_pwscf_uses_available_structure_and_defers_unavailable_structure(workflow_context, monkeypatch, producer_complete):
+def test_pwscf_setup(workflow_context, monkeypatch, producer_complete):
+    # Use available structures during setup and defer missing ones.
     @isolate_nexus_core
     def check():
         import shutil
+
         import numpy as np
-        from nexus.machines import job
-        from nexus.pwscf import Pwscf
-        from nexus.pwscf_input import PwscfInput
+
+        from ..machines import job
+        from ..pwscf import Pwscf
+        from ..pwscf_input import PwscfInput
         from . import create_pseudo_files
         context = workflow_context
         fixture = Path(__file__).with_name('historical_workflow_files')/'pwscf_analyzers/pre_package'
@@ -266,14 +295,168 @@ def test_setup_real_pwscf_uses_available_structure_and_defers_unavailable_struct
             monkeypatch.setattr(a, 'get_result', lambda *args: pytest.fail('Read an unavailable structure'))
         nexus_config.stages = SimStage.setup
         manager = run_project(context, [a, b])
-        assert len(manager.progressing_cascades)==0
+        assert len(manager.progressing_cascades) == 0
         assert b.setup and b.sent_files and not b.submitted and not b.failed
         written = PwscfInput(Path(b.locdir)/b.infile).return_structure(); written.change_units('B')
         if producer_complete:
             expected = json.loads((fixture/'provenance.json').read_text())['expected']
-            np.testing.assert_allclose(written.axes, expected['axes_bohr'], atol=1e-7)
-            difference = (written.pos-np.asarray(expected['pos_bohr'])).dot(np.linalg.inv(written.axes))
-            np.testing.assert_allclose(difference-np.rint(difference), 0, atol=1e-7)
-        assert len(context.machine.waiting)==0 and len(context.machine.processes)==0
+            axes = np.asarray(expected['axes_bohr'])
+            assert written.axes.shape == axes.shape
+            assert np.isfinite(written.axes).all() and np.isfinite(written.pos).all()
+            assert value_eq(written.axes, axes, atol=1e-7, rtol=1e-7)
+            displacement = written.pos - np.asarray(expected['pos_bohr'])
+            difference = displacement.dot(np.linalg.inv(written.axes))
+            assert value_eq(difference - np.rint(difference),
+                            np.zeros_like(difference), atol=1e-7)
+        assert len(context.machine.waiting) == 0 and len(context.machine.processes) == 0
 
     check()
+#end def test_pwscf_setup
+
+
+def nodes():
+    return [{'label': 'A', 'seed': 2}, {'label': 'B', 'seed': 3},
+            {'label': 'C', 'seed': 11, 'dependencies': [
+                {'producer': 'A', 'results': ['value', 'artifact']},
+                {'producer': 'B', 'results': ['artifact']}]}]
+#end def nodes
+
+
+@pytest.mark.parametrize('backend,bundle_mode,preparation', [
+    ('workstation', 'none', 'generate_all'),
+    ('workstation', 'none', 'setup_only'),
+    ('generic_slurm', 'none', 'setup_only'),
+    ('generic_slurm', 'concurrent', 'generate_all'),
+    ('generic_slurm', 'serial', 'setup_only'),
+])
+def test_preparation_flags(tmp_path, emulated_queue, backend, bundle_mode, preparation):
+    # Preparation alone must never mark a calculation complete.
+    spec = dict(backend=backend, nodes=nodes(), expect_complete=False)
+    if preparation == 'generate_all':
+        spec['generate_only'] = True
+    else:
+        spec['stages'] = ['setup']
+    if bundle_mode != 'none':
+        spec['bundles'] = [dict(label='group', members=['A', 'B'], serial=bundle_mode == 'serial')]
+    manifest = tmp_path/'manifest.json'; manifest.write_text(json.dumps(spec))
+    phase = 'generate'
+    run_script(tmp_path, manifest, phase)
+    assert not starts(tmp_path) and len(emulated_queue('inspect')['jobs']) == 0
+    layout = json.loads((tmp_path/'layout.json').read_text())
+    for name, row in layout.items():
+        state = read_simulation_state(row['image'])
+        assert state.setup and state.sent_files
+        assert not any([state.submitted, state.finished, state.failed, state.got_output, state.analyzed])
+        assert state.process_id is None
+    spec.pop('generate_only', None); spec.pop('stages', None); spec.pop('expect_complete')
+    manifest.write_text(json.dumps(spec))
+    phase = 'execute'
+    run_script(tmp_path, manifest, phase)
+    assert Counter(row['label'] for row in starts(tmp_path)) == Counter(A=1, B=1, C=1)
+    assert json.loads(Path(layout['C']['result']).read_text())['value'] == 18
+    if backend == 'generic_slurm':
+        assert len(emulated_queue('inspect')['jobs']) == (3 if bundle_mode == 'none' else 2)
+#end def test_preparation_flags
+
+
+@pytest.mark.parametrize('backend', ['workstation', 'generic_slurm'])
+def test_completed_work(tmp_path, emulated_queue, backend):
+    # Generating the script again must preserve earlier completed work.
+    spec = dict(backend=backend, nodes=nodes())
+    manifest = tmp_path/'manifest.json'; manifest.write_text(json.dumps(spec))
+    run_script(tmp_path, manifest, 'execute')
+    layout = json.loads((tmp_path/'layout.json').read_text())
+    paths = [Path(row['input']) for row in layout.values()]
+    paths += [Path(row['image']).parent/'analyzer.p' for row in layout.values()]
+    before = [(path.read_bytes(), path.stat().st_mtime_ns) for path in paths]
+    old_ids = {name: read_simulation_state(row['image']).process_id for name, row in layout.items()}
+    spec['generate_only'] = True; manifest.write_text(json.dumps(spec))
+    run_script(tmp_path, manifest, 'generate')
+    assert [(path.read_bytes(), path.stat().st_mtime_ns) for path in paths] == before
+    assert Counter(row['label'] for row in starts(tmp_path)) == Counter(A=1, B=1, C=1)
+    for name, row in layout.items():
+        state = read_simulation_state(row['image'])
+        assert state.submitted and state.finished and state.analyzed and not state.failed
+        assert state.process_id == old_ids[name]
+#end def test_completed_work
+
+
+@pytest.mark.parametrize('preparation', ['generate_all', 'setup_only'])
+def test_pending_submission(tmp_path, emulated_queue, preparation):
+    # Losing the pending ID during a preparation pass could cause a
+    # second submission on resume.
+    emulated_queue('configure', {'hold': True})
+    spec = dict(
+                backend         = 'generic_slurm',
+                nodes           = [dict(label='A', seed=5)],
+                monitor         = False,
+                expect_complete = False
+                )
+    manifest = tmp_path/'manifest.json'; manifest.write_text(json.dumps(spec))
+    run_script(tmp_path, manifest, 'submit')
+    layout = json.loads((tmp_path/'layout.json').read_text())
+    image = layout['A']['image']; before = read_simulation_state(image)
+    assert before.submitted and not before.finished
+    if preparation == 'generate_all':
+        spec['generate_only'] = True
+    else:
+        spec['stages'] = ['setup']
+    manifest.write_text(json.dumps(spec))
+    run_script(tmp_path, manifest, 'generate')
+    after = read_simulation_state(image)
+    assert after.process_id == before.process_id and after.timestamps == before.timestamps
+    assert after.submitted and not after.finished and not after.analyzed
+    assert len(emulated_queue('inspect')['jobs']) == 1 and not starts(tmp_path)
+    spec.pop('generate_only', None); spec.pop('stages', None)
+    spec.pop('monitor'); spec.pop('expect_complete')
+    manifest.write_text(json.dumps(spec)); emulated_queue('configure', {'hold': False})
+    run_script(tmp_path, manifest, 'resume')
+    assert Counter(row['label'] for row in starts(tmp_path)) == Counter(A=1)
+#end def test_pending_submission
+
+
+def test_block_prepared(tmp_path):
+    # Restoring yesterday's unblocked state could launch work the
+    # current script reserves for another machine.
+    manifest = tmp_path/'manifest.json'
+    node = {'label': 'A', 'seed': 5}
+    manifest.write_text(json.dumps({'nodes': [node], 'stages': ['setup'],
+                                    'expect_complete': False}))
+    run_script(tmp_path, manifest, 'prepared')
+    require_precondition(starts(tmp_path) == [], 'setup must not execute the application')
+    node['block'] = True
+    manifest.write_text(json.dumps({'nodes': [node], 'expect_complete': False}))
+    run_script(tmp_path, manifest, 'blocked')
+    assert starts(tmp_path) == [], 'Restoring old state ignored the new block request'
+    assert not json.loads((tmp_path/'driver_result.json').read_text())['A']['submitted']
+    node['block'] = False
+    manifest.write_text(json.dumps({'nodes': [node]}))
+    run_script(tmp_path, manifest, 'unblocked')
+    assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1)
+#end def test_block_prepared
+
+
+@pytest.mark.parametrize('field', ['block', 'block_subcascade'])
+@pytest.mark.parametrize('saved,current', [(False, True), (True, False)])
+@pytest.mark.parametrize('image_format', ['dictionary', 'legacy_object'])
+def test_saved_controls(workflow_context, field, saved, current, image_format):
+    # The current script decides which nodes are blocked on resume.
+    import pickle
+    from types import SimpleNamespace
+
+    simulation = make_sim(workflow_context, 'A', 5)
+    simulation.create_directories()
+    simulation[field] = saved
+    simulation.save_image()
+    image = Path(simulation.imlocdir) / simulation.sim_image
+    if image_format == 'legacy_object':
+        with image.open('rb') as stream:
+            fields = pickle.load(stream)
+        with image.open('wb') as stream:
+            pickle.dump(SimpleNamespace(**fields), stream)
+    simulation[field] = current
+    simulation.finished = True
+    simulation.load_image()
+    assert simulation[field] is current
+    assert simulation.finished is False, 'Execution state must still load normally'
+#end def test_saved_controls

@@ -5,16 +5,12 @@ import os
 import shlex
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 if os.environ.get('NEXUS_WORKFLOW_OLD_LAYOUT') == 'legacy':
-    from generic import obj
     from simulation import Simulation, SimulationAnalyzer, SimulationInput
 else:
     from nexus.simulation import Simulation, SimulationAnalyzer, SimulationInput
-    try:
-        from nexus.developer import obj
-    except ImportError:
-        from nexus.generic import obj
 
 
 class WorkflowInput(SimulationInput):
@@ -70,9 +66,9 @@ class WorkflowSimulation(Simulation):
 
     def get_result(self, result_name, sim):
         if result_name == 'value':
-            return obj(value=self.load_analyzer_image().result['value'])
+            return SimpleNamespace(value=self.load_analyzer_image().result['value'])
         if result_name == 'artifact':
-            return obj(path=str(self.result_path()))
+            return SimpleNamespace(path=str(self.result_path()))
         raise ValueError(result_name)
 
     def incorporate_result(self, result_name, result, sim):
