@@ -14,6 +14,7 @@
 #include "CPU/BLAS.hpp"
 #include "CPU/e2iphi.h"
 #include <numeric>
+#include <set>
 
 namespace qmcplusplus
 {

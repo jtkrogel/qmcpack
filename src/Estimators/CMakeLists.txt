@@ -31,6 +31,7 @@ set(QMCEST_SRC
     OperatorEstBase.cpp
     SpinDensityNew.cpp
     RectilinearGrid.cpp
+    EstimatorKSpaceGrid.cpp
     MomentumDistribution.cpp
     OneBodyDensityMatricesInput.cpp
     OneBodyDensityMatrices.cpp

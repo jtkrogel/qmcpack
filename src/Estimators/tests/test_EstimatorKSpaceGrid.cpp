@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "Utilities/for_testing/Catch2Approx.h"
 #include "EstimatorKSpaceGrid.h"
+#include "Message/UniformCommunicateError.h"
 #include <limits>
 
 namespace qmcplusplus
