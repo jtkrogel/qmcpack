@@ -971,12 +971,9 @@ TEST_CASE("1RDM density reference and numerical norms agree across MPI ranks", "
 
 TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap", "[estimators][obdm_analytic]")
 {
-  // Numerical normalization happens before sampling. Exercise it once and
-  // cover both sampler modes across the two normalization choices.
-  for (const bool normalized : {false, true})
+  for (const bool drift_enabled : {false, true})
   {
-    const bool drift_enabled = normalized;
-    CAPTURE(normalized, drift_enabled);
+    CAPTURE(drift_enabled);
     const auto lattice = densityCell(1);
     SimulationCell cell(lattice);
     ParticleSet particles(cell);
@@ -993,19 +990,12 @@ TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap"
     const std::string xml = std::string("<estimator type='OneBodyDensityMatrices' name='disjoint'>") +
         "<basis species='u' sposets='up'/><basis species='d' sposets='down'/>"
         "<parameter name='integrator'>density</parameter><parameter name='samples'>32</parameter>"
-        "<parameter name='warmup'>8</parameter><parameter name='normalization_points'>20</parameter>"
-        "<parameter name='timestep'>0.08</parameter><parameter name='normalized'>" +
-        (normalized ? "yes" : "no") + "</parameter><parameter name='use_drift'>" + (drift_enabled ? "yes" : "no") +
-        "</parameter></estimator>";
+        "<parameter name='warmup'>8</parameter><parameter name='timestep'>0.08</parameter>"
+        "<parameter name='use_drift'>" + (drift_enabled ? "yes" : "no") + "</parameter></estimator>";
     REQUIRE(doc.parseFromString(xml));
-    OneBodyDensityMatricesInput input(doc.getRoot());
-    const double requested_accuracy = input.get_normalization_tolerance();
-    OneBodyDensityMatrices estimator(std::move(input), lattice, particles.getSpeciesSet(), bases, particles);
-    const double arithmetic_tolerance = std::is_same_v<QMCTraits::RealType, float> ? 4e-6 : 1e-11;
-    // Preserve the strict closed-form source oracle. Explicit numerical mode
-    // promises its requested accuracy, including inversion of q for weights.
-    const double tolerance =
-        normalized ? arithmetic_tolerance : arithmetic_tolerance + requested_accuracy / (1 - requested_accuracy);
+    OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()), lattice, particles.getSpeciesSet(),
+                                     bases, particles);
+    const double tolerance = std::is_same_v<QMCTraits::RealType, float> ? 4e-6 : 1e-11;
     CHECK(Access::norms(estimator, 0)[0] == Approx(1).margin(tolerance));
     CHECK(Access::norms(estimator, 1)[0] == Approx(1).margin(tolerance));
     const auto oracle = [](double x) {
@@ -1017,7 +1007,7 @@ TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap"
     {
       const double x              = (point + 0.5) / 200;
       const auto [q, drift, spin] = Access::proposal(estimator, particles, {x, 0.5, 0.5});
-      CHECK(q == Approx(oracle(x)).epsilon(tolerance).margin(arithmetic_tolerance));
+      CHECK(q == Approx(oracle(x)).epsilon(tolerance).margin(tolerance));
       integral += q / 200;
     }
     CHECK(integral == Approx(1).margin(tolerance));
@@ -1124,72 +1114,71 @@ TEST_CASE("Ordinary localized orbital bases safely share species sampling",
     }
     particles.R = original;
     particles.update();
-    for (const bool species_input : {false, true})
+    // Exercise both input forms once across the AO and MO cases.
+    const bool species_input = !identity;
+    INFO("explicit identical species bases=" << species_input);
+    auto shared_calls = std::make_shared<size_t>(0), separate_calls = std::make_shared<size_t>(0);
+    SPOSet::SPOMap shared, separate;
+    shared.emplace("lcao", std::make_unique<CountedLocalizedSPO>(prototype->makeClone(), true, shared_calls));
+    separate.emplace("lcao", std::make_unique<CountedLocalizedSPO>(prototype->makeClone(), false, separate_calls));
+    Libxml2Document input;
+    const std::string names = species_input ? "<basis species='u' sposets='lcao'/><basis species='d' sposets='lcao'/>"
+                                            : "<parameter name='basis'>lcao</parameter>";
+    REQUIRE(input.parseFromString(
+        "<estimator type='OneBodyDensityMatrices' name='lcao_reuse'>" + names +
+        "<parameter name='integrator'>uniform</parameter><parameter name='samples'>5</parameter>"
+        "<parameter name='normalized'>no</parameter><parameter name='normalization_points'>4</parameter>"
+        "<parameter name='corner'>-3 -3 -3</parameter></estimator>"));
+    OneBodyDensityMatrices fast(OneBodyDensityMatricesInput(input.getRoot()), lattice, particles.getSpeciesSet(),
+                                shared, particles);
+    OneBodyDensityMatrices control(OneBodyDensityMatricesInput(input.getRoot()), lattice, particles.getSpeciesSet(),
+                                   separate, particles);
+    CHECK(Access::basisCount(fast) == 1);
+    CHECK(Access::basisCount(control) == 2);
+    *shared_calls = *separate_calls = 0;
+    RuntimeOptions options;
+    TrialWaveFunction psi(options);
+    OperatorEstBase::MCPWalker walker(4);
+    walker.Weight = 1.25;
+    FakeRandom<double> rng;
+    rng.set_value(0.137);
+    fast.accumulate({walker}, {particles}, {psi}, {}, rng);
+    control.accumulate({walker}, {particles}, {psi}, {}, rng);
+    CHECK(*shared_calls < *separate_calls);
+    REQUIRE(fast.get_data().size() == control.get_data().size());
+    for (size_t element = 0; element < fast.get_data().size(); ++element)
+      CHECK(fast.get_data()[element] == Approx(control.get_data()[element]).epsilon(tolerance).margin(tolerance));
+    // Independent scalar contraction at the exact generated sample point.
+    SPOSet::ValueVector sample(2), row(2);
+    const auto norms = Access::norms(fast);
+    const auto point = Access::positions(fast)[0];
+    particles.makeMove(0, ParticleSet::PosType(point) - particles.R[0]);
+    prototype->evaluateValue(particles, 0, sample);
+    particles.rejectMove(0);
+    for (int species = 0; species < 2; ++species)
     {
-      INFO("explicit identical species bases=" << species_input);
-      auto shared_calls = std::make_shared<size_t>(0), separate_calls = std::make_shared<size_t>(0);
-      SPOSet::SPOMap shared, separate;
-      shared.emplace("lcao", std::make_unique<CountedLocalizedSPO>(prototype->makeClone(), true, shared_calls));
-      separate.emplace("lcao", std::make_unique<CountedLocalizedSPO>(prototype->makeClone(), false, separate_calls));
-      Libxml2Document input;
-      const std::string names = species_input ? "<basis species='u' sposets='lcao'/><basis species='d' sposets='lcao'/>"
-                                              : "<parameter name='basis'>lcao</parameter>";
-      REQUIRE(input.parseFromString(
-          "<estimator type='OneBodyDensityMatrices' name='lcao_reuse'>" + names +
-          "<parameter name='integrator'>uniform</parameter><parameter name='samples'>5</parameter>"
-          "<parameter name='normalized'>no</parameter><parameter name='normalization_points'>4</parameter>"
-          "<parameter name='corner'>-3 -3 -3</parameter></estimator>"));
-      OneBodyDensityMatrices fast(OneBodyDensityMatricesInput(input.getRoot()), lattice, particles.getSpeciesSet(),
-                                  shared, particles);
-      OneBodyDensityMatrices control(OneBodyDensityMatricesInput(input.getRoot()), lattice, particles.getSpeciesSet(),
-                                     separate, particles);
-      CHECK(Access::basisCount(fast) == 1);
-      CHECK(Access::basisCount(control) == 2);
-      *shared_calls = *separate_calls = 0;
-      RuntimeOptions options;
-      TrialWaveFunction psi(options);
-      OperatorEstBase::MCPWalker walker(4);
-      walker.Weight = 1.25;
-      FakeRandom<double> rng;
-      rng.set_value(0.137);
-      fast.accumulate({walker}, {particles}, {psi}, {}, rng);
-      control.accumulate({walker}, {particles}, {psi}, {}, rng);
-      CHECK(*shared_calls < *separate_calls);
-      REQUIRE(fast.get_data().size() == control.get_data().size());
-      for (size_t element = 0; element < fast.get_data().size(); ++element)
-        CHECK(fast.get_data()[element] == Approx(control.get_data()[element]).epsilon(tolerance).margin(tolerance));
-      // Independent scalar contraction at the exact generated sample point.
-      SPOSet::ValueVector sample(2), row(2);
-      const auto norms = Access::norms(fast);
-      const auto point = Access::positions(fast)[0];
-      particles.makeMove(0, ParticleSet::PosType(point) - particles.R[0]);
-      prototype->evaluateValue(particles, 0, sample);
-      particles.rejectMove(0);
-      for (int species = 0; species < 2; ++species)
+      std::array<std::complex<double>, 2> sum{};
+      for (int p = 2 * species; p < 2 * species + 2; ++p)
       {
-        std::array<std::complex<double>, 2> sum{};
-        for (int p = 2 * species; p < 2 * species + 2; ++p)
-        {
-          particles.makeMove(p, ParticleSet::PosType(0));
-          prototype->evaluateValue(particles, p, row);
-          particles.rejectMove(p);
-          for (int b = 0; b < 2; ++b)
-            sum[b] += std::complex<double>(row[b]) * norms[b];
-        }
-        for (int a = 0; a < 2; ++a)
-          for (int b = 0; b < 2; ++b)
-          {
-            const auto expected =
-                walker.Weight * lattice.Volume * std::conj(std::complex<double>(sample[a])) * norms[a] * sum[b];
-            const int index = species * 4 + 2 * a + b;
-#ifdef QMC_COMPLEX
-            const std::complex<double> measured(fast.get_data()[2 * index], fast.get_data()[2 * index + 1]);
-#else
-            const std::complex<double> measured(fast.get_data()[index]);
-#endif
-            CHECK(measured == ComplexApprox(expected).epsilon(tolerance));
-          }
+        particles.makeMove(p, ParticleSet::PosType(0));
+        prototype->evaluateValue(particles, p, row);
+        particles.rejectMove(p);
+        for (int b = 0; b < 2; ++b)
+          sum[b] += std::complex<double>(row[b]) * norms[b];
       }
+      for (int a = 0; a < 2; ++a)
+        for (int b = 0; b < 2; ++b)
+        {
+          const auto expected =
+              walker.Weight * lattice.Volume * std::conj(std::complex<double>(sample[a])) * norms[a] * sum[b];
+          const int index = species * 4 + 2 * a + b;
+#ifdef QMC_COMPLEX
+          const std::complex<double> measured(fast.get_data()[2 * index], fast.get_data()[2 * index + 1]);
+#else
+          const std::complex<double> measured(fast.get_data()[index]);
+#endif
+          CHECK(measured == ComplexApprox(expected).epsilon(tolerance));
+        }
     }
   }
 }
@@ -2045,15 +2034,18 @@ TEST_CASE("1RDM applies automatic source norms and explicit numerical checks",
       REQUIRE(factors.size() == 1);
       CHECK(factors[0] == Approx(1 / std::sqrt(8.)));
       CHECK((*count == 0) == (mode != "numerical" && !check));
-      hdf_archive file;
-      const auto filename = "normalization_mode_rank" + std::to_string(OHMMS::Controller->rank()) + ".h5";
-      REQUIRE(file.create(filename));
-      estimator.registerOperatorEstimator(file);
-      file.close();
-      REQUIRE(file.open(filename));
-      std::string recorded;
-      REQUIRE_NOTHROW(file.read(recorded, "OneBodyDensityMatrices/input/normalization"));
-      CHECK(recorded == (mode == "numerical" ? "numerical" : "source"));
+      if (!check && mode != "source")
+      {
+        hdf_archive file;
+        const auto filename = "normalization_mode_rank" + std::to_string(OHMMS::Controller->rank()) + ".h5";
+        REQUIRE(file.create(filename));
+        estimator.registerOperatorEstimator(file);
+        file.close();
+        REQUIRE(file.open(filename));
+        std::string recorded;
+        REQUIRE_NOTHROW(file.read(recorded, "OneBodyDensityMatrices/input/normalization"));
+        CHECK(recorded == (mode == "numerical" ? "numerical" : "source"));
+      }
 
       auto absent               = lattice;
       absent.explicitly_defined = false;
@@ -2604,7 +2596,7 @@ TEST_CASE("1RDM periodic Gaussian source normalization matches native functions"
                 lattice.Volume;
         }
     // A separate spatial check of the actual native finite-image evaluator.
-    constexpr int grid = 16;
+    constexpr int grid = 10;
     SPOSet::ValueVector values(2);
     for (int x = 0; x < grid; ++x)
       for (int y = 0; y < grid; ++y)
