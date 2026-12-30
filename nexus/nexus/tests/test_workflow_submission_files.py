@@ -152,20 +152,26 @@ raise AssertionError('kill boundary was not reached')
 #end def test_interrupted_refresh
 
 
-@pytest.mark.parametrize('name', ['riker', 'eos', 'theta', 'summit', 'supermuc', 'flux'])
+@pytest.mark.parametrize('name', [
+    'workflow_andes', 'eos', 'theta', 'summit', 'supermuc', 'flux',
+    ])
 def test_scheduler_scripts(workflow_context, name):
     from ..machines import FluxMachine, Machine, job
-    from .workflow_support import WorkflowInput, WorkflowSimulation
+    from .workflow_support import WorkflowAndes, WorkflowInput, WorkflowSimulation
     context = workflow_context
-    machine = (FluxMachine(
-                           nodes          = 2,
-                           procs_per_node = 1,
-                           cores_per_proc = 4,
-                           ram_per_node   = 8,
-                           queue_size     = 2,
-                           name           = 'checksum_flux'
-                           )
-               if name == 'flux' else Machine.get(name))
+    if name == 'workflow_andes':
+        machine = WorkflowAndes()
+    elif name == 'flux':
+        machine = FluxMachine(
+                        nodes          = 2,
+                        procs_per_node = 1,
+                        cores_per_proc = 4,
+                        ram_per_node   = 8,
+                        queue_size     = 2,
+                        name           = 'checksum_flux',
+                        )
+    else:
+        machine = Machine.get(name)
     try:
         sim = WorkflowSimulation(
             identifier = 'A',
@@ -190,7 +196,8 @@ def test_scheduler_scripts(workflow_context, name):
             f'The submitted {name} script must retain manual edits'
         assert (Path(sim.locdir)/sim.infile).read_bytes() == original_input
     finally:
-        if name == 'flux': Machine.machines.pop(machine.name)
+        if name in ('workflow_andes', 'flux'):
+            Machine.machines.pop(machine.name)
 #end def test_scheduler_scripts
 
 

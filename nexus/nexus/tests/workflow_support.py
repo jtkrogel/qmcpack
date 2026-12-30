@@ -294,6 +294,48 @@ def read_starts(context):
 #end def read_starts
 
 
+class WorkflowAndes(Supercomputer):
+    """Exercise Andes-style script generation independently of live site policies."""
+
+    name              = 'workflow_andes'
+    batch_capable     = True
+    requires_account  = True
+    prefixed_output   = True
+    outfile_extension = '.output'
+    errfile_extension = '.error'
+
+    def __init__(self):
+        super().__init__(
+            nodes          = 2,
+            procs_per_node = 2,
+            cores_per_proc = 16,
+            ram_per_node   = 256,
+            queue_size     = 2,
+            app_launcher   = 'srun',
+            sub_launcher   = 'sbatch',
+            queue_querier  = 'squeue',
+            job_remover    = 'scancel',
+            )
+    #end def __init__
+
+    def post_process_job(self, job):
+        job.run_options.add(N=f'-N {job.nodes}', n=f'-n {job.processes}')
+        if job.threads > 1:
+            job.run_options.add(c=f'-c {job.threads}')
+    #end def post_process_job
+
+    def write_job_header(self, job):
+        return ('#!/bin/bash\n'
+                f'#SBATCH --job-name={job.name}\n'
+                f'#SBATCH --account={job.account}\n'
+                f'#SBATCH -N {job.nodes}\n'
+                f'#SBATCH -t {job.sbatch_walltime()}\n'
+                f'#SBATCH -o {job.outfile}\n'
+                f'#SBATCH -e {job.errfile}\n'
+                'cd "$SLURM_SUBMIT_DIR"\n')
+    #end def write_job_header
+
+
 class GenericSlurm(Supercomputer):
     batch_capable   = True
     redirect_output = True
