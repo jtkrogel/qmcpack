@@ -12,6 +12,13 @@ namespace qmcplusplus::orbital_source
 // mode. Numerical norm replacement cannot repair the selected orbital identity.
 void validateNativeConstruction(const SPOSet& functions, const Lattice& lattice);
 
+/// Enable an already stored imaginary contributor on a private CPU spline clone.
+/// Equal real and imaginary norms require a commensurate translation sector.
+void enableOmittedPartner(SPOSet& component,
+                          const orbital_provenance::Function& partner,
+                          const OrbitalProvenance& info,
+                          const Lattice& lattice);
+
 // Resolve single-component eligibility from source coefficient conjugation, not
 // just nearly equal norm and square moments.
 bool needsIndependentImaginaryComponent(const SPOSet& original, const OrbitalProvenance& info, std::size_t index);

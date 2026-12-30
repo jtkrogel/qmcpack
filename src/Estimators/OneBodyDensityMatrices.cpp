@@ -14,9 +14,6 @@
 #include "OneBodyDensityMatrices.h"
 #include "QMCWaveFunctions/OrbitalSource.h"
 #include "OneBodyDensityMatrixManifest.h"
-#ifndef QMC_COMPLEX
-#include "QMCWaveFunctions/BsplineFactory/SplineC2R.h"
-#endif
 #include "QMCWaveFunctions/TrialWaveFunction.h"
 #include "OneBodyDensityMatrixContraction.h"
 #include "Concurrency/OpenMP.h"
@@ -58,52 +55,6 @@ std::vector<std::unique_ptr<SPOSet>> cloneSPOSets(const SPOSet::SPOMap& spomap,
   return result;
 }
 
-void validateCompletedPairCell(const orbital_provenance::Function& function,
-                               const OrbitalProvenance& info, const Lattice& lattice)
-{
-  if (function.expansion.empty())
-    throw std::runtime_error("1RDM basis: omitted contributor has no source");
-  const auto& source = info.sources[function.expansion.front().source];
-  if (!source.defining_cell || !source.reduced_k)
-    throw std::runtime_error("1RDM basis: omitted contributor has no primitive cell/k-point");
-  orbital_provenance::volume(*source.defining_cell);
-  Lattice primitive;
-  for (int i = 0; i < OHMMS_DIM; ++i)
-    for (int j = 0; j < OHMMS_DIM; ++j)
-      primitive.R(i, j) = (*source.defining_cell)[3 * i + j];
-  primitive.BoxBConds = 1;
-  primitive.reset();
-  // A primitive translation acts on psi^2 with phase exp(4*pi*i*k).
-  // Its cell integral vanishes in a commensurate simulation torus when this
-  // phase is nontrivial and psi^2 is periodic on every simulation translation.
-  // Therefore Re and Im have equal norms, without spatial quadrature.
-  for (int i = 0; i < OHMMS_DIM; ++i)
-  {
-    if (!lattice.BoxBConds[i])
-      throw std::runtime_error("1RDM basis: C2R partner completion requires periodic boundaries");
-    const auto translation = primitive.toUnit(TinyVector<QMCTraits::FullPrecRealType, OHMMS_DIM>(
-        lattice.R(i, 0), lattice.R(i, 1), lattice.R(i, 2)));
-    double twice_phase = 0;
-    for (int j = 0; j < OHMMS_DIM; ++j)
-    {
-      if (std::abs(translation[j] - std::round(translation[j])) > 1e-8)
-        throw std::runtime_error("1RDM basis: primitive and simulation cells are not commensurate");
-      twice_phase += 2 * translation[j] * (*source.reduced_k)[j];
-    }
-    if (std::abs(twice_phase - std::round(twice_phase)) > 1e-8)
-      throw std::runtime_error("1RDM basis: omitted real partner does not define a periodic squared function");
-  }
-}
-
-bool supportsCompletedPair(const SPOSet& component)
-{
-#ifndef QMC_COMPLEX
-  return !component.isOMPoffload() &&
-      (typeid(component) == typeid(SplineC2R<float>) || typeid(component) == typeid(SplineC2R<double>));
-#else
-  return false;
-#endif
-}
 }
 OneBodyDensityMatrices::Timers::Timers()
     : eval(createGlobalTimer("OneBodyDensityMatrixEval", timer_level_fine)),
@@ -792,15 +743,7 @@ void OneBodyDensityMatrices::prepareSourceBasis(Basis& basis)
         : std::optional<orbital_provenance::Function>{};
     if (partner)
     {
-      if (!supportsCompletedPair(*component))
-        throw std::runtime_error("1RDM basis: omitted partner requires a native CPU C2R evaluation object");
-      validateCompletedPairCell(*partner, native, lattice_);
-#ifndef QMC_COMPLEX
-      if (auto* single = dynamic_cast<SplineC2R<float>*>(component.get()))
-        single->enableLastPairForMeasurement();
-      else if (auto* dual = dynamic_cast<SplineC2R<double>*>(component.get()))
-        dual->enableLastPairForMeasurement();
-#endif
+      orbital_source::enableOmittedPartner(*component, *partner, native, lattice_);
       partner->normalization = native_norms[original_offset + count - 1];
       partner->normalization.derivation =
           "commensurate non-self-conjugate translation sector: imaginary and real helper norms are equal";

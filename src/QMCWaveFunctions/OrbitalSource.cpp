@@ -33,6 +33,14 @@ namespace qmcplusplus::orbital_source
 {
 namespace
 {
+// Hybrid and other derived SPOs can have different interpolation and storage.
+// Only the exact native class guarantees the coefficient layout used below.
+template<class T>
+const T* nativeSPO(const SPOSet& spo)
+{
+  return typeid(spo) == typeid(T) ? static_cast<const T*>(&spo) : nullptr;
+}
+
 using Norm   = orbital_provenance::Normalization;
 using Domain = orbital_provenance::NormDomain;
 using Cell   = orbital_provenance::Cell;
@@ -144,6 +152,46 @@ orbital_provenance::Position gaussianTwist(const LCAOrbitalSet::basis_type& basi
   }
   return k;
 }
+
+std::vector<Norm> gaussianNorms(const LCAOrbitalSet& localized, const Lattice& lattice)
+{
+  const bool pbc = periodic(lattice);
+  if (!localized.myBasisSet || (!pbc && !localized.myBasisSet->sourceGaussianIsUnperiodized()))
+    throw std::runtime_error("1RDM source normalization: Gaussian construction does not match the boundary domain");
+  const auto atomic = localized.myBasisSet->getSourceGaussianFunctions();
+  if (!atomic)
+    throw std::runtime_error("1RDM source normalization: Gaussian AO construction is unavailable");
+  auto contract = [&](const auto& metric) {
+    if (metric.size() != localized.getBasisSetSize())
+      throw std::runtime_error("1RDM source normalization: Gaussian AO metric extent differs from coefficient basis");
+    std::vector<Norm> result;
+    std::vector<QMCTraits::ValueType> coefficients(metric.size());
+    for (int orbital = 0; orbital < localized.getOrbitalSetSize(); ++orbital)
+    {
+      double norm;
+      if (localized.isIdentity())
+        norm = std::real(metric(orbital, orbital));
+      else
+      {
+        if (!localized.C || localized.C->rows() <= orbital || localized.C->cols() != metric.size())
+          throw std::runtime_error("1RDM source normalization: incomplete Gaussian MO coefficients");
+        for (std::size_t a = 0; a < metric.size(); ++a)
+          coefficients[a] = (*localized.C)(orbital, a);
+        norm = metric.squaredNorm(coefficients);
+      }
+      result.push_back(
+          {norm, pbc ? Domain::simulation_cell : Domain::all_space, pbc ? cellOf(lattice) : Cell{},
+           pbc ? "analytic source Bloch Gaussian C^dagger S_AO(k) C before native image truncation/radial "
+                 "interpolation/cutoff"
+               : "analytic Gaussian source AO metric C^dagger S_AO C before native radial interpolation/cutoff"});
+    }
+    return result;
+  };
+  if (pbc)
+    return contract(PeriodicGaussianMetric(*atomic, cellOf(lattice), gaussianTwist(*localized.myBasisSet, lattice)));
+  return contract(gaussian_metric::MolecularMetric(*atomic));
+}
+
 template<class Spline>
 std::vector<Norm> splineNorms(const Spline& spline, const Lattice& lattice, int components)
 {
@@ -180,6 +228,44 @@ std::vector<Norm> splineNorms(const Spline& spline, const Lattice& lattice, int 
 }
 
 #ifndef QMC_COMPLEX
+void validateCompletedPairCell(const orbital_provenance::Function& function,
+                               const OrbitalProvenance& info,
+                               const Lattice& lattice)
+{
+  if (function.expansion.empty())
+    throw std::runtime_error("1RDM basis: omitted contributor has no source");
+  const auto& source = info.sources[function.expansion.front().source];
+  if (!source.defining_cell || !source.reduced_k)
+    throw std::runtime_error("1RDM basis: omitted contributor has no primitive cell/k-point");
+  orbital_provenance::volume(*source.defining_cell);
+  Lattice primitive;
+  for (int i = 0; i < OHMMS_DIM; ++i)
+    for (int j = 0; j < OHMMS_DIM; ++j)
+      primitive.R(i, j) = (*source.defining_cell)[3 * i + j];
+  primitive.BoxBConds = 1;
+  primitive.reset();
+  // A primitive translation acts on psi^2 with phase exp(4*pi*i*k).
+  // Its cell integral vanishes in a commensurate simulation torus when this
+  // phase is nontrivial and psi^2 is periodic on every simulation translation.
+  // Therefore Re and Im have equal norms, without spatial quadrature.
+  for (int i = 0; i < OHMMS_DIM; ++i)
+  {
+    if (!lattice.BoxBConds[i])
+      throw std::runtime_error("1RDM basis: C2R partner completion requires periodic boundaries");
+    const auto translation = primitive.toUnit(
+        TinyVector<QMCTraits::FullPrecRealType, OHMMS_DIM>(lattice.R(i, 0), lattice.R(i, 1), lattice.R(i, 2)));
+    double twice_phase = 0;
+    for (int j = 0; j < OHMMS_DIM; ++j)
+    {
+      if (std::abs(translation[j] - std::round(translation[j])) > 1e-8)
+        throw std::runtime_error("1RDM basis: primitive and simulation cells are not commensurate");
+      twice_phase += 2 * translation[j] * (*source.reduced_k)[j];
+    }
+    if (std::abs(twice_phase - std::round(twice_phase)) > 1e-8)
+      throw std::runtime_error("1RDM basis: omitted real partner does not define a periodic squared function");
+  }
+}
+
 
 template<class ST>
 class PackedC2RMeasurement final : public SPOSet
@@ -372,13 +458,36 @@ std::unique_ptr<SPOSet> recoverImaginaryComponents(const SplineR2R<ST>& original
 } // namespace
 
 
+void enableOmittedPartner(SPOSet& component,
+                          const orbital_provenance::Function& partner,
+                          const OrbitalProvenance& info,
+                          const Lattice& lattice)
+{
+#ifndef QMC_COMPLEX
+  if (!component.isOMPoffload())
+  {
+    if (typeid(component) == typeid(SplineC2R<float>))
+    {
+      validateCompletedPairCell(partner, info, lattice);
+      return static_cast<SplineC2R<float>&>(component).enableLastPairForMeasurement();
+    }
+    if (typeid(component) == typeid(SplineC2R<double>))
+    {
+      validateCompletedPairCell(partner, info, lattice);
+      return static_cast<SplineC2R<double>&>(component).enableLastPairForMeasurement();
+    }
+  }
+#endif
+  throw std::runtime_error("1RDM basis: omitted partner requires a native CPU C2R evaluation object");
+}
+
 GaussianImaginaryComponents recoverGaussianImaginaryComponents(const SPOSet& original,
                                                                const OrbitalProvenance& provenance,
                                                                std::size_t offset)
 {
   GaussianImaginaryComponents result;
-  const auto* localized = dynamic_cast<const LCAOrbitalSet*>(&original);
-  if (!localized || typeid(original) != typeid(LCAOrbitalSet))
+  const auto* localized = nativeSPO<LCAOrbitalSet>(original);
+  if (!localized)
     return result;
   using Real = SPOSet::RealType;
   std::map<std::pair<std::string, std::string>, Matrix<Real>> matrices;
@@ -429,11 +538,9 @@ std::unique_ptr<SPOSet> recoverImaginaryMeasurementComponents(const SPOSet& orig
                                                               const std::vector<std::size_t>& indices)
 {
 #ifndef QMC_COMPLEX
-  if (const auto* spline = dynamic_cast<const SplineR2R<float>*>(&original);
-      spline && typeid(original) == typeid(SplineR2R<float>))
+  if (const auto* spline = nativeSPO<SplineR2R<float>>(original))
     return recoverImaginaryComponents(*spline, info, indices);
-  if (const auto* spline = dynamic_cast<const SplineR2R<double>*>(&original);
-      spline && typeid(original) == typeid(SplineR2R<double>))
+  if (const auto* spline = nativeSPO<SplineR2R<double>>(original))
     return recoverImaginaryComponents(*spline, info, indices);
 #endif
   throw std::runtime_error("1RDM basis: unavailable independent component requires native CPU R2R source recovery");
@@ -443,14 +550,8 @@ std::unique_ptr<SPOSet> recoverImaginaryMeasurementComponents(const SPOSet& orig
 bool needsIndependentImaginaryComponent(const SPOSet& original, const OrbitalProvenance& info, std::size_t index)
 {
 #ifndef QMC_COMPLEX
-  const auto* r2r_float  = dynamic_cast<const SplineR2R<float>*>(&original);
-  const auto* r2r_double = dynamic_cast<const SplineR2R<double>*>(&original);
-  const auto* c2r_float  = dynamic_cast<const SplineC2R<float>*>(&original);
-  const auto* c2r_double = dynamic_cast<const SplineC2R<double>*>(&original);
-  const bool r2r         = (r2r_float && typeid(original) == typeid(SplineR2R<float>)) ||
-      (r2r_double && typeid(original) == typeid(SplineR2R<double>));
-  const bool c2r = (c2r_float && typeid(original) == typeid(SplineC2R<float>)) ||
-      (c2r_double && typeid(original) == typeid(SplineC2R<double>));
+  const bool r2r       = nativeSPO<SplineR2R<float>>(original) || nativeSPO<SplineR2R<double>>(original);
+  const bool c2r       = nativeSPO<SplineC2R<float>>(original) || nativeSPO<SplineC2R<double>>(original);
   const auto& function = info.functions.at(index);
   if ((!r2r && !c2r) || function.complex_valued || function.spinor || function.storage_index < 0 ||
       function.expansion.size() != 2)
@@ -502,11 +603,9 @@ std::unique_ptr<SPOSet> makePackedC2RMeasurementComponents(const SPOSet& origina
                                                            std::size_t native_count)
 {
 #ifndef QMC_COMPLEX
-  if (const auto* spline = dynamic_cast<const SplineC2R<float>*>(&original);
-      spline && typeid(original) == typeid(SplineC2R<float>))
+  if (const auto* spline = nativeSPO<SplineC2R<float>>(original))
     return std::make_unique<PackedC2RMeasurement<float>>(*spline, info, indices, native_count);
-  if (const auto* spline = dynamic_cast<const SplineC2R<double>*>(&original);
-      spline && typeid(original) == typeid(SplineC2R<double>))
+  if (const auto* spline = nativeSPO<SplineC2R<double>>(original))
     return std::make_unique<PackedC2RMeasurement<double>>(*spline, info, indices, native_count);
 #endif
   return nullptr;
@@ -530,9 +629,9 @@ void validateNativeConstruction(const SPOSet& functions, const Lattice& lattice)
     return;
   }
 #endif
-  if (const auto* localized = dynamic_cast<const LCAOrbitalSet*>(&functions); localized &&
-      typeid(functions) == typeid(LCAOrbitalSet) && periodic(lattice) && localized->myBasisSet &&
-      !localized->myBasisSet->sourceGaussianIsUnperiodized() && localized->myBasisSet->getSourceGaussianFunctions())
+  if (const auto* localized = nativeSPO<LCAOrbitalSet>(functions); localized && periodic(lattice) &&
+      localized->myBasisSet && !localized->myBasisSet->sourceGaussianIsUnperiodized() &&
+      localized->myBasisSet->getSourceGaussianFunctions())
     gaussianTwist(*localized->myBasisSet, lattice);
 }
 
@@ -586,60 +685,18 @@ std::vector<Norm> deriveNativeNormalization(const SPOSet& functions, const Latti
   }
 #endif
 #ifdef QMC_COMPLEX
-  if (const auto* spline = dynamic_cast<const SplineC2C<float>*>(&functions);
-      spline && typeid(functions) == typeid(SplineC2C<float>))
+  if (const auto* spline = nativeSPO<SplineC2C<float>>(functions))
     return splineNorms(*spline, lattice, 2);
-  if (const auto* spline = dynamic_cast<const SplineC2C<double>*>(&functions);
-      spline && typeid(functions) == typeid(SplineC2C<double>))
+  if (const auto* spline = nativeSPO<SplineC2C<double>>(functions))
     return splineNorms(*spline, lattice, 2);
 #else
-  if (const auto* spline = dynamic_cast<const SplineR2R<float>*>(&functions);
-      spline && typeid(functions) == typeid(SplineR2R<float>))
+  if (const auto* spline = nativeSPO<SplineR2R<float>>(functions))
     return splineNorms(*spline, lattice, 1);
-  if (const auto* spline = dynamic_cast<const SplineR2R<double>*>(&functions);
-      spline && typeid(functions) == typeid(SplineR2R<double>))
+  if (const auto* spline = nativeSPO<SplineR2R<double>>(functions))
     return splineNorms(*spline, lattice, 1);
 #endif
-  if (const auto* localized = dynamic_cast<const LCAOrbitalSet*>(&functions);
-      localized && typeid(functions) == typeid(LCAOrbitalSet))
-  {
-    const bool pbc = periodic(lattice);
-    if (!localized->myBasisSet || (!pbc && !localized->myBasisSet->sourceGaussianIsUnperiodized()))
-      throw std::runtime_error("1RDM source normalization: Gaussian construction does not match the boundary domain");
-    const auto atomic = localized->myBasisSet->getSourceGaussianFunctions();
-    if (!atomic)
-      throw std::runtime_error("1RDM source normalization: Gaussian AO construction is unavailable");
-    auto contract = [&](const auto& metric) {
-      if (metric.size() != localized->getBasisSetSize())
-        throw std::runtime_error("1RDM source normalization: Gaussian AO metric extent differs from coefficient basis");
-      std::vector<Norm> result;
-      std::vector<QMCTraits::ValueType> coefficients(metric.size());
-      for (int orbital = 0; orbital < localized->getOrbitalSetSize(); ++orbital)
-      {
-        double norm;
-        if (localized->isIdentity())
-          norm = std::real(metric(orbital, orbital));
-        else
-        {
-          if (!localized->C || localized->C->rows() <= orbital || localized->C->cols() != metric.size())
-            throw std::runtime_error("1RDM source normalization: incomplete Gaussian MO coefficients");
-          for (std::size_t a = 0; a < metric.size(); ++a)
-            coefficients[a] = (*localized->C)(orbital, a);
-          norm = metric.squaredNorm(coefficients);
-        }
-        result.push_back(
-            {norm, pbc ? Domain::simulation_cell : Domain::all_space, pbc ? cellOf(lattice) : Cell{},
-             pbc ? "analytic source Bloch Gaussian C^dagger S_AO(k) C before native image truncation/radial "
-                   "interpolation/cutoff"
-                 : "analytic Gaussian source AO metric C^dagger S_AO C before native radial interpolation/cutoff"});
-      }
-      return result;
-    };
-    if (pbc)
-      return contract(PeriodicGaussianMetric(*atomic, cellOf(lattice), gaussianTwist(*localized->myBasisSet, lattice)));
-    auto result = contract(gaussian_metric::MolecularMetric(*atomic));
-    return result;
-  }
+  if (const auto* localized = nativeSPO<LCAOrbitalSet>(functions))
+    return gaussianNorms(*localized, lattice);
   throw std::runtime_error("1RDM source normalization unavailable for " + functions.getClassName());
 }
 } // namespace qmcplusplus::orbital_source
