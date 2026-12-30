@@ -179,6 +179,11 @@ does not append native scheduler options to this override.
 
 Small overrides handle differences in site output:
 
+- ``process_queue_response(output, error, returncode)`` handles site-specific
+  empty responses or documented harmless warnings before parsing. It returns
+  normalized stdout or raises an error. Unknown diagnostics, including those
+  returned with status zero, keep the previous queue observation.
+
 - ``parse_queue_output(output, *, backend=None)`` reads the status response and
   returns a dictionary of integer job IDs and Nexus state names. Raise an error
   for an incomplete or malformed response; a valid empty live queue is different

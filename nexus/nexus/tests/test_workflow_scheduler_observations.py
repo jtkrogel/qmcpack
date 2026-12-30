@@ -80,7 +80,7 @@ QUEUE_HEADERS = {
     'qstata': 'JobID User WallTime Nodes State Location\n========================\n',
     'squeue': 'JOBID PARTITION NAME USER ST TIME NODES NODELIST(REASON)\n',
     'sacct': 'JobID JobName Partition User AllocCPUS State ExitCode\n-------------------\n',
-    'llq': 'Id Owner Submitted ST PRI Class Running On\n-------------------\n0 job step(s) in queue, 0 waiting, 0 pending, 0 running\n',
+    'llq': 'Id Owner Submitted ST PRI Class Running On\n-------------------\n',
     'bjobs': 'JOBID USER STAT QUEUE FROM_HOST EXEC_HOST JOB_NAME SUBMIT_TIME\n',
 }
 
@@ -144,3 +144,73 @@ def test_loadleveler_queries_its_own_command(observed_job, monkeypatch):
     machine.query_queue()
     assert commands == ['llq']
     assert not job.finished
+
+
+@pytest.mark.parametrize('observed_job', ['bjobs'], indirect=True)
+def test_lsf_empty_responses_tolerate_presentation_and_require_complete_success(observed_job, monkeypatch):
+    from nexus import submission_recovery as recovery
+    backend, machine, job = observed_job
+    variants = ('No unfinished job found.\n', '  NO  UNFINISHED\tJOBS FOUND \n')
+    for text in variants:
+        for returncode in (0, 255):
+            for output, error in ((text, ''), ('', text), (QUEUE_HEADERS[backend], text)):
+                # Observe without retiring the fixture's running job between variants.
+                monkeypatch.setattr('nexus.machines.execute',
+                                    lambda command, response=(output, error, returncode): response)
+                assert machine._run_queue_query('bjobs') == ''
+                assert recovery.parse_lsf_identity(text) == ()
+    for response in (('', 'Job <101> is not found', 255),
+                     ('No unfinished job found', 'scheduler unavailable', 0),
+                     ('', 'scheduler unavailable', 0)):
+        monkeypatch.setattr('nexus.machines.execute', lambda command, response=response: response)
+        with pytest.raises((RuntimeError, ValueError)):
+            machine.query_queue()
+        assert machine.system_queue[job.system_id] == 'running'
+        assert job.system_id in machine.processes and not job.finished
+    # Detail absence must not contradict an ordinary queue snapshot still containing jobs.
+    result = recovery.lookup_submissions(machine, lambda command: ('', variants[0], 255))
+    assert result.status is recovery.LookupStatus.UNAVAILABLE
+    assert machine.system_queue[job.system_id] == 'running'
+
+
+@pytest.mark.parametrize('observed_job', ['qstat', 'qstata', 'llq', 'squeue', 'sacct', 'flux'], indirect=True)
+def test_status_zero_diagnostics_do_not_retire_owned_jobs(observed_job, monkeypatch):
+    backend, machine, job = observed_job
+    monkeypatch.setattr('nexus.machines.execute',
+                        lambda *args, **kwargs: ('{"jobs":[]}' if backend=='flux' else '',
+                                                'scheduler connection unavailable', 0))
+    with pytest.raises((RuntimeError, ValueError)):
+        machine.query_queue()
+    assert machine.system_queue[job.system_id] == 'running'
+    assert job.system_id in machine.processes and not job.finished
+
+
+@pytest.mark.parametrize('observed_job', ['llq'], indirect=True)
+def test_loadleveler_summary_cannot_hide_missing_rows_or_diagnostics(observed_job):
+    from nexus import submission_recovery as recovery
+    backend, machine, job = observed_job
+    for output in ('2 job step(s) in queue, 1 waiting, 0 pending, 1 running',
+                   '0 job step(s) in queue\nscheduler connection unavailable'):
+        with pytest.raises((RuntimeError, ValueError)):
+            machine.query_queue(out=output)
+        assert machine.system_queue[job.system_id] == 'running'
+        assert not job.finished and job.system_id in machine.processes
+    with pytest.raises(ValueError):
+        recovery.parse_loadleveler_identity('0 job step(s) in queue\nscheduler connection unavailable')
+    assert recovery.parse_loadleveler_identity(' 0 JOB STEPS IN QUEUE, 0 waiting, 0 running.\n') == ()
+
+
+@pytest.mark.parametrize('observed_job', ['squeue'], indirect=True)
+def test_site_can_adapt_documented_warnings_with_one_response_hook(observed_job, monkeypatch):
+    backend, machine, job = observed_job
+    original = machine.process_queue_response
+    def site_response(output, error, returncode):
+        if returncode==0 and error.strip()=='site: compatibility mode':
+            error = ''
+        return original(output, error, returncode)
+    monkeypatch.setattr(machine, 'process_queue_response', site_response)
+    monkeypatch.setattr('nexus.machines.execute', lambda command:
+                        (QUEUE_ROWS[backend], 'site: compatibility mode', 0))
+    machine.query_queue()
+    assert machine.system_queue[job.system_id]=='running'
+    assert not job.finished and job.system_id in machine.processes

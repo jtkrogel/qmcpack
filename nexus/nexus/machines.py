@@ -64,6 +64,9 @@ from .submission_recovery import (
     default_submission_query,
     recording_command,
     scalar_job_id,
+    empty_queue_message,
+    loadleveler_summary_count,
+    normalize_queue_response,
 )
 
 from .developer import DevBase, NexusError, obj, warn
@@ -1983,16 +1986,17 @@ class Supercomputer(Machine):
         return commands[self.queue_querier]
 
 
+    def process_queue_response(self,output,error,returncode):
+        """Normalize scheduler success/empty replies; sites may adapt known diagnostics."""
+        return normalize_queue_response(self.queue_querier, output, error, returncode)
+
+
     def _run_queue_query(self,command):
         output,error,returncode = execute(command)
-        # LSF documents this nonzero code for a valid empty live queue.
-        empty_lsf = (self.queue_querier=='bjobs' and returncode==255
-                     and (output+error).strip().rstrip('.')=='No unfinished job found')
-        if empty_lsf:
-            return ''
-        if returncode!=0:
-            raise RuntimeError(f'{command} queue query failed ({returncode}): {error if len(error)>0 else output}')
-        return output
+        try:
+            return self.process_queue_response(output,error,returncode)
+        except (RuntimeError,ValueError) as error:
+            raise RuntimeError(f'{command}: {error}') from error
 
 
     def _queue_job_lines(self,output,backend):
@@ -2002,6 +2006,9 @@ class Supercomputer(Machine):
                         'squeue':{'partition','st'}, 'sacct':{'state'},
                         'llq':{'owner'}, 'bjobs':{'stat'}}
         lines = []
+        summaries = []
+        if backend=='bjobs' and empty_queue_message(backend,output):
+            return lines
         for line in output.splitlines():
             tokens = line.split()
             if len(tokens)==0 or set(''.join(tokens))<=set('-='):
@@ -2015,10 +2022,13 @@ class Supercomputer(Machine):
                     continue
                 if {token.lower().replace("'",'') for token in tokens}<={'reqd','elap'}:
                     continue
-            if backend=='llq' and len(tokens)>2 and tokens[1:3]==['job','step(s)']:
-                continue
-            if backend=='bjobs' and line.strip().rstrip('.')=='No unfinished job found':
-                continue
+            if backend=='llq':
+                count = loadleveler_summary_count(line)
+                if count is not None:
+                    summaries.append(count)
+                    continue
+            if backend=='bjobs' and empty_queue_message(backend,line):
+                raise ValueError('LSF empty marker mixed with other queue output')
             spid = tokens[0]
             if '.' in spid:
                 spid = str(scalar_job_id('llq',spid)) if backend=='llq' else spid.split('.')[0]
@@ -2032,6 +2042,8 @@ class Supercomputer(Machine):
             if not valid_width:
                 raise ValueError(f'Malformed {backend} queue record: {line}')
             lines.append(line)
+        if len(lines)==0 and any(count>0 for count in summaries):
+            raise ValueError('LoadLeveler reports jobs without their queue records')
         return lines
 
 
@@ -2893,10 +2905,7 @@ class FluxMachine(Supercomputer):
             if self.query_with_username:
                 command += ' -u '+quote(self.user)
             #end if
-            out,err,rc = execute(command)
-            if rc!=0:
-                raise RuntimeError('Flux queue query failed: '+err)
-            #end if
+            out = self._run_queue_query(command)
         #end if
         records = json.loads(out)['jobs']
         if not isinstance(records,list):

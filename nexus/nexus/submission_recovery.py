@@ -27,6 +27,59 @@ EXECUTION_EVENTS = ('submitted', 'exited_queue', 'timed_out', 'failed',
                     'finished', 'got_output', 'analyzed')
 
 
+def _queue_message_lines(backend, text):
+    lines = []
+    for line in text.splitlines():
+        words = line.casefold().split()
+        if len(words)==0 or set(''.join(words))<={'-', '='}:
+            continue
+        header = (words[0] in ('jobid', 'job_id', 'job') and {'user', 'stat'}<=set(words)
+                  if backend=='bjobs' else words[0]=='id' and {'owner', 'st'}<=set(words))
+        if not header:
+            lines.append(line)
+    return lines
+
+
+def loadleveler_summary_count(text):
+    """Read a complete count summary, allowing whitespace and state-label changes."""
+    normalized = ' '.join(text.split()).rstrip('.').casefold()
+    match = re.fullmatch(r'([0-9]+) job step(?:s|\(s\))? in queue((?:, [0-9]+ [a-z][a-z _-]*)*)',
+                         normalized)
+    if match is None:
+        return None
+    count = int(match.group(1))
+    if count==0 and any(int(value)!=0 for value in re.findall(r', ([0-9]+) ', match.group(2))):
+        raise ValueError('Inconsistent LoadLeveler zero-job summary')
+    return count
+
+
+def empty_queue_message(backend, text):
+    """Recognize whole empty responses; unrelated diagnostics must remain visible."""
+    lines = _queue_message_lines(backend, text)
+    if len(lines)==0:
+        return False
+    def empty(message):
+        if backend=='bjobs':
+            normalized = ' '.join(message.split()).rstrip('.').casefold()
+            return re.fullmatch(r'no unfinished jobs? found', normalized) is not None
+        return backend=='llq' and loadleveler_summary_count(message)==0
+    return empty(' '.join(lines)) or all(empty(line) for line in lines)
+
+
+def normalize_queue_response(backend, output, error, returncode):
+    """Separate documented empty results from failed or diagnostic responses."""
+    empty_codes = (0, 255) if backend=='bjobs' else (0,)
+    if (backend in ('bjobs', 'llq') and returncode in empty_codes
+            and empty_queue_message(backend, output+'\n'+error)):
+        return ''
+    if returncode!=0:
+        message = error if len(error.strip())>0 else output
+        raise RuntimeError(f'queue query failed ({returncode}): {message}')
+    if len(error.strip())>0:
+        raise RuntimeError('queue query returned diagnostics: '+error)
+    return output
+
+
 def checkpoints_enabled(sim):
     from .nexus_base import SimStage, nexus_config
     return (sim.job.batch_mode and not sim.job.local and not sim.bundled
@@ -204,7 +257,7 @@ def parse_pbs_identity(output):
 
 
 def parse_lsf_identity(output):
-    if len(output.strip())==0 or output.strip().rstrip('.') == 'No unfinished job found':
+    if len(output.strip())==0 or empty_queue_message('bjobs', output):
         return ()
     blocks = re.split(r'(?m)(?=^Job\s+<)', output)
     jobs = []
@@ -228,7 +281,7 @@ def parse_lsf_identity(output):
 def parse_loadleveler_identity(output):
     if len(output.strip())==0:
         return ()
-    if re.fullmatch(r'\s*0 job step\(s\).*', output, re.S) is not None:
+    if empty_queue_message('llq', output):
         return ()
     blocks = re.split(r'(?im)(?=^\s*Job Step Id\s*:)', output)
     jobs = []
@@ -294,11 +347,7 @@ def lookup_submissions(machine, execute):
                                 message=f'{backend} does not expose verified submission-directory metadata')
         command, parser = reader
         output, error, rc = execute(command)
-        if backend == 'bjobs' and rc in (0, 255) and (output + error).strip().rstrip('.') == 'No unfinished job found':
-            return LookupResult(LookupStatus.COMPLETE)
-        if rc!=0:
-            return LookupResult(LookupStatus.UNAVAILABLE,
-                                message=f'{command} failed ({rc}): {error if len(error)>0 else output}')
+        output = machine.process_queue_response(output, error, rc)
         jobs = parser(output)
         # Other backends filter by their live snapshot. The configured sacct
         # identity reader queries the current queue, which can positively expose
@@ -307,10 +356,11 @@ def lookup_submissions(machine, execute):
                      and (backend == 'sacct' or job.system_id in active_ids))
         represented = {job.system_id for job in jobs}
         # A successful but empty detail view cannot disprove the ordinary queue.
-        if machine.query_with_username and len(active_ids)>0 and len(represented)==0:
+        required = active_ids if machine.query_with_username else active_ids & machine.processes.keys()
+        if backend!='sacct' and len(required-represented)>0:
             return LookupResult(LookupStatus.UNAVAILABLE, message='Identity query disagrees with the current queue')
         return LookupResult(LookupStatus.COMPLETE, jobs)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as error:
         return LookupResult(LookupStatus.UNAVAILABLE, message=f'{backend} identity metadata unavailable: {error}')
 
 

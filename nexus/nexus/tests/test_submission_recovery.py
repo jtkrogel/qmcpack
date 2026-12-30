@@ -164,17 +164,22 @@ def test_lookup_empty_snapshot_does_not_require_extra_commands(batch_context):
     assert result.status is recovery.LookupStatus.COMPLETE and result.jobs == ()
 
 
-@pytest.mark.parametrize('mode', ['command_error', 'malformed', 'unsupported'])
+@pytest.mark.parametrize('mode', ['command_error', 'malformed', 'unsupported', 'partial'])
 def test_lookup_failure_is_not_absence(batch_context, mode):
     machine = batch_context.machine
     machine.system_queue[101] = 'running'
     if mode == 'unsupported':
         machine.queue_querier = 'qstata'
+    if mode == 'partial':
+        machine.query_with_username = True
+        machine.system_queue[102] = 'running'
+    previous = dict(machine.system_queue)
+    response = (f'102|other|/scratch/other|{getpass.getuser()}\n', '', 0) if mode == 'partial' else ('broken', '', 0)
     result = recovery.lookup_submissions(machine,
-        lambda command: ('broken', 'scheduler unavailable', 1) if mode == 'command_error' else ('broken', '', 0))
+        lambda command: ('broken', 'scheduler unavailable', 1) if mode == 'command_error' else response)
     expected = recovery.LookupStatus.UNSUPPORTED if mode == 'unsupported' else recovery.LookupStatus.UNAVAILABLE
     assert result.status is expected
-    assert dict(machine.system_queue) == {101: 'running'}
+    assert dict(machine.system_queue) == previous
 
 
 @pytest.mark.parametrize('backend,output', [('qstat', '[]'), ('flux jobs', '[]'),
