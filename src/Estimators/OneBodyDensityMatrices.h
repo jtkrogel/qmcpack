@@ -143,6 +143,7 @@ private:
   void generateSampleRatios(ParticleSet& particles, TrialWaveFunction& psi, size_t begin, size_t count,
                             bool individual_ratios, std::vector<Matrix<T>>& ratios);
   bool preferBasisFirst(int particles) const;
+  void prepareSourceBasis(Basis& basis);
   void applySourceNormalization(Communicate* comm);
   void setupKpointLayouts(Communicate* comm);
   void normalizeBasis(ParticleSet& particles, Communicate* comm = nullptr);

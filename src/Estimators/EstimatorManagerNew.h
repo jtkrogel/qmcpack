@@ -224,7 +224,7 @@ private:
    *  Note that OperatorEstimator owns its own observable_helpers
    */
   void writeOperatorEstimators();
-  void writeQMCMethod(std::size_t index);
+  void writeQMCMethod(hdf_archive& file, const std::string& estimator_name, int& section) const;
   /** OperatorEstimators need to be zeroed out after the block is finished.
    */
   void zeroOperatorEstimators();

@@ -270,8 +270,8 @@ void StructureFactorEstimator::registerOperatorEstimator(hdf_archive& file)
   // Increment when any public stat.h5 path, field, type, axis, encoding,
   // units, or measurement convention changes. Run-specific values do not change it.
   constexpr int schema_version = 1; // Twist metadata uses a fixed float64 storage type.
-  const int output_version = validateOutputIdentity(file, schema_version, 0);
-  const bool continuing = file.is_group(my_name_);
+  const auto existing_version  = validateOutputIdentity(file, schema_version, 0);
+  const bool continuing        = existing_version.has_value();
   if (continuing)
   {
     std::vector<KPt> previous_grid;
@@ -303,7 +303,7 @@ void StructureFactorEstimator::registerOperatorEstimator(hdf_archive& file)
     for (int species = 0; species < elec_num_species_; ++species)
       add_history("rho/species/" + std::to_string(species), {nk, 2});
 
-  writeVersionedMetadata(file, input_, output_version, "reciprocal_vector");
+  writeVersionedMetadata(file, input_, schema_version, existing_version, "reciprocal_vector");
   file.push(my_name_);
   file.push("output_metadata");
   const std::string phase = "rho_i(k)=sum_in_species_i exp(+i*k.r)";

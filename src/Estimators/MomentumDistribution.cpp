@@ -355,9 +355,9 @@ void MomentumDistribution::registerOperatorEstimator(hdf_archive& file)
 {
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
   constexpr int schema_version = 1; // Twist metadata uses a fixed float64 storage type.
-  const int output_version = validateOutputIdentity(file, schema_version, 0);
+  const auto existing_version  = validateOutputIdentity(file, schema_version, 0);
   const auto& kPoints = grid_->cartesian;
-  if (file.is_group(my_name_))
+  if (existing_version.has_value())
     requireOutputField(file, "kpoints", kPoints);
 
   h5desc_.clear();
@@ -366,7 +366,7 @@ void MomentumDistribution::registerOperatorEstimator(hdf_archive& file)
     h5desc_.emplace_back(hdf_path(my_name_) / "species" / std::to_string(species));
     h5desc_.back().set_dimensions({static_cast<int>(kPoints.size())}, species * kPoints.size());
   }
-  writeVersionedMetadata(file, input_, output_version, "reciprocal_vector");
+  writeVersionedMetadata(file, input_, schema_version, existing_version, "reciprocal_vector");
   file.push(hdf_path(my_name_) / "output_metadata");
   file.write(kPoints, "kpoints");
   file.write(std::vector<int>(kPoints.size(), 1), "kweights");

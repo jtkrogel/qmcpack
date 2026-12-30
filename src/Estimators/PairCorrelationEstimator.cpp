@@ -297,12 +297,12 @@ void PairCorrelationEstimator::registerOperatorEstimator(hdf_archive& file)
 {
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
   constexpr int schema_version = 1; // Twist metadata uses a fixed float64 storage type.
-  const int output_version = validateOutputIdentity(file, schema_version, 0);
+  const auto existing_version  = validateOutputIdentity(file, schema_version, 0);
   std::vector<Real> edges(static_cast<std::size_t>(num_bins_) + 1);
   for (int i = 0; i < num_bins_; ++i)
     edges[i] = i * delta_;
   edges.back() = rmax_;
-  if (file.is_group(my_name_))
+  if (existing_version.has_value())
   {
     requireOutputField(file, "bin_edges", edges);
     requireOutputField(file, "normalization_volume", volume_);
@@ -325,7 +325,7 @@ void PairCorrelationEstimator::registerOperatorEstimator(hdf_archive& file)
       for (int j = 0; j < num_species_; ++j)
         add_history("fixed_species", i, j);
 
-  writeVersionedMetadata(file, input_, output_version, "radial_histogram");
+  writeVersionedMetadata(file, input_, schema_version, existing_version, "radial_histogram");
   file.push(hdf_path(my_name_) / "output_metadata");
   std::vector<Real> shell_volumes(num_bins_);
   for (int bin = 0; bin < num_bins_; ++bin)

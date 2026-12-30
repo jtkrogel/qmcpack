@@ -258,10 +258,10 @@ protected:
   void writeVersionedMetadata(hdf_archive& file,
                               const INPUT& input,
                               int schema_version,
+                              std::optional<int> existing_version,
                               const std::string& representation) const
   {
-    validateOutputIdentity(file, schema_version);
-    const bool continuing = file.is_group(my_name_);
+    const bool continuing = existing_version.has_value();
     if (continuing)
     {
       validateHistoryLayout(file);
@@ -279,7 +279,7 @@ protected:
     file.push("output_metadata", true);
     file.write(my_type_, "type");
     file.write(my_name_, "name");
-    file.write(schema_version, "schema_version");
+    file.write(existing_version.value_or(schema_version), "schema_version");
     file.write(representation, "representation");
     if (!output_wavefunction_.empty())
       file.write(output_wavefunction_, "wavefunction");
@@ -309,10 +309,10 @@ protected:
   static void writeSpeciesMetadata(hdf_archive& file, const ParticleSet& particles, bool fixed = false);
 
   static void writeSpeciesProperties(hdf_archive& file, const SpeciesSet& species, int group, int population);
-  /// Validate identity and retain the file version when continuing a compatible history.
-  int validateOutputIdentity(hdf_archive& file,
-                             int schema_version,
-                             std::optional<int> append_compatible_version = std::nullopt) const;
+  /// Return nullopt for a new instance, the stored version for compatible history, or throw on mismatch.
+  std::optional<int> validateOutputIdentity(hdf_archive& file,
+                                            int schema_version,
+                                            std::optional<int> append_compatible_version = std::nullopt) const;
   void validateHistoryLayout(hdf_archive& file) const;
   void validateSpeciesMetadata(hdf_archive& file, const ParticleSet& particles, bool fixed = false) const;
 

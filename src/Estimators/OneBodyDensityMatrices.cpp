@@ -740,6 +740,172 @@ void OneBodyDensityMatrices::validateParticles(const ParticleSet& particles) con
   }
 }
 
+void OneBodyDensityMatrices::prepareSourceBasis(Basis& basis)
+{
+  obdm_source::validateNativeConstruction(basis.functions, lattice_);
+  const auto retained = basis.functions.getOrbitalProvenance();
+  OrbitalProvenance native;
+  if (retained)
+    native = *retained;
+  else
+    for (std::size_t component = 0; component < basis.functions.components.size(); ++component)
+      for (int i = 0; i < basis.functions.components[component]->getOrbitalSetSize(); ++i)
+      {
+        orbital_provenance::Function function;
+        function.sposet         = basis.names[component];
+        function.local_index    = i;
+        function.complex_valued = IsComplex_t<Value>::value;
+        function.spinor         = is_spinor_;
+        native.functions.push_back(std::move(function));
+      }
+  std::vector<orbital_provenance::Normalization> native_norms;
+  if (input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::SOURCE || all_space_density_)
+    native_norms = obdm_source::deriveNativeNormalization(basis.functions, lattice_);
+  else
+    for (const auto& function : native.functions)
+      native_norms.push_back(function.normalization);
+  if (native_norms.size() != native.functions.size())
+    throw std::runtime_error("native norm count differs from supplied functions");
+  OrbitalProvenance complete;
+  complete.sources = native.sources;
+  std::vector<orbital_provenance::Normalization> complete_norms;
+  basis.component_evaluation_sizes.clear();
+  basis.selected_native_axes.clear();
+  basis.imaginary_components.clear();
+  basis.imaginary_components.resize(basis.functions.components.size());
+  basis.primary_measurement_components.clear();
+  basis.primary_measurement_components.resize(basis.functions.components.size());
+  std::size_t original_offset = 0, component_index = 0;
+  bool completed = false;
+  for (const auto& component : basis.functions.components)
+  {
+    const std::size_t count = component->getOrbitalSetSize();
+    const auto offset       = complete.functions.size();
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      basis.selected_native_axes.push_back(complete.functions.size());
+      complete.functions.push_back(native.functions[original_offset + i]);
+      complete_norms.push_back(native_norms[original_offset + i]);
+    }
+    auto partner = count % 2
+        ? obdm::BasisConstruction::omittedImaginaryPartner(native, native.functions[original_offset + count - 1])
+        : std::optional<orbital_provenance::Function>{};
+    if (partner)
+    {
+      if (!supportsCompletedPair(*component))
+        throw std::runtime_error("1RDM basis: omitted partner requires a native CPU C2R evaluation object");
+      validateCompletedPairCell(*partner, native, lattice_);
+#ifndef QMC_COMPLEX
+      if (auto* single = dynamic_cast<SplineC2R<float>*>(component.get()))
+        single->enableLastPairForMeasurement();
+      else if (auto* dual = dynamic_cast<SplineC2R<double>*>(component.get()))
+        dual->enableLastPairForMeasurement();
+#endif
+      partner->normalization = native_norms[original_offset + count - 1];
+      partner->normalization.derivation =
+          "commensurate non-self-conjugate translation sector: imaginary and real helper norms are equal";
+      complete_norms.push_back(partner->normalization);
+      complete.functions.push_back(std::move(*partner));
+      completed = true;
+    }
+    std::vector<std::size_t> missing;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      const auto index       = original_offset + i;
+      const bool independent = obdm_source::needsIndependentImaginaryComponent(*component, native, index);
+      if (auto imaginary =
+              obdm::BasisConstruction::independentImaginaryPartner(native, native.functions[index], independent))
+      {
+        const auto& function = native.functions[index];
+        const auto term      = std::find_if(function.expansion.begin(), function.expansion.end(),
+                                            [&](const auto& entry) { return !native.sources[entry.source].conjugated; });
+        const auto& source   = native.sources[term->source];
+        auto norm            = native_norms[index];
+        if (!norm.squared_norm || norm.domain != orbital_provenance::NormDomain::simulation_cell)
+          throw std::runtime_error("imaginary recovery requires an established cell-domain source norm");
+        norm.squared_norm = *source.norm_per_volume * orbital_provenance::volume(norm.cell) - *norm.squared_norm;
+        norm.derivation   = "analytic complex source norm minus its stored real-contributor norm";
+        norm.validate();
+        imaginary->normalization = norm;
+        complete.functions.push_back(std::move(*imaginary));
+        complete_norms.push_back(norm);
+        missing.push_back(index);
+      }
+    }
+    if (!missing.empty())
+    {
+      if (auto packed =
+              obdm_source::makePackedC2RMeasurementComponents(*component, native, missing, count + bool(partner)))
+        basis.primary_measurement_components[component_index].functions = std::move(packed);
+      else
+        basis.imaginary_components[component_index].functions =
+            obdm_source::recoverImaginaryMeasurementComponents(*component, native, missing);
+      completed = true;
+    }
+    auto gaussian = obdm_source::recoverGaussianImaginaryComponents(*component, native, original_offset);
+    if (gaussian.functions)
+    {
+      const auto imaginary_norms = obdm_source::deriveNativeNormalization(*gaussian.functions, lattice_);
+      if (std::any_of(gaussian.indices.begin(), gaussian.indices.end(),
+                      [&](std::size_t i) { return !complete_norms[offset + i].squared_norm; }))
+      {
+        const auto real_norms = obdm_source::deriveNativeNormalization(*component, lattice_);
+        for (const auto i : gaussian.indices)
+          complete_norms[offset + i] = real_norms[i];
+      }
+      for (std::size_t j = 0; j < gaussian.indices.size(); ++j)
+      {
+        const auto i                                   = gaussian.indices[j];
+        auto& real                                     = complete.functions[offset + i];
+        const std::size_t source_index                 = real.expansion.front().source;
+        auto conjugate                                 = complete.sources[source_index];
+        complete.sources[source_index].real_projection = false;
+        conjugate.real_projection                      = false;
+        conjugate.conjugated                           = true;
+        const auto conjugate_index                     = complete.sources.size();
+        complete.sources.push_back(std::move(conjugate));
+        real.expansion                  = {{source_index, {.5, 0}}, {conjugate_index, {.5, 0}}};
+        auto imaginary                  = real;
+        imaginary.local_index           = -1;
+        imaginary.measurement_auxiliary = true;
+        imaginary.expansion             = {{source_index, {0, -.5}}, {conjugate_index, {0, .5}}};
+        imaginary.normalization         = imaginary_norms[j];
+        complete.functions.push_back(std::move(imaginary));
+        complete_norms.push_back(imaginary_norms[j]);
+      }
+      basis.imaginary_components[component_index].functions = std::move(gaussian.functions);
+      completed                                             = true;
+    }
+    basis.component_evaluation_sizes.push_back(count + bool(partner) + missing.size() + gaussian.indices.size());
+    original_offset += count;
+    ++component_index;
+  }
+  if (!completed)
+    basis.component_evaluation_sizes.clear();
+  const std::size_t native_count = complete.functions.size();
+  basis.values.resize(native_count);
+  basis.gradients.resize(native_count);
+  basis.laplacians.resize(native_count);
+  basis.spin_gradients.resize(native_count);
+  basis.construction =
+      std::make_shared<const obdm::BasisConstruction>(std::move(complete), complete_norms, basis.selected_native_axes);
+  basis.source_normalizations.clear();
+  for (const auto& function : basis.construction->logical().functions)
+    basis.source_normalizations.push_back(function.normalization);
+  if (basis.source_normalizations.size() != basis.size())
+    throw std::runtime_error("source norm count differs from basis size");
+  if (input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::SOURCE || all_space_density_)
+    for (std::size_t i = 0; i < basis.size(); ++i)
+      basis.norms[i] = basis.source_normalizations[i].factor();
+  complex_output_ = complex_output_ || basis.construction->requiresComplex();
+  if (basis.construction->reconstructed())
+  {
+    basis.transformed_values.resize(basis.size());
+    basis.transformed_gradients.resize(basis.size());
+    basis.transformed_spin_gradients.resize(basis.size());
+  }
+}
+
 void OneBodyDensityMatrices::applySourceNormalization(Communicate* comm)
 {
   static auto& timer = createGlobalTimer("OneBodyDensityMatrixSourceSetup", timer_level_fine);
@@ -749,172 +915,15 @@ void OneBodyDensityMatrices::applySourceNormalization(Communicate* comm)
   try
   {
     for (auto& basis : bases_)
-    {
-      obdm_source::validateNativeConstruction(basis.functions, lattice_);
-      const auto retained = basis.functions.getOrbitalProvenance();
-      OrbitalProvenance native;
-      if (retained)
-        native = *retained;
-      else
-        for (std::size_t component = 0; component < basis.functions.components.size(); ++component)
-          for (int i = 0; i < basis.functions.components[component]->getOrbitalSetSize(); ++i)
-          {
-            orbital_provenance::Function function;
-            function.sposet = basis.names[component];
-            function.local_index = i;
-            function.complex_valued = IsComplex_t<Value>::value;
-            function.spinor = is_spinor_;
-            native.functions.push_back(std::move(function));
-          }
-      std::vector<orbital_provenance::Normalization> native_norms;
-      if (input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::SOURCE || all_space_density_)
-        native_norms = obdm_source::deriveNativeNormalization(basis.functions, lattice_);
-      else
-        for (const auto& function : native.functions)
-          native_norms.push_back(function.normalization);
-      if (native_norms.size() != native.functions.size())
-        throw std::runtime_error("native norm count differs from supplied functions");
-      OrbitalProvenance complete;
-      complete.sources = native.sources;
-      std::vector<orbital_provenance::Normalization> complete_norms;
-      basis.component_evaluation_sizes.clear();
-      basis.selected_native_axes.clear();
-      basis.imaginary_components.clear();
-      basis.imaginary_components.resize(basis.functions.components.size());
-      basis.primary_measurement_components.clear();
-      basis.primary_measurement_components.resize(basis.functions.components.size());
-      std::size_t original_offset = 0, component_index = 0;
-      bool completed = false;
-      for (const auto& component : basis.functions.components)
-      {
-        const std::size_t count = component->getOrbitalSetSize();
-        const auto offset = complete.functions.size();
-        for (std::size_t i = 0; i < count; ++i)
-        {
-          basis.selected_native_axes.push_back(complete.functions.size());
-          complete.functions.push_back(native.functions[original_offset + i]);
-          complete_norms.push_back(native_norms[original_offset + i]);
-        }
-        auto partner = count % 2 ? obdm::BasisConstruction::omittedImaginaryPartner(
-            native, native.functions[original_offset + count - 1]) :
-            std::optional<orbital_provenance::Function>{};
-        if (partner)
-        {
-          if (!supportsCompletedPair(*component))
-            throw std::runtime_error("1RDM basis: omitted partner requires a native CPU C2R evaluation object");
-          validateCompletedPairCell(*partner, native, lattice_);
-#ifndef QMC_COMPLEX
-          if (auto* single = dynamic_cast<SplineC2R<float>*>(component.get()))
-            single->enableLastPairForMeasurement();
-          else if (auto* dual = dynamic_cast<SplineC2R<double>*>(component.get()))
-            dual->enableLastPairForMeasurement();
-#endif
-          partner->normalization = native_norms[original_offset + count - 1];
-          partner->normalization.derivation =
-              "commensurate non-self-conjugate translation sector: imaginary and real helper norms are equal";
-          complete_norms.push_back(partner->normalization);
-          complete.functions.push_back(std::move(*partner));
-          completed = true;
-        }
-        std::vector<std::size_t> missing;
-        for (std::size_t i = 0; i < count; ++i)
-          if (auto imaginary = obdm::BasisConstruction::independentImaginaryPartner(
-                  native, native.functions[original_offset + i],
-                  obdm_source::needsIndependentImaginaryComponent(*component, native, original_offset + i)))
-          {
-            const auto& function = native.functions[original_offset + i];
-            const auto term = std::find_if(function.expansion.begin(), function.expansion.end(),
-                [&](const auto& entry) { return !native.sources[entry.source].conjugated; });
-            const auto& source = native.sources[term->source];
-            auto norm = native_norms[original_offset + i];
-            if (!norm.squared_norm ||
-                norm.domain != orbital_provenance::NormDomain::simulation_cell)
-              throw std::runtime_error("imaginary recovery requires an established cell-domain source norm");
-            norm.squared_norm = *source.norm_per_volume * orbital_provenance::volume(norm.cell) -
-                *norm.squared_norm;
-            norm.derivation = "analytic complex source norm minus its stored real-contributor norm";
-            norm.validate();
-            imaginary->normalization = norm;
-            complete.functions.push_back(std::move(*imaginary));
-            complete_norms.push_back(norm);
-            missing.push_back(original_offset + i);
-          }
-        if (!missing.empty())
-        {
-          if (auto packed = obdm_source::makePackedC2RMeasurementComponents(
-                  *component, native, missing, count + bool(partner)))
-            basis.primary_measurement_components[component_index].functions = std::move(packed);
-          else
-            basis.imaginary_components[component_index].functions =
-                obdm_source::recoverImaginaryMeasurementComponents(*component, native, missing);
-          completed = true;
-        }
-        auto gaussian = obdm_source::recoverGaussianImaginaryComponents(*component, native, original_offset);
-        if (gaussian.functions)
-        {
-          const auto imaginary_norms = obdm_source::deriveNativeNormalization(*gaussian.functions, lattice_);
-          if (std::any_of(gaussian.indices.begin(), gaussian.indices.end(),
-                          [&](std::size_t i) { return !complete_norms[offset + i].squared_norm; }))
-          {
-            const auto real_norms = obdm_source::deriveNativeNormalization(*component, lattice_);
-            for (const auto i : gaussian.indices)
-              complete_norms[offset + i] = real_norms[i];
-          }
-          for (std::size_t j = 0; j < gaussian.indices.size(); ++j)
-          {
-            const auto i = gaussian.indices[j];
-            auto& real = complete.functions[offset + i];
-            const std::size_t source_index = real.expansion.front().source;
-            auto conjugate = complete.sources[source_index];
-            complete.sources[source_index].real_projection = false;
-            conjugate.real_projection = false;
-            conjugate.conjugated = true;
-            const auto conjugate_index = complete.sources.size();
-            complete.sources.push_back(std::move(conjugate));
-            real.expansion = {{source_index, {.5, 0}}, {conjugate_index, {.5, 0}}};
-            auto imaginary = real;
-            imaginary.local_index = -1;
-            imaginary.measurement_auxiliary = true;
-            imaginary.expansion = {{source_index, {0, -.5}}, {conjugate_index, {0, .5}}};
-            imaginary.normalization = imaginary_norms[j];
-            complete.functions.push_back(std::move(imaginary));
-            complete_norms.push_back(imaginary_norms[j]);
-          }
-          basis.imaginary_components[component_index].functions = std::move(gaussian.functions);
-          completed = true;
-        }
-        basis.component_evaluation_sizes.push_back(count + bool(partner) + missing.size() + gaussian.indices.size());
-        original_offset += count;
-        ++component_index;
-      }
-      if (!completed)
-        basis.component_evaluation_sizes.clear();
-      const std::size_t native_count = complete.functions.size();
-      basis.values.resize(native_count);
-      basis.gradients.resize(native_count);
-      basis.laplacians.resize(native_count);
-      basis.spin_gradients.resize(native_count);
-      basis.construction = std::make_shared<const obdm::BasisConstruction>(
-          std::move(complete), complete_norms, basis.selected_native_axes);
-      basis.source_normalizations.clear();
-      for (const auto& function : basis.construction->logical().functions)
-        basis.source_normalizations.push_back(function.normalization);
-      if (basis.source_normalizations.size() != basis.size())
-        throw std::runtime_error("source norm count differs from basis size");
-      if (input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::SOURCE || all_space_density_)
-        for (std::size_t i = 0; i < basis.size(); ++i)
-          basis.norms[i] = basis.source_normalizations[i].factor();
-      complex_output_ = complex_output_ || basis.construction->requiresComplex();
-      if (basis.construction->reconstructed())
-      {
-        basis.transformed_values.resize(basis.size());
-        basis.transformed_gradients.resize(basis.size());
-        basis.transformed_spin_gradients.resize(basis.size());
-      }
-    }
+      prepareSourceBasis(basis);
   }
-  catch (const std::exception& error) { failed = 1; message = error.what(); }
-  if (comm) comm->allreduce(failed);
+  catch (const std::exception& error)
+  {
+    failed  = 1;
+    message = error.what();
+  }
+  if (comm)
+    comm->allreduce(failed);
   if (failed)
     throw UniformCommunicateError("OneBodyDensityMatrices: source normalization failed: " +
                                   (message.empty() ? "failure on another MPI rank" : message));
@@ -1493,8 +1502,8 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
   const std::string sampling = integrator == Integrator::DENSITY ? "density" :
       integrator == Integrator::UNIFORM ? "uniform" : "uniform_grid";
   const std::string domain = all_space_density_ ? "all_space" : "finite_cell";
-  const int output_version = validateOutputIdentity(file, schema_version, 0);
-  const bool continuing = file.is_group(my_name_);
+  const auto existing_version  = validateOutputIdentity(file, schema_version, 0);
+  const bool continuing        = existing_version.has_value();
   std::vector<std::size_t> channels;
   for (std::size_t species = 0; species < species_sizes_.size(); ++species)
     if (species_basis_[species] >= 0)
@@ -1545,7 +1554,7 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
   if (instance_path.back() != '/')
     instance_path += '/';
   instance_path += my_name_;
-  writeVersionedMetadata(file, input_, output_version, "orbital_basis");
+  writeVersionedMetadata(file, input_, schema_version, existing_version, "orbital_basis");
   file.push(hdf_path(my_name_) / "output_metadata");
   const std::string measure = is_spinor_ ? "dr^3*ds/(2*pi)" : "dr^3";
   const std::string normalization = input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::SOURCE ?

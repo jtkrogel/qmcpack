@@ -753,22 +753,21 @@ void EstimatorManagerNew::writeOperatorEstimators()
     {
       for (std::size_t index = 0; index < operator_ests_.size(); ++index)
       {
-        operator_ests_[index]->write(*h_file);
+        auto& estimator = *operator_ests_[index];
+        estimator.write(*h_file);
         if (!qmc_method_.empty())
-          writeQMCMethod(index);
+          writeQMCMethod(*h_file, estimator.getMyName(), qmc_sections_[index]);
       }
       h_file->flush();
     }
   }
 }
 
-void EstimatorManagerNew::writeQMCMethod(std::size_t index)
+void EstimatorManagerNew::writeQMCMethod(hdf_archive& file, const std::string& estimator_name, int& section) const
 {
-  auto& file = *h_file;
-  const auto metadata = hdf_path(operator_ests_[index]->getMyName()) / "output_metadata";
+  const auto metadata = hdf_path(estimator_name) / "output_metadata";
   if (!file.is_group(metadata.string()))
     return;
-  auto& section = qmc_sections_[index];
   if (section < 0)
   {
     file.push(metadata);

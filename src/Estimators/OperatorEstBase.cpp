@@ -31,12 +31,12 @@ OperatorEstBase::OperatorEstBase(const OperatorEstBase& oth)
       particle_context_known_(oth.particle_context_known_), particle_is_spinor_(oth.particle_is_spinor_), walkers_weight_(0)
 {}
 
-int OperatorEstBase::validateOutputIdentity(hdf_archive& file,
-                                            int schema_version,
-                                            std::optional<int> append_compatible_version) const
+std::optional<int> OperatorEstBase::validateOutputIdentity(hdf_archive& file,
+                                                           int schema_version,
+                                                           std::optional<int> append_compatible_version) const
 {
   if (!file.is_group(my_name_))
-    return schema_version;
+    return std::nullopt;
   const std::string metadata = my_name_ + "/output_metadata";
   int existing_version = -1;
   std::string existing_name, existing_type;
