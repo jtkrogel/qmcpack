@@ -147,6 +147,7 @@ sdens = spindensity(
     )
 
 #===== Magnetization density =====
+# For spinor runs only. This collinear example requests SpinDensity instead.
 from nexus.qmcpack_input import magnetizationdensity
 magdens = magnetizationdensity(
     dr         = (0.05, 0.05, 0.05),    # Grid spacing in Bohr (matching spin density)
@@ -155,10 +156,11 @@ magdens = magnetizationdensity(
     )
 
 #===== Energy density =====
-from nexus.qmcpack_input import generate_energydensity
-edens = generate_energydensity(
-    coord = 'cartesian',
-    grid  = (100, 100, 100),
+from nexus.qmcpack_input import energydensity
+edens = energydensity(
+    name   = 'EDcell',
+    static = 'ion0',
+    grid   = (100, 100, 100),
     )
 
 #===== Momentum distribution =====
@@ -171,18 +173,14 @@ mom_dist = momentumdistribution(
 #===== One body density matrix =====
 from nexus.qmcpack_input import onebodydensitymatrices, sposet
 nbnd = nscf.input.system.nbnd   # Total number of bands solved in KS-DFT for each spin channel (occupied + virtual)
-# For magnetic systems such as iron, the spin-up and spin-down 1RDMs are distinct.
-# Currently, the 1RDM estimator can only project onto a single specified basis.
-# The estimator below uses the spin-up orbitals as the basis in the 1RDM for both spin channels.
-# To get the proper spin-down 1RDM, a seperate QMC run with spin-down basis (spindataset = 1) is needed at the moment.
+# Project both spin channels onto the same spin-up B-spline basis so the
+# matrix indices in get_1rdms.py refer to the same orbitals for both species.
 dm_est = onebodydensitymatrices(
-    type          = 'OneBodyDensityMatrices',
-    energy_matrix = False,
-    check_overlap = False,
+    name          = 'DensityMatrices',
     integrator    = 'density',
     evaluator     = 'matrix',
     samples       = 10,
-    basis         = sposet(type='bspline', size=nbnd, spindataset=0), # Uses the spin up channel (0) KS-DFT orbitals as the DM basis
+    basis         = sposet(type='bspline', size=nbnd, spindataset=0),
     )
 
 # In production runs containing estimators, large numbers (100+) of blocks are preferred for robust statistical analysis.
@@ -196,7 +194,7 @@ qmc = generate_qmcpack(
     job                  = job(cores=16,threads=4,app='qmcpack'),
     system               = system,
     twistnum             = 0,
-    estimators           = [sdens, magdens, edens, mom_dist, dm_est],  # Requested estimators. These will be run in all QMC series.
+    estimators           = [sdens, edens, mom_dist, dm_est],  # Requested estimators. These will be run in all QMC series.
     calculations         = [
     vmc(
         walkers_per_rank = 256,

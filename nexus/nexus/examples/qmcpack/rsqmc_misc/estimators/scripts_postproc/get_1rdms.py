@@ -1,112 +1,38 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
+"""Export the real, dense 1RDMs from iron_ldaU_dmc.py for plot_1rdm.py."""
 
-import numpy as np
-from nexus.estimator_hdf import read_density_matrices
 from argparse import ArgumentParser
-import sys
 
-class OneReducedDensityMatrix:
-    def __init__(self):
-        self.hname     = 'none'   # path/to/qmcpack.stat.h5
-        self.is_valid  = False
-        self.rdm_u     = 0        # up   channel
-        self.rdm_u_err = 0
-        self.rdm_d     = 0        # down channel
-        self.rdm_d_err = 0
-    # End function
-
-    # Read a qmcpack.stat.h5 file and read the average 1rdms into numpy arrays
-    def read_qmcpack_stath5(self, hname, name=None):
-        # Open the file, extract the arrays
-        self.hname = hname
-        records = read_density_matrices(hname, name=name, legacy_types={'OneBodyDensityMatrices': 'OneBodyDensityMatrices'})
-        if len(records) != 1:
-            raise ValueError(f'Expected one 1RDM estimator in {hname}: {list(records)}')
-        record = next(iter(records.values()))
-        channels = {}
-        for name, channel in record['channels'].items():
-            species = channel.get('species_name', name)
-            label = {'up': 'u', 'down': 'd'}.get(species, species)
-            if label in ('u', 'd'):
-                if channel['layout'] != 'dense':
-                    raise ValueError('This plotting example requires dense 1RDM channels')
-                blocks = channel['blocks'][0]['values']
-                if len(blocks) < 2:
-                    raise ValueError('At least two 1RDM blocks are required')
-                if np.iscomplexobj(blocks):
-                    raise ValueError('This plotting example requires real 1RDM channels')
-                # Hermitian projection must precede estimation of the errors.
-                blocks = 0.5 * (blocks + blocks.swapaxes(-1, -2))
-                channels[label] = (blocks.mean(axis=0), blocks.std(axis=0, ddof=1) / np.sqrt(len(blocks)))
-        if set(channels) != {'u', 'd'}:
-            raise ValueError('This plotting example requires up and down species')
-        self.rdm_u, self.rdm_u_err = channels['u']
-        self.rdm_d, self.rdm_d_err = channels['d']
-        print(f"Read {hname}")
-        print(f"Traces: up {np.trace(self.rdm_u):.8f}, down {np.trace(self.rdm_d):.8f}")
-
-        self.is_valid = True
-    # End function
+import h5py
+import numpy as np
 
 
-    # Print the array
-    def pprint(self, channel):
-        if channel == "up":
-            for i in range(self.rdm_u.shape[0]):
-                txt = ""
-                for j in range(self.rdm_u.shape[1]):
-                    txt += f"{self.rdm_u[i,j]:12.8e} "
-                print(txt)
-        elif channel == "down":
-            for i in range(self.rdm_d.shape[0]):
-                txt = ""
-                for j in range(self.rdm_d.shape[1]):
-                    txt += f"{self.rdm_d[i,j]:12.8e} "
-                print(txt)
-    # End function
+def matrix_stats(blocks):
+    # Each QMC block contains a square matrix in the shared B-spline basis.
+    if blocks.ndim != 3 or blocks.shape[1] != blocks.shape[2] or np.iscomplexobj(blocks):
+        raise ValueError("Expected real, dense 1RDMs with shape (blocks, orbitals, orbitals)")
+    if len(blocks) < 2:
+        raise ValueError("At least two QMC blocks are needed to estimate errors")
 
-
-    # Write the array and errors
-    def write(self, channel):
-        with (
-            open("1rdm_"+channel+".dat", mode="w")     as fa,
-            open("1rdm_"+channel+"_err.dat", mode="w") as fe,
-            ):
-            if channel == "up":
-                arr = np.copy(self.rdm_u)
-                err = np.copy(self.rdm_u_err)
-            else:
-                arr = np.copy(self.rdm_d)
-                err = np.copy(self.rdm_d_err)
-
-            print("Writing file: ", fa)
-            print("Writing file: ", fe)
-            for i in range(self.rdm_u.shape[0]):
-                txta = ""
-                txte = ""
-                for j in range(self.rdm_u.shape[1]):
-                    txta += f"{arr[i,j]:12.8e} "
-                    txte += f"{err[i,j]:12.8e} "
-                fa.write(txta + "\n")
-                fe.write(txte + "\n")
-    # End function
-# End class
-
+    # Symmetrize each block first to retain the covariance of M_ij and M_ji.
+    blocks = 0.5 * (blocks + blocks.swapaxes(1, 2))
+    # The standard error assumes statistically independent QMC blocks.
+    return blocks.mean(axis=0), blocks.std(axis=0, ddof=1) / np.sqrt(len(blocks))
 
 
 if __name__ == "__main__":
-
-    parser = ArgumentParser(description="Export real, dense up/down 1RDM channels")
+    parser = ArgumentParser(description=__doc__)
     parser.add_argument("path", help="QMCPACK stat.h5 file")
-    parser.add_argument("--name", help="Estimator instance name")
+    parser.add_argument("--name", default="DensityMatrices", help="1RDM estimator name")
     args = parser.parse_args()
-    rdms = OneReducedDensityMatrix()
-    rdms.read_qmcpack_stath5(args.path, args.name)
-    if rdms.is_valid:
-        rdms.write("up")
-        rdms.write("down")
-    else:
-        print("It failed!")
-        sys.exit()
 
-    print("Done.")
+    # The iron input lists spin-up electrons first and spin-down electrons second.
+    with h5py.File(args.path, "r") as stat:
+        rdm = stat[args.name]
+        up = matrix_stats(rdm["species/0/value"][()])
+        down = matrix_stats(rdm["species/1/value"][()])
+
+    for spin, (mean, error) in (("up", up), ("down", down)):
+        print(f"{spin} 1RDM trace = {np.trace(mean):.8f}")
+        np.savetxt(f"1rdm_{spin}.dat", mean, fmt="%.8e")
+        np.savetxt(f"1rdm_{spin}_err.dat", error, fmt="%.8e")
