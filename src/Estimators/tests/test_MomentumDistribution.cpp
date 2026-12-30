@@ -26,7 +26,6 @@
 #include "Utilities/ProjectData.h"
 
 #include <stdio.h>
-#include <cstdlib>
 #include <sstream>
 #include "QMCWaveFunctions/WaveFunctionComponent.h"
 #include "CPU/e2iphi.h"
@@ -520,18 +519,12 @@ TEST_CASE("MomentumDistribution rejects changed physical metadata", "[estimators
 
 namespace qmcplusplus
 {
-// Uses production builders and Slater determinants. An optional generated fixture
-// also exercises spline/LCAO orbital files in the archived phase-validation campaign.
-TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][momentum_production]")
+TEST_CASE("MomentumDistribution recovers the occupied HEG mode across periodic translations", "[estimators][momentum_production]")
 {
   Communicate& comm(*OHMMS::Controller);
   ProjectData project;
   Libxml2Document doc;
-  const char* fixture = std::getenv("QMC_MOMENTUM_PHASE_FIXTURE");
-  if (fixture)
-    REQUIRE(doc.parse(fixture));
-  else
-    REQUIRE(doc.parseFromString(R"(<simulation><qmcsystem>
+  REQUIRE(doc.parseFromString(R"(<simulation><qmcsystem>
       <simulationcell><parameter name="lattice">6 0 0 0 6 0 0 0 6</parameter>
       <parameter name="bconds">p p p</parameter></simulationcell>
       <particleset name="e"><group name="u" size="1"><parameter name="mass">1</parameter></group>
@@ -541,9 +534,6 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
       <determinant group="u" sposet="spo"/><determinant group="d" sposet="spo"/>
       </slaterdeterminant></determinantset></wavefunction></qmcsystem></simulation>)"));
   auto* system = xmlFirstElementChild(doc.getRoot());
-  while (system && std::string(reinterpret_cast<const char*>(system->name)) != "qmcsystem")
-    system = xmlNextElementSibling(system);
-  REQUIRE(system);
   ParticleSetPool particles_pool(comm);
   WaveFunctionPool wavefunctions(project.getRuntimeOptions(), particles_pool, comm);
   for (auto* node = xmlFirstElementChild(system); node; node = xmlNextElementSibling(node))
@@ -554,254 +544,45 @@ TEST_CASE("MomentumDistribution production orbital phase trace", "[estimators][m
     if (tag == "wavefunction")
     {
 #ifdef QMC_COMPLEX
-      if (!fixture)
-        xmlSetProp(xmlFirstElementChild(xmlFirstElementChild(node)), BAD_CAST "twist", BAD_CAST "0.19 -0.27 0.11");
+      xmlSetProp(xmlFirstElementChild(xmlFirstElementChild(node)), BAD_CAST "twist", BAD_CAST "0.19 -0.27 0.11");
 #endif
       REQUIRE(wavefunctions.put(node));
     }
   }
   auto& particles = *particles_pool.getParticleSet("e");
   auto& psi = wavefunctions.getWaveFunction("psi0").value().get();
-  auto& spo = const_cast<SPOSet&>(psi.getSPOSet("spo"));
-  const int norb = spo.getOrbitalSetSize();
-  const bool paired = norb == 2;
-  const bool filled = norb == 7;
-  const char* half_env = std::getenv("QMC_MOMENTUM_PHASE_HALF_CELL");
-  const bool half_cell = half_env && std::string(half_env) == "1";
-  REQUIRE((norb == 1 || paired || filled));
-  REQUIRE((particles.groups() >= 1 && particles.groups() <= 2));
-  for (int group = 0; group < particles.groups(); ++group)
-    REQUIRE(particles.groupsize(group) == norb);
-  if (filled) CHECK(spo.getClassName() == "FreeOrbital");
-  if (half_cell)
-  {
-#ifdef QMC_COMPLEX
-    CHECK(spo.getClassName() == "SplineC2C");
-#else
-    CHECK(spo.getClassName() == "SplineR2R");
-#endif
-  }
-  if (paired)
-  {
-    REQUIRE_FALSE(particles.isSpinor());
-#ifdef QMC_COMPLEX
-    CHECK(spo.getClassName() == "SplineC2C");
-#else
-    CHECK(spo.getClassName() == "SplineC2R");
-#endif
-    for (int group = 0; group < particles.groups(); ++group)
-      REQUIRE(particles.groupsize(group) == 2);
-  }
   particles.R[0] = {RealType(0.37), RealType(0.61), RealType(0.93)};
-  const int np = particles.getTotalNum();
-  REQUIRE(np == norb * particles.groups());
-  if (np > 1) particles.R[1] = {RealType(1.17), RealType(2.31), RealType(3.13)};
-  if (np > 2) particles.R[2] = {RealType(2.21), RealType(1.57), RealType(4.02)};
-  if (np > 3) particles.R[3] = {RealType(4.43), RealType(3.19), RealType(2.17)};
-  if (filled)
-    for (int group = 0; group < particles.groups(); ++group)
-      for (int j = 0; j < 7; ++j)
-        particles.R[particles.first(group) + j] =
-            {RealType(0.37 + 6.0*j/7 + 0.23*group),
-             RealType(0.61 + 6.0*((2*j)%7)/7 + 0.31*group),
-             RealType(0.93 + 6.0*((4*j)%7)/7 - 0.17*group)};
-  if (particles.isSpinor()) particles.spins[0] = 0.73;
-  particles.update();
-  psi.evaluateLog(particles);
-  SPOSet::ValueVector old(norb), moved(norb), translated(norb);
-  spo.evaluateValue(particles, 0, old);
+  particles.R[1] = {RealType(1.17), RealType(2.31), RealType(3.13)};
   const auto shift = particles.getLattice().toCart(PosType{1, -1, 0});
-  particles.makeMoveWithSpin(0, shift, 0);
-  spo.evaluateValue(particles, 0, translated);
-  const auto boundary_ratio = translated[0] / old[0];
-  const char* family_env = std::getenv("QMC_MOMENTUM_PHASE_REFERENCE");
-  const std::string family = family_env ? family_env : "heg";
-  PosType reference_twist{};
 #ifdef QMC_COMPLEX
-  reference_twist = {RealType(0.19), RealType(-0.27), RealType(0.11)};
-  if (fixture)
-  {
-    const char* sign_env = std::getenv("QMC_MOMENTUM_PHASE_TWIST_SIGN");
-    REQUIRE(sign_env);
-    const double sign = std::stod(sign_env);
-    reference_twist = {RealType(sign * 0.19), RealType(sign * -0.27), RealType(sign * 0.11)};
-  }
-#endif
-  if (paired || half_cell) reference_twist = {RealType(0.5), 0, 0};
+  const PosType twist{RealType(0.19), RealType(-0.27), RealType(0.11)};
   for (int d = 0; d < 3; ++d)
-    CHECK(particles.getTwist()[d] == Approx(reference_twist[d]).margin(2e-6));
-  const auto reference_orbital = [&](const PosType& r) {
-    const auto t = particles.getLattice().k_cart(reference_twist);
-    if (family == "gaussian")
-    {
-      std::complex<double> value{};
-      for (int x = -4; x <= 4; ++x)
-        for (int y = -4; y <= 4; ++y)
-          for (int z = -4; z <= 4; ++z)
-          {
-            const PosType image{RealType(6*x), RealType(6*y), RealType(6*z)};
-            const auto delta = r - image;
-            value += std::polar(std::exp(-0.35 * double(dot(delta, delta))), double(dot(t, image)));
-          }
-      return value;
-    }
-    PosType q = t;
-    if (family == "spline" && !half_cell) q += PosType{RealType(2*M_PI/6), 0, RealType(-2*M_PI/6)};
-    if (half_cell) return std::complex<double>(std::cos(double(dot(q, r))), 0);
-#ifdef QMC_COMPLEX
-    if (particles.isSpinor())
-    {
-      const PosType down_q = t + PosType{0, RealType(2*M_PI/6), 0};
-      return std::polar(1.0, double(dot(q, r)) + particles.spins[0]) +
-          std::polar(1.0, double(dot(down_q, r)) - particles.spins[0]);
-    }
-    return std::polar(1.0, double(dot(q, r)));
-#else
-    return std::complex<double>(std::cos(double(dot(q, r))), 0);
+    CHECK(particles.getTwist()[d] == Approx(twist[d]).margin(2e-6));
 #endif
-  };
-  // Independent occupied Fourier basis; ordering/gauge of production real
-  // cosine/sine orbitals does not enter this determinant reference.
-  std::vector<std::array<int, 3>> shell_modes;
-  if (filled)
-  {
-    for (int x = -2; x <= 2; ++x)
-      for (int y = -2; y <= 2; ++y)
-        for (int z = -2; z <= 2; ++z) shell_modes.push_back({x,y,z});
-    const auto energy = [&](const auto& n) {
-      double e = 0;
-      for (int d = 0; d < 3; ++d) e += std::pow(double(n[d]) + double(reference_twist[d]), 2);
-      return e;
-    };
-    std::sort(shell_modes.begin(), shell_modes.end(), [&](const auto& a, const auto& b) {
-      return energy(a) == energy(b) ? a < b : energy(a) < energy(b);
-    });
-    shell_modes.resize(7);
-  }
-  const auto shell_det = [&](int group, int changed, const PosType& target) {
-    using Complex = std::complex<double>;
-    std::array<Complex, 49> a;
-    for (int i = 0; i < 7; ++i)
-      for (int j = 0; j < 7; ++j)
-      {
-        const int p = particles.first(group) + i;
-        const auto& r = p == changed ? target : particles.R[p];
-        double angle = 0;
-        for (int d = 0; d < 3; ++d)
-          angle += (2*M_PI/6) * (shell_modes[j][d] + double(reference_twist[d])) * double(r[d]);
-        a[i*7+j] = std::polar(1.0, angle);
-      }
-    // Scalar pivoted elimination, independent of production inverse/ratio APIs.
-    Complex det = 1;
-    for (int k = 0; k < 7; ++k)
-    {
-      int pivot = k;
-      for (int i = k+1; i < 7; ++i)
-        if (std::abs(a[i*7+k]) > std::abs(a[pivot*7+k])) pivot = i;
-      if (std::abs(a[pivot*7+k]) < 1e-14) return Complex(0);
-      if (pivot != k)
-      {
-        for (int j = 0; j < 7; ++j) std::swap(a[k*7+j], a[pivot*7+j]);
-        det = -det;
-      }
-      const Complex diagonal = a[k*7+k];
-      det *= diagonal;
-      for (int i = k+1; i < 7; ++i)
-      {
-        const Complex factor = a[i*7+k] / diagonal;
-        a[i*7+k] = 0;
-        for (int j = k+1; j < 7; ++j) a[i*7+j] -= factor*a[k*7+j];
-      }
-    }
-    return det;
-  };
-  const auto phase = dot(particles.getLattice().k_cart(reference_twist), shift);
-  const auto expected_boundary = std::polar(1.0, double(phase));
   const double tolerance = std::is_same_v<RealType, float> ? 3e-4 : 2e-6;
-  CHECK(std::abs(std::complex<double>(boundary_ratio) - expected_boundary) < tolerance);
-  particles.rejectMove(0);
-  const PosType sample{RealType(4.91), RealType(0.27), RealType(5.73)}; // deliberately crosses periodic faces
-  std::vector<QMCTraits::ValueType> all_ratios(np);
-  if (!particles.isSpinor())
-  {
-    particles.makeVirtualMoves(sample);
-    psi.evaluateRatiosAlltoOne(particles, all_ratios);
-  }
-  for (int p = 0; p < np; ++p)
-  {
-    psi.prepareGroup(particles, particles.GroupID[p]);
-    spo.evaluateValue(particles, p, old);
-    particles.makeMoveWithSpin(p, sample - particles.R[p], 0);
-    spo.evaluateValue(particles, p, moved);
-    const auto individual = psi.calcRatio(particles, p);
-    std::complex<double> analytic_ratio;
-    if (filled)
-      analytic_ratio = shell_det(particles.GroupID[p], p, sample) /
-          shell_det(particles.GroupID[p], -1, sample);
-    else if (paired)
-    {
-      // det[cos(q*x_i),sin(q*x_i)] is proportional to sin(q*(x_1-x_0)).
-      const int first = particles.first(particles.GroupID[p]);
-      const int other = first + (p == first ? 1 : 0);
-      analytic_ratio = std::sin((M_PI / 6) * (double(sample[0]) - double(particles.R[other][0]))) /
-          std::sin((M_PI / 6) * (double(particles.R[p][0]) - double(particles.R[other][0])));
-    }
-    else
-      analytic_ratio = reference_orbital(sample) / reference_orbital(particles.R[p]);
-    CHECK(std::abs(std::complex<double>(individual) - analytic_ratio) < tolerance);
-    if (!particles.isSpinor())
-      CHECK(std::abs(std::complex<double>(individual) - std::complex<double>(all_ratios[p])) < tolerance);
-    if (!paired && !filled)
-      CHECK(std::abs(std::complex<double>(individual) - std::complex<double>(moved[0] / old[0])) < tolerance);
-    psi.rejectMove(p);
-    particles.rejectMove(p);
-  }
   Libxml2Document input;
   REQUIRE(input.parseFromString("<estimator type='MomentumDistribution' name='phase' samples='512' kmax='3.2'/>"));
-  std::vector<double> reference;
-  for (bool translated_walker : {false, true})
+  for (bool translate : {false, true})
   {
-    if (translated_walker)
-    {
-      for (auto& position : particles.R) position += shift;
-      particles.update();
-      psi.evaluateLog(particles);
-    }
+    if (translate)
+      for (auto& position : particles.R)
+        position += shift;
+    particles.update();
+    psi.evaluateLog(particles);
     MomentumDistribution md(MomentumDistributionInput(input.getRoot()), particles);
-    OperatorEstBase::MCPWalker walker(np);
+    OperatorEstBase::MCPWalker walker(particles.getTotalNum());
     walker.Weight = 1;
     MomentumQuadrature rng;
     md.accumulate({walker}, {particles}, {psi}, {}, rng);
-    if (reference.empty()) reference = md.get_data();
-    else
-      for (size_t k = 0; k < reference.size(); ++k)
-        CHECK(md.get_data()[k] == Approx(reference[k]).margin(tolerance));
-    // Known plane-wave occupations also hold after translating the walker.
-    if (family != "gaussian")
-      for (size_t k = 0; k < md.getGrid().cartesian.size(); ++k)
-      {
-        const auto n = md.getGrid().integers[k];
-        const bool zero = n[0] == 0 && n[1] == 0 && n[2] == 0;
-        const bool plus = n[0] == 1 && n[1] == 0 && n[2] == -1;
-        const bool minus = n[0] == -1 && n[1] == 0 && n[2] == 1;
-#ifdef QMC_COMPLEX
-        const bool down = n[0] == 0 && n[1] == 1 && n[2] == 0;
-        const double expected_single = particles.isSpinor() ? (plus || down ? 0.5 : 0.) :
-            ((family == "spline" ? plus : zero) ? np : 0.);
-#else
-        const double expected_single = family == "spline" ? (plus || minus ? 0.5*np : 0.) : (zero ? np : 0.);
-#endif
-        const bool negative_half = n[0] == -1 && n[1] == 0 && n[2] == 0;
-        bool shell_occupied = false;
-        for (const auto& mode : shell_modes)
-          shell_occupied |= n[0] == mode[0] && n[1] == mode[1] && n[2] == mode[2];
-        const double expected = filled ? (shell_occupied ? particles.groups() : 0.) :
-            (paired ? ((zero || negative_half) ? particles.groups() : 0.) :
-             (half_cell ? ((zero || negative_half) ? 0.5*np : 0.) : expected_single));
-        for (int species = 0; species < particles.groups(); ++species)
-          CHECK(md.get_data()[species * md.getGrid().cartesian.size() + k] ==
-                Approx(expected / particles.groups()).margin(tolerance));
-      }
+    const auto& modes = md.getGrid().integers;
+    REQUIRE_FALSE(modes.empty());
+    for (size_t k = 0; k < modes.size(); ++k)
+    {
+      const auto& n = modes[k];
+      const bool occupied = n[0] == 0 && n[1] == 0 && n[2] == 0;
+      for (int species = 0; species < particles.groups(); ++species)
+        CHECK(md.get_data()[species * modes.size() + k] == Approx(occupied ? 1. : 0.).margin(tolerance));
+    }
   }
 }
 

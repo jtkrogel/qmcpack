@@ -725,12 +725,7 @@ TEST_CASE("Native diamond source norm records match stored spline mass", "[estim
 #endif
     REQUIRE(spline);
     const auto recorded = orbital_source::deriveNativeNormalization(*spline, lattice);
-    if (const auto info = spline->getOrbitalProvenance())
-      for (const auto& source : info->sources)
-        if (!source.conjugated && source.norm_per_volume)
-          std::cout << "NATIVE_SOURCE_MOMENT," << entry.first << ",band," << source.band << ",A,"
-                    << *source.norm_per_volume << ",B," << source.square_per_volume.value_or(std::complex<double>{})
-                    << std::endl;
+    CAPTURE(entry.first);
     const auto& tables = spline->getCoefficientTable();
     REQUIRE(tables.getNumBlocks() == 1);
     const auto& table = tables.getBlock(0);
@@ -747,8 +742,6 @@ TEST_CASE("Native diamond source norm records match stored spline mass", "[estim
     {
       CAPTURE(orbital);
       REQUIRE(recorded[orbital].squared_norm.has_value());
-      std::cout << "NATIVE_NORM," << entry.first << "," << orbital << ",recorded," << *recorded[orbital].squared_norm
-                << ",coefficient_mass," << actual[orbital] << ",cell_volume," << lattice.Volume << std::endl;
       CHECK(*recorded[orbital].squared_norm == Approx(actual[orbital]).epsilon(2e-9));
     }
   }
