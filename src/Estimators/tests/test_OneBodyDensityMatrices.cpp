@@ -706,49 +706,51 @@ namespace qmcplusplus
 TEST_CASE("Native diamond source norm records match stored spline mass", "[estimators][obdm_native_source_norm]")
 {
   ProjectData project;
-  auto& world=*OHMMS::Controller;
-  auto particles=MinimalParticlePool::make_diamondC_1x1x1(world);
-  auto wavefunctions=MinimalWaveFunctionPool::make_diamondC_1x1x1(project.getRuntimeOptions(),world,particles);
-  const auto& lattice=particles.getParticleSet("e")->getLattice();
+  auto& world         = *OHMMS::Controller;
+  auto particles      = MinimalParticlePool::make_diamondC_1x1x1(world);
+  auto wavefunctions  = MinimalWaveFunctionPool::make_diamondC_1x1x1(project.getRuntimeOptions(), world, particles);
+  const auto& lattice = particles.getParticleSet("e")->getLattice();
   TrialWaveFunction& psi(wavefunctions.getWaveFunction().value());
-  for(const auto& entry:psi.getSPOMap())
+  for (const auto& entry : psi.getSPOMap())
   {
-    CAPTURE(entry.first,entry.second->getClassName());
+    CAPTURE(entry.first, entry.second->getClassName());
     // The diamond fixture requests double storage, which mixed-precision builds override.
     using Storage = QMCTraits::RealType;
 #ifdef QMC_COMPLEX
-    const auto* spline = dynamic_cast<const SplineC2C<Storage>*>(entry.second.get());
+    const auto* spline       = dynamic_cast<const SplineC2C<Storage>*>(entry.second.get());
     constexpr int components = 2;
 #else
-    const auto* spline = dynamic_cast<const SplineR2R<Storage>*>(entry.second.get());
+    const auto* spline       = dynamic_cast<const SplineR2R<Storage>*>(entry.second.get());
     constexpr int components = 1;
 #endif
     REQUIRE(spline);
-    const auto recorded=orbital_source::deriveNativeNormalization(*spline,lattice);
+    const auto recorded = orbital_source::deriveNativeNormalization(*spline, lattice);
     if (const auto info = spline->getOrbitalProvenance())
       for (const auto& source : info->sources)
         if (!source.conjugated && source.norm_per_volume)
-          std::cout << "NATIVE_SOURCE_MOMENT," << entry.first << ",band," << source.band
-                    << ",A," << *source.norm_per_volume << ",B,"
-                    << source.square_per_volume.value_or(std::complex<double>{}) << std::endl;
-    const auto& tables=spline->getCoefficientTable();
-    REQUIRE(tables.getNumBlocks()==1);
-    const auto& table=tables.getBlock(0);
-    const auto& half=spline->getHalfG();
-    const std::array<bool,3> anti{components==1 && half[0]!=0,components==1 && half[1]!=0,components==1 && half[2]!=0};
-    const auto actual=orbital_source::cubicSplineSquaredNorms(table.coefs,
-        {table.x_grid.num,table.y_grid.num,table.z_grid.num},
-        {std::size_t(table.x_stride),std::size_t(table.y_stride),std::size_t(table.z_stride)},
-        spline->getOrbitalSetSize(),components,anti,lattice.Volume);
-    REQUIRE(recorded.size()==actual.size());
-    for(std::size_t orbital=0;orbital<actual.size();++orbital)
+          std::cout << "NATIVE_SOURCE_MOMENT," << entry.first << ",band," << source.band << ",A,"
+                    << *source.norm_per_volume << ",B," << source.square_per_volume.value_or(std::complex<double>{})
+                    << std::endl;
+    const auto& tables = spline->getCoefficientTable();
+    REQUIRE(tables.getNumBlocks() == 1);
+    const auto& table = tables.getBlock(0);
+    const auto& half  = spline->getHalfG();
+    const std::array<bool, 3> anti{components == 1 && half[0] != 0, components == 1 && half[1] != 0,
+                                   components == 1 && half[2] != 0};
+    const auto actual =
+        orbital_source::cubicSplineSquaredNorms(table.coefs, {table.x_grid.num, table.y_grid.num, table.z_grid.num},
+                                                {std::size_t(table.x_stride), std::size_t(table.y_stride),
+                                                 std::size_t(table.z_stride)},
+                                                spline->getOrbitalSetSize(), components, anti, lattice.Volume);
+    REQUIRE(recorded.size() == actual.size());
+    for (std::size_t orbital = 0; orbital < actual.size(); ++orbital)
     {
       CAPTURE(orbital);
       REQUIRE(recorded[orbital].squared_norm.has_value());
-      std::cout<<"NATIVE_NORM,"<<entry.first<<","<<orbital<<",recorded,"<<*recorded[orbital].squared_norm
-               <<",coefficient_mass,"<<actual[orbital]<<",cell_volume,"<<lattice.Volume<<std::endl;
-      CHECK(*recorded[orbital].squared_norm==Approx(actual[orbital]).epsilon(2e-9));
+      std::cout << "NATIVE_NORM," << entry.first << "," << orbital << ",recorded," << *recorded[orbital].squared_norm
+                << ",coefficient_mass," << actual[orbital] << ",cell_volume," << lattice.Volume << std::endl;
+      CHECK(*recorded[orbital].squared_norm == Approx(actual[orbital]).epsilon(2e-9));
     }
   }
 }
-}
+} // namespace qmcplusplus

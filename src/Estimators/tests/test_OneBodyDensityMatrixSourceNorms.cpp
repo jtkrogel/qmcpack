@@ -54,8 +54,8 @@ TEMPLATE_TEST_CASE("1RDM coefficient norms match independently evaluated cubic s
       const std::array<std::size_t, 3> strides{std::size_t(table->x_stride), std::size_t(table->y_stride),
                                                std::size_t(table->z_stride)};
       constexpr double volume = 33.7;
-      const auto real         = orbital_source::cubicSplineSquaredNorms(table->coefs, mesh, strides, 4, 1, anti, volume);
-      const auto complex      = orbital_source::cubicSplineSquaredNorms(table->coefs, mesh, strides, 2, 2, anti, volume);
+      const auto real    = orbital_source::cubicSplineSquaredNorms(table->coefs, mesh, strides, 4, 1, anti, volume);
+      const auto complex = orbital_source::cubicSplineSquaredNorms(table->coefs, mesh, strides, 2, 2, anti, volume);
       constexpr double nodes[]{-.9602898564975363, -.7966664774136267, -.5255324099163290, -.1834346424956498,
                                .1834346424956498,  .5255324099163290,  .7966664774136267,  .9602898564975363};
       constexpr double weights[]{.1012285362903763, .2223810344533745, .3137066458778873, .3626837833783620,
@@ -92,14 +92,15 @@ TEST_CASE("1RDM coefficient mass weights preserve a constant and reject invalid 
   std::vector<double> coefficients(4 * 4 * 4, 2.5);
   const std::array<int, 3> mesh{1, 1, 1};
   const std::array<std::size_t, 3> strides{16, 4, 1};
-  auto norms = orbital_source::cubicSplineSquaredNorms(coefficients.data(), mesh, strides, 1, 1, {false, false, false}, 8);
+  auto norms =
+      orbital_source::cubicSplineSquaredNorms(coefficients.data(), mesh, strides, 1, 1, {false, false, false}, 8);
   CHECK(norms[0] == Catch::Approx(50));
-  CHECK_THROWS_AS(orbital_source::cubicSplineSquaredNorms(coefficients.data(), mesh, strides, 2, 1, {false, false, false},
-                                                       8),
+  CHECK_THROWS_AS(orbital_source::cubicSplineSquaredNorms(coefficients.data(), mesh, strides, 2, 1,
+                                                          {false, false, false}, 8),
                   std::invalid_argument);
   coefficients[0] = std::numeric_limits<double>::quiet_NaN();
-  CHECK_THROWS_AS(orbital_source::cubicSplineSquaredNorms(coefficients.data(), mesh, strides, 1, 1, {false, false, false},
-                                                       8),
+  CHECK_THROWS_AS(orbital_source::cubicSplineSquaredNorms(coefficients.data(), mesh, strides, 1, 1,
+                                                          {false, false, false}, 8),
                   std::invalid_argument);
 }
 } // namespace qmcplusplus
@@ -308,16 +309,17 @@ TEST_CASE("1RDM source conjugation retains tiny independent components", "[estim
   const std::vector<std::array<int, 3>> half_vectors{{0, 0, 0}, {-1, 0, 0}};
   for (const auto& coefficients : {std::vector<Complex>{{1, 0}, {1, 0}}, std::vector<Complex>{{0, .7}, {0, -.7}}})
     CHECK(orbital_source::sourceIsRealUpToPhase(half_vectors, coefficients, mesh, Position{.5, 0, 0}));
-  CHECK_FALSE(
-      orbital_source::sourceIsRealUpToPhase(half_vectors, std::vector<Complex>{{1, 0}, {0, 1}}, mesh, Position{0, 0, 0}));
+  CHECK_FALSE(orbital_source::sourceIsRealUpToPhase(half_vectors, std::vector<Complex>{{1, 0}, {0, 1}}, mesh,
+                                                    Position{0, 0, 0}));
   CHECK_FALSE(orbital_source::sourceIsRealUpToPhase(half_vectors, std::vector<Complex>{{1, 0}, {1, 0}}, mesh,
-                                                 Position{.25, 0, 0}));
+                                                    Position{.25, 0, 0}));
   // Follow native even-mesh Nyquist filtering and conjugation exactly.
   CHECK(orbital_source::sourceIsRealUpToPhase(std::vector<std::array<int, 3>>{{0, 0, 0}, {4, 0, 0}},
-                                           std::vector<Complex>{{1, 0}, {0, 3}}, mesh, Position{0, 0, 0}));
-  CHECK(orbital_source::sourceIsRealUpToPhase(std::vector<std::array<int, 3>>{{-4, 0, 0}}, std::vector<Complex>{{.3, .2}},
-                                           mesh, Position{0, 0, 0}));
-  CHECK_THROWS_AS(orbital_source::sourceIsRealUpToPhase(vectors, std::vector<Complex>(3, {0, 0}), mesh, Position{0, 0, 0}),
+                                              std::vector<Complex>{{1, 0}, {0, 3}}, mesh, Position{0, 0, 0}));
+  CHECK(orbital_source::sourceIsRealUpToPhase(std::vector<std::array<int, 3>>{{-4, 0, 0}},
+                                              std::vector<Complex>{{.3, .2}}, mesh, Position{0, 0, 0}));
+  CHECK_THROWS_AS(orbital_source::sourceIsRealUpToPhase(vectors, std::vector<Complex>(3, {0, 0}), mesh,
+                                                        Position{0, 0, 0}),
                   std::invalid_argument);
 }
 

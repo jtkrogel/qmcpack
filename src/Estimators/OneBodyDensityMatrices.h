@@ -39,14 +39,14 @@ class OneBodyDensityMatrices : public OperatorEstBase
 {
 public:
   using Value              = QMCTraits::ValueType;
-  using FullPrecValue = QMCTraits::FullPrecValueType;
+  using FullPrecValue      = QMCTraits::FullPrecValueType;
   using MeasurementComplex = std::complex<QMCTraits::FullPrecRealType>;
   using Real               = QMCTraits::FullPrecRealType;
   using FullPrecReal       = Real;
   using Position           = TinyVector<Real, OHMMS_DIM>;
   using Grad               = QMCTraits::GradType;
   using Evaluator          = OneBodyDensityMatricesInput::Evaluator;
-  using Integrator = OneBodyDensityMatricesInput::Integrator;
+  using Integrator         = OneBodyDensityMatricesInput::Integrator;
   using SPOMap             = SPOSet::SPOMap;
   enum class Sampling
   {
