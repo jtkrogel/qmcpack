@@ -2610,8 +2610,8 @@ TEST_CASE("1RDM periodic Gaussian source normalization matches native functions"
       for (int y = 0; y < grid; ++y)
         for (int z = 0; z < grid; ++z)
         {
-          electrons.R[0] = {lattice.R(0, 0) * (x + .37) / grid, lattice.R(1, 1) * (y + .29) / grid,
-                            lattice.R(2, 2) * (z + .43) / grid};
+          electrons.R[0] = {Real(lattice.R(0, 0) * (x + .37) / grid), Real(lattice.R(1, 1) * (y + .29) / grid),
+                            Real(lattice.R(2, 2) * (z + .43) / grid)};
           electrons.update();
           measured->evaluateValue(electrons, 0, values);
           for (int o = 0; o < 2; ++o)

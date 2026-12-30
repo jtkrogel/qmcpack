@@ -306,7 +306,7 @@ TEST_CASE("PairCorrelation appends radial blocks to HDF", "[estimators][pair_con
   FakeRandom<QMCTraits::FullPrecRealType> rng;
   for (const double separation : {0.1, 0.8})
   {
-    electrons.R[1] = {separation, 0, 0};
+    electrons.R[1] = {QMCTraits::RealType(separation), 0, 0};
     electrons.update();
     estimator.accumulate({walker}, {electrons}, {}, {}, rng);
     estimator.normalize(1.0 / estimator.get_walkers_weight());
