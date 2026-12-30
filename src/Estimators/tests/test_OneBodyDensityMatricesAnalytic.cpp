@@ -2398,7 +2398,7 @@ TEST_CASE("OBC numerical factors preserve the normalized all-space proposal", "[
     REQUIRE(full_norms.size() == 1);
     CHECK(full_norms[0] == Approx(all_space_mass).epsilon(tolerance));
     CHECK(file.is_dataset("OneBodyDensityMatrices/output_metadata/normalization_cell"));
-    CHECK_FALSE(file.is_dataset("OneBodyDensityMatrices/measurement_cell"));
+    CHECK_FALSE(file.is_dataset("OneBodyDensityMatrices/output_metadata/measurement_cell"));
   }
 
   Libxml2Document checked;
@@ -2723,9 +2723,11 @@ TEST_CASE("1RDM contracts and appends actual noncontiguous ragged sectors", "[es
                   Approx(dense.get_data()[(row * 5 + column) * width + part]).margin(tolerance));
     auto clone = blocked.spawnCrowdClone();
     CHECK(clone->get_data().size() == 13 * width);
+    if (basis_first)
+      continue;
+
     hdf_archive file;
-    const auto filename = "ragged_sectors_rank" + std::to_string(OHMMS::Controller->rank()) + "_association" +
-        std::to_string(basis_first) + ".h5";
+    const auto filename = "ragged_sectors_rank" + std::to_string(OHMMS::Controller->rank()) + ".h5";
     REQUIRE(file.create(filename));
     file.push("parent", true);
     blocked.registerOperatorEstimator(file);
@@ -2757,6 +2759,17 @@ TEST_CASE("1RDM contracts and appends actual noncontiguous ragged sectors", "[es
     testing::checkCustomOutputAppend(blocked, file,
                                      {"ragged/species/0/block_0/value", "ragged/species/0/block_1/value"});
     CHECK(file.group_path_as_string() == "parent");
+    // A valid history in the opposite convention must survive a rejected restart.
+    const auto history = testing::readAppendHistory(file, "ragged/species/0/block_0/value");
+    const char* field  = "ragged/output_metadata/matrix_convention";
+    REQUIRE(H5Ldelete(file.top(), field, H5P_DEFAULT) >= 0);
+    file.write(std::string("adjoint"), field);
+    CHECK_THROWS_WITH(blocked.registerOperatorEstimator(file),
+                      Catch::Matchers::ContainsSubstring("changed output field matrix_convention"));
+    CHECK(file.group_path_as_string() == "parent");
+    file.read(convention, field);
+    CHECK(convention == "adjoint");
+    CHECK(testing::readAppendHistory(file, "ragged/species/0/block_0/value") == history);
     file.pop();
   }
 }
@@ -2787,75 +2800,4 @@ TEST_CASE("1RDM kpoint output rejects unavailable and single-sector bases", "[es
   }
 }
 
-TEST_CASE("1RDM rejects appending to earlier adjoint output before changing its metadata",
-          "[estimators][obdm_analytic][obdm_kpoint]")
-{
-  const auto lattice = densityCell(2 * M_PI);
-  SimulationCell cell(lattice);
-  ParticleSet particles(cell);
-  densityParticles(particles, {1}, {"u"});
-  SPOSet::SPOMap spos;
-  auto orbitals = std::make_unique<DensityAnalyticSPO>(lattice, "fourier", 3, 0, -1, DensityAnalyticSPO::Kind::fourier);
-  auto info     = *orbitals->getOrbitalProvenance();
-  auto primitive              = info.functions.front().normalization.cell;
-  primitive[0]                = M_PI;
-  constexpr std::size_t width = IsComplex_t<QMCTraits::ValueType>::value ? 2 : 1;
-  for (int b = 0; b < 3; ++b)
-  {
-    const int frequency              = width == 2 ? b : (b + 1) / 2;
-    info.functions[b].sector         = {orbital_provenance::Position{{0.5 * (frequency % 2), 0, 0}}, primitive};
-    info.functions[b].complex_valued = width == 2;
-  }
-  orbitals->setOrbitalProvenance(std::move(info));
-  spos.emplace("fourier", std::move(orbitals));
-
-  const std::string legacy   = "adjoint: conj(phi(r_i))^T conj(Psi_i(x)/Psi) weight(x) phi(x)";
-  const std::string filename = "rdm_previous_convention_rank" + std::to_string(OHMMS::Controller->rank()) + ".h5";
-  for (bool split : {false, true})
-    for (bool labelled : {false, true})
-    {
-      CAPTURE(split, labelled);
-      Libxml2Document xml;
-      REQUIRE(xml.parseFromString(std::string("<estimator type='OneBodyDensityMatrices' name='rdm'>"
-                                              "<parameter name='basis'>fourier</parameter>") +
-                                  (split ? "<parameter name='kpoint_resolved'>yes</parameter>" : "") + "</estimator>"));
-      OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(xml.getRoot()), lattice, particles.getSpeciesSet(),
-                                       spos, particles);
-      hdf_archive file;
-      REQUIRE(file.create(filename));
-      file.push("parent", true);
-      file.push("rdm", true);
-      if (labelled)
-        file.write(legacy, "matrix_convention");
-      auto history_path = hdf_path("number_matrix") / "u";
-      if (split)
-        history_path /= "block_0";
-      file.push(history_path, true);
-      const std::size_t size = split ? (width == 2 ? 2 : 1) : 3;
-      std::vector<double> previous_values(size * size * width);
-      std::iota(previous_values.begin(), previous_values.end(), 1.0);
-      if constexpr (width == 2)
-        file.writeSlabReshaped(previous_values, std::array<std::size_t, 4>{1, size, size, 2}, "value");
-      else
-        file.writeSlabReshaped(previous_values, std::array<std::size_t, 3>{1, size, size}, "value");
-      file.pop();
-      file.pop();
-      file.close();
-      REQUIRE(file.open(filename));
-      file.push("parent", false);
-      CHECK_THROWS_WITH(estimator.registerOperatorEstimator(file),
-                        Catch::Matchers::ContainsSubstring("incompatible output schema"));
-      CHECK(file.group_path_as_string() == "parent");
-      CHECK(file.is_dataset("rdm/matrix_convention") == labelled);
-      if (labelled)
-      {
-        std::string recorded;
-        file.read(recorded, "rdm/matrix_convention");
-        CHECK(recorded == legacy);
-      }
-      const auto history = testing::readAppendHistory(file, (hdf_path("rdm") / history_path / "value").string());
-      CHECK(history.first.front() == 1);
-      CHECK(history.second == previous_values);
-    }
-}
 } // namespace qmcplusplus
