@@ -371,6 +371,23 @@ class XsfFile(StandardFile):
     #end def add_to_image
 
 
+    def _set_grid_metadata(self,bconds,centered=False,ghost=False):
+        # XSF does not specify sampling or boundary conditions for a data grid.
+        if bconds is None:
+            for key in ('grid_bconds','grid_centered','grid_ghost'):
+                if key in self:
+                    del self[key]
+            return
+        #end if
+        bconds = tuple(bconds)
+        if len(bconds)!=3 or any(b not in ('o','p') for b in bconds):
+            raise ValueError('Invalid XSF grid boundary conditions')
+        self.grid_bconds   = bconds
+        self.grid_centered = bool(centered)
+        self.grid_ghost    = bool(ghost)
+    #end def _set_grid_metadata
+
+
     # test needed for axsf and bxsf
     def read_text(self,text,order=None):
         if order is not None:
@@ -390,13 +407,20 @@ class XsfFile(StandardFile):
         lines = text.splitlines()
         i=0
         self.filetype = 'xsf'
+        self._set_grid_metadata(None)
+        if 'data' in self:
+            del self.data
         while(i<len(lines)):
             line = lines[i].strip().lower()
-            if line.startswith('# qmcpack_grid_bconds '):
-                bconds = tuple(line.split()[-1])
-                if len(bconds) != 3 or any(b not in 'op' for b in bconds):
-                    raise ValueError('Invalid XSF grid boundary conditions')
-                self.grid_bconds = bconds
+            if line.startswith('# nexus_grid '):
+                fields = dict(field.split('=',1) for field in line.split()[2:])
+                if fields.get('centered') not in ('0','1') or fields.get('ghost') not in ('0','1'):
+                    raise ValueError('Invalid XSF grid sampling metadata')
+                self._set_grid_metadata(fields.get('bconds',''),fields['centered']=='1',fields['ghost']=='1')
+            elif line.startswith('# qmcpack_grid_bconds '):
+                # Older Nexus files tagged only centered grids with ghost planes.
+                self._set_grid_metadata(line.split()[-1],centered=True,ghost=True)
+            #end if
             if len(line)>0 and line[0]!='#':
                 tokens = line.split()
                 keyword = tokens[0]
@@ -629,7 +653,11 @@ class XsfFile(StandardFile):
 
     # test needed for axsf and bxsf
     def write_text(self):
-        c = '# qmcpack_grid_bconds ' + ''.join(self.grid_bconds) + '\n' if 'grid_bconds' in self else ''
+        c = ''
+        if 'grid_bconds' in self:
+            bconds = ''.join(self.grid_bconds)
+            c = f'# nexus_grid bconds={bconds} centered={int(self.grid_centered)} ghost={int(self.grid_ghost)}\n'
+        #end if
         if self.filetype=='xsf':    # only write structure/datagrid if present
             if self.periodicity=='molecule' and 'elem' in self:
                 c += self.write_coord()
@@ -874,6 +902,12 @@ class XsfFile(StandardFile):
 
 
     def add_density(self,cell,density,name='density',corner=None,grid=None,*,centered=False,add_ghost=False,grid_bconds=None):
+        """Supply grid_bconds to record sampling and boundaries in an XSF comment.
+
+        Each axis is periodic ('p') or open ('o'). For node samples, only open
+        axes include the upper endpoint. Ghost planes are extra samples.
+        Omitting grid_bconds preserves the untagged, periodic XSF convention.
+        """
         if corner is None:
             corner = np.zeros((3,),dtype=float)
         #end if
@@ -883,30 +917,35 @@ class XsfFile(StandardFile):
         grid    = np.array(grid,dtype=int)
         corner  = np.array(corner,dtype=float)
         cell    = np.array(cell  ,dtype=float)
-        density = np.array(density,dtype=float)
-        npe.reshape_inplace(density, tuple(grid))
 
+        if grid.shape!=(3,) or np.any(grid<1):
+            raise ValueError('XSF density requires three positive grid dimensions')
         if centered: # shift corner by half a grid cell to center it
             dc = 0.5/grid
             dc = np.dot(dc,cell)
             corner += dc
         #end if
 
-        if grid_bconds is not None:
-            if not centered or not add_ghost or len(grid_bconds) != 3 or any(b not in 'op' for b in grid_bconds):
-                raise ValueError('Explicit XSF grid boundaries require a centered histogram with a ghost plane on each axis')
-            grid_bconds = tuple(grid_bconds)
-            self.grid_bconds = grid_bconds
-        elif 'grid_bconds' in self:
-            del self.grid_bconds
+        self._set_grid_metadata(grid_bconds,centered,add_ghost)
         if add_ghost:
-            # XSF volume files include one extra plane per axis. Periodic
-            # faces wrap, while open faces extend the adjacent voxel.
-            for axis, bcond in enumerate(grid_bconds or 'ppp'):
-                selection = [slice(None)] * 3
-                selection[axis] = slice(0, 1) if bcond == 'p' else slice(-1, None)
-                density = np.concatenate((density, density[tuple(selection)]), axis=axis)
+            # Copy directly into the final grid, converting to float on assignment.
+            density = np.asarray(density).reshape(tuple(grid))
+            padded = np.empty(tuple(grid+1),dtype=float)
+            padded[:-1,:-1,:-1] = density
+
+            # Each plane includes the previous ones, filling edges and the corner.
+            # Periodic axes wrap to the first voxel, open axes repeat the last.
+            bconds = self.grid_bconds if grid_bconds is not None else 'ppp'
+            i,j,k = (0 if bc=='p' else -2 for bc in bconds)
+            padded[-1,:-1,:-1] = padded[i,:-1,:-1]
+            padded[:,-1,:-1]   = padded[:,j,:-1]
+            padded[:,:,-1]     = padded[:,:,k]
+            density = padded
             grid = grid + 1
+        else:
+            density = np.array(density,dtype=float)
+            npe.reshape_inplace(density, tuple(grid))
+        #end if
 
         self.data = obj()
         self.data[3] = obj()
@@ -932,7 +971,7 @@ class XsfFile(StandardFile):
         fac = 1.0/convert(1.0,in_unit,out_unit)**3
         density = self.get_density()
         density.values *= fac
-        if 'values_noghost' in density:
+        if 'values_noghost' in density and density.values_noghost is not density.values:
             density.values_noghost *= fac
         #end if
     #end def change_units
@@ -946,15 +985,12 @@ class XsfFile(StandardFile):
         if 'values_noghost' in density:
             return density.values_noghost
         #end if
-        data = density.values
-
-        # remove the ghost cells
-        d = data
-        g = np.array(d.shape,dtype=int)-1
-        data = np.zeros(tuple(g),dtype=float)
-        data[:,:,:] = d[:g[0],:g[1],:g[2]]
-        density.values_noghost = data
-        return data
+        if 'grid_ghost' in self and not self.grid_ghost:
+            density.values_noghost = density.values
+        else:
+            density.values_noghost = density.values[:-1,:-1,:-1].copy()
+        #end if
+        return density.values_noghost
     #end def remove_ghost
 
 
@@ -976,6 +1012,17 @@ class XsfFile(StandardFile):
     #end def norm
 
 
+    def _grid_intervals(self,density):
+        if 'grid_bconds' not in self:
+            return density.grid-1
+        intervals = density.grid - int(self.grid_ghost)
+        if not self.grid_centered:
+            intervals -= np.array(self.grid_bconds)=='o'
+        #end if
+        return np.maximum(intervals,1)
+    #end def _grid_intervals
+
+
     # test needed
     def line_data(self,dim,density=None):
         if density is None:
@@ -986,18 +1033,9 @@ class XsfFile(StandardFile):
         #end if
         data = density.values_noghost
         dV = det(density.cell)/data.size
-        dr = norm(density.cell[dim])/data.shape[dim]
-        ndim = 3
-        permute = dim!=0
-        if permute:
-            r = list(range(0,ndim))
-            r.pop(dim)
-            permutation = tuple([dim]+r)
-            data = data.transpose(permutation)
-        #end if
-        s = data.shape
-        npe.reshape_inplace(data, (s[0], s[1]*s[2]))
-        line_data = data.sum(1)*dV/dr
+        dr = norm(density.cell[dim])/self._grid_intervals(density)[dim]
+        axes = tuple(i for i in range(3) if i!=dim)
+        line_data = data.sum(axis=axes)*dV/dr
         r_data = density.corner[dim] + dr*np.arange(len(line_data),dtype=float)
         return r_data,line_data
     #end def line_data
@@ -1014,21 +1052,13 @@ class XsfFile(StandardFile):
             density = self.get_density()
         #end if
 
-        dens_values = np.array(density.values)
+        dens_values = density.values
 
-        # Construct crystal meshgrid for dens
-        da = 1./(density.grid[0]-1)
-        db = 1./(density.grid[1]-1)
-        dc = 1./(density.grid[2]-1)
-
+        # Build exactly one coordinate for each stored sample, including ghosts.
+        intervals = self._grid_intervals(density)
         cry_corner = np.matmul(density.corner,np.linalg.inv(density.cell))
-        a0  = cry_corner[0]
-        b0  = cry_corner[1]
-        c0  = cry_corner[2]
-
-        ra = np.arange(a0, density.grid[0]*da, da)
-        rb = np.arange(b0, density.grid[1]*db, db)
-        rc = np.arange(c0, density.grid[2]*dc, dc)
+        ra,rb,rc = (start + np.arange(n)/steps
+                    for start,n,steps in zip(cry_corner,density.grid,intervals))
 
         [mra, mrb, mrc] = np.meshgrid(ra, rb, rc)
 

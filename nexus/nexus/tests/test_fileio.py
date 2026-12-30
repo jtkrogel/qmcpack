@@ -155,6 +155,19 @@ def test_xsffile_density(tmp_path):
     f2 = XsfFile(outfile)
     assert(f2.is_valid())
     assert(object_eq(f2,ref))
+
+    ref.add_density(ref.primvec,dens,centered=True,add_ghost=True,grid_bconds='pop')
+    f2.read_text(ref.write_text())
+    assert(f2.grid_bconds==tuple('pop'))
+    assert(value_eq(f2.get_density().values[-1,-1,:-1],dens[0,-1,:]))
+    assert(value_eq(f2.remove_ghost(),dens))
+
+    ref.add_density(ref.primvec,dens,grid_bconds='ooo')
+    f2.read_text(ref.write_text())
+    assert(not f2.grid_centered and not f2.grid_ghost)
+    assert(value_eq(f2.remove_ghost(),dens))
+    f2.read(outfile)
+    assert(object_eq(f2,f))
 #end def test_xsffile_density
 
 
