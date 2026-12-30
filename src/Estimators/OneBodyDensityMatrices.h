@@ -16,7 +16,6 @@
 #include "QMCWaveFunctions/CompositeSPOSet.h"
 #include "OneBodyDensityMatricesInput.h"
 #include "OneBodyDensityMatrixBasis.h"
-#include "OneBodyDensityMatrixBlocks.h"
 #include "ParticleBase/RandomSeqGenerator.h"
 #include <array>
 #include "type_traits/complex_help.hpp"
