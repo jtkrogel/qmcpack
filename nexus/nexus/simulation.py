@@ -1273,8 +1273,9 @@ class Simulation(NexusCore):
             if digest != self.submission_script_hash:
                 return False
         submission_recovery.prepare_recorder(self)
+        # Rendering a header can add defaults or options. A refresh must
+        # not accumulate those changes on the job that will be submitted.
         rendering = copy(self.job)
-        # Header writers may supply defaults on the Job being rendered.
         rendering.env = None if self.job.env is None else self.job.env.copy()
         for name in ('app_options', 'run_options', 'sub_options'):
             rendering[name] = deepcopy(self.job[name])
@@ -1480,6 +1481,8 @@ class Simulation(NexusCore):
                 self.timeout_started = False
                 self.logger.info("Timeout countdown aborted")
         elif newly_exited_queue:
+            # Save the first exit time so restarting Nexus cannot keep extending
+            # the deadline for incomplete output.
             self.save_image()
         #end if
     #end def check_status

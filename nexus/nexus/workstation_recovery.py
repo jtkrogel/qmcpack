@@ -51,6 +51,8 @@ def observe_process(pid):
                     for entry in environment if entry.startswith((EXECUTION_ENV+'=').encode())), None)
             except PermissionError:
                 result['execution_id'] = None
+            # The process can exit and its PID can be reused while we read
+            # these files. Do not combine details from two different processes.
             again = (directory/'stat').read_text().rsplit(')', 1)[1].split()
             if again[0] in ('Z', 'X'):
                 return None
@@ -92,6 +94,8 @@ def observe_process(pid):
                 )
 
 
+# A hostname can change during a run. A reused PID, even on the same
+# host, must not be mistaken for the surviving process.
 def same_execution(saved, observed):
     return (observed is not None and all(saved.get(key) == observed.get(key)
             for key in ('boot', 'pid', 'start', 'uid')))
@@ -198,6 +202,8 @@ def outputs_complete(sim):
     probe.job.finished = False
     paths = [Path(probe.locdir)/probe.outfile] if probe.outfile is not None else []
     paths += [Path(probe.locdir)/name for name in probe.get_output_files()]
+    # A previous attempt may have left complete output in this directory.
+    # That alone cannot establish that the interrupted retry succeeded.
     stamp = ({} if sim.process_identity is None else sim.process_identity).get('attempted_at_ns', 0)
     if not any(path.is_file() and path.stat().st_size > 0 and path.stat().st_mtime_ns >= stamp
                for path in paths):
@@ -234,6 +240,8 @@ def restore(sim, *, observe_only=False):
         identity['execution_id'] = saved.get('execution_id')
         if identity['execution_id'] is None or len(identity['execution_id'])==0:
             identity['execution_id'] = observed.get('execution_id')
+        # An edited script may request fewer cores than the surviving job
+        # still uses. Counting the new request could oversubscribe the machine.
         identity['cores'] = saved.get('cores', machine.cores)
         sim.process_id = job.system_id = observed['pid']
         sim.process_identity = identity

@@ -34,6 +34,7 @@ def registry():
 
 def submit(arguments):
     script = Path(arguments[-1]).resolve(strict=True)
+    # Pause before acceptance to model an interruption with no queued job.
     acceptance_gate = os.environ.get('NEXUS_TEST_ACCEPT_GATE')
     if (acceptance_gate is not None and len(acceptance_gate)>0):
         Path(acceptance_gate + '.entered').touch()
@@ -68,6 +69,8 @@ def submit(arguments):
                          start_new_session = True,
                          close_fds         = True
                          )
+    # After acceptance, a lost reply looks like a failed submission
+    # even though the scheduler already owns the job.
     gate = os.environ.get('NEXUS_TEST_SUBMIT_GATE')
     if (gate is not None and len(gate)>0):
         deadline = time.monotonic() + 120

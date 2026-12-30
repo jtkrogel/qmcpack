@@ -112,6 +112,8 @@ class ProjectManager(NexusCore):
             #end if
         #end if
         self.nxs_print('\nStarting runs:\n'+30*'~',n=1)
+        # On resume, check the queue before progressing either execution mode.
+        # Otherwise a second submission can race with recovery of the first.
         if nexus_config.dependent_modes in nexus_config.effective_stages:
             if nexus_config.monitor:
                 ipoll = 0

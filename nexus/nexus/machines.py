@@ -2272,6 +2272,8 @@ class Supercomputer(Machine):
         ids = set(self.processes) if ids is None else set(ids)
         missing = ids-queue.keys()
         missing.update(pid for pid,state in queue.items() if state=='unknown')
+        # An older job can fall outside the default accounting window.
+        # Dropping it here would free a queue slot before we know it ended.
         if query_accounting and len(missing & ids)>0:
             command = self.get_accounting_query_command(missing & ids)
             if command is not None:
@@ -2350,6 +2352,7 @@ class Supercomputer(Machine):
         self._validate_queue_snapshot(queue)
         if self.queue_querier=='sacct':
             self._resolve_missing_allocations(queue,query_accounting=query_accounting)
+        # A partial response could make every omitted job look finished.
         # Only publish after all required queries/parsers have succeeded.
         self.system_queue.clear()
         self.system_queue.update(queue)
