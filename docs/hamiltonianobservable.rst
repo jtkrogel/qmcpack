@@ -1609,12 +1609,13 @@ components. Monte Carlo comparisons must account for their statistical error.
 Batched one-body density matrices
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A shared ``parameter name="basis"`` remains supported. Collinear states can
-instead specify orbital lists by the actual ParticleSet species names::
+Use ``<parameter name="basis">spo_ud</parameter>`` for a shared orbital basis.
+Collinear states can specify separate orbital lists with ``<species_basis>``
+elements using the actual ParticleSet species names::
 
   <estimator type="OneBodyDensityMatrices" name="rdm">
-    <basis species="u" sposets="spo_up spo_up_virtual"/>
-    <basis species="d" sposets="spo_down"/>
+    <species_basis species="u" sposets="spo_up spo_up_virtual"/>
+    <species_basis species="d" sposets="spo_down"/>
     <parameter name="integrator">uniform_grid</parameter>
     <parameter name="points">8</parameter>
   </estimator>
@@ -1697,8 +1698,8 @@ Continuation assumes the selected basis is unchanged. An incompatible output
 shape, version or matrix convention requires a new series.
 
 Nexus inputs use ``onebodydensitymatrices(...,species_bases=[
-density_matrix_basis(species='u',sposets='spo_up'),
-density_matrix_basis(species='d',sposets='spo_down')])`` for the native child
+species_basis(species='u',sposets='spo_up'),
+species_basis(species='d',sposets='spo_down')])`` for the native child
 form. A shared ``basis=['spo_up','spo_virtual']`` remains supported. Batched
 generation preserves supplied SPO names and named instances, while an SPO
 object can still request construction of an additional basis set. For batched EnergyDensity, use ``energydensity(...,grid=[20,20,20])`` or

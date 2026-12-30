@@ -775,7 +775,7 @@ TEST_CASE("1RDM separate bases preserve direct Fourier moments and output shapes
       std::string xml = "<estimator type='OneBodyDensityMatrices' name='rdm'>";
       for (int s = 0; s < 2; ++s)
         if (counts[s])
-          xml += "<basis species='" + names[s] + "' sposets='" + names[s] + "'/>";
+          xml += "<species_basis species='" + names[s] + "' sposets='" + names[s] + "'/>";
       xml += "<parameter name='points'>8</parameter></estimator>";
       Libxml2Document doc;
       REQUIRE(doc.parseFromString(xml));
@@ -920,7 +920,7 @@ TEST_CASE("1RDM stores only requested spin channels", "[estimators][spin_contrac
   for (const std::string second : {"constant", "other"})
   {
     REQUIRE(doc.parseFromString("<estimator type='OneBodyDensityMatrices' species_summed='yes'>"
-                                "<basis species='u' sposets='constant'/><basis species='d' sposets='" +
+                                "<species_basis species='u' sposets='constant'/><species_basis species='d' sposets='" +
                                 second + "'/></estimator>"));
     CHECK_THROWS_AS(OneBodyDensityMatricesInput(doc.getRoot()), UniformCommunicateError);
   }

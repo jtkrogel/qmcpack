@@ -49,14 +49,14 @@ template bool InputSection::setIfInInput<qmcplusplus::OneBodyDensityMatricesInpu
     const std::string& tag);
 
 
-std::any makeDensityMatrixBasisInput(xmlNodePtr node, std::string& value_label)
+std::any makeSpeciesBasisInput(xmlNodePtr node, std::string& value_label)
 {
   class BasisSection : public InputSection
   {
   public:
     BasisSection()
     {
-      section_name  = "basis";
+      section_name  = "species_basis";
       attributes    = {"species", "sposets"};
       strings       = {"species"};
       multi_strings = {"sposets"};
@@ -67,7 +67,7 @@ std::any makeDensityMatrixBasisInput(xmlNodePtr node, std::string& value_label)
   const auto species = section.get<std::string>("species");
   const auto names   = section.get<std::vector<std::string>>("sposets");
   if (species.empty() || names.empty())
-    throw UniformCommunicateError("OneBodyDensityMatrices: basis requires species and at least one sposet");
+    throw UniformCommunicateError("OneBodyDensityMatrices: species_basis requires species and at least one sposet");
   value_label = "species_basis";
   return std::make_pair(species, names);
 }
@@ -208,7 +208,7 @@ void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::checkParti
     get<Evaluator>("evaluator");
   const Integrator integrator = has("integrator") ? get<Integrator>("integrator") : Integrator::UNIFORM_GRID;
   if (has("basis") == has("species_basis"))
-    throw UniformCommunicateError(error_tag + "supply a shared basis or species basis children");
+    throw UniformCommunicateError(error_tag + "supply a shared basis or species_basis children");
   if (has("species_summed") && get<bool>("species_summed") && !has("basis"))
     throw UniformCommunicateError(error_tag + "species_summed=yes requires an explicitly shared basis parameter");
   if (has("basis") && get<std::vector<std::string>>("basis").empty())

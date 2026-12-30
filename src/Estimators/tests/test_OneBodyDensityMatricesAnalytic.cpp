@@ -148,7 +148,7 @@ TEST_CASE("1RDM unequal basis mixture has consistent density and drift", "[estim
   Libxml2Document doc;
   REQUIRE(doc.parseFromString(
       "<estimator type='OneBodyDensityMatrices' name='rdm'>"
-      "<basis species='u' sposets='up'/><basis species='d' sposets='down'/>"
+      "<species_basis species='u' sposets='up'/><species_basis species='d' sposets='down'/>"
       "<parameter name='integrator'>density</parameter><parameter name='timestep'>0.25</parameter></estimator>"));
   OneBodyDensityMatrices estimator(OneBodyDensityMatricesInput(doc.getRoot()), lattice, particles.getSpeciesSet(), spos,
                                    particles);
@@ -552,7 +552,7 @@ TEST_CASE("1RDM normalized mixtures cover disjoint orbital supports and the gap"
                   std::make_unique<DensityAnalyticSPO>(lattice, "down", 1, 0, 1, DensityAnalyticSPO::Kind::compact));
     Libxml2Document doc;
     const std::string xml = std::string("<estimator type='OneBodyDensityMatrices' name='disjoint'>") +
-        "<basis species='u' sposets='up'/><basis species='d' sposets='down'/>"
+        "<species_basis species='u' sposets='up'/><species_basis species='d' sposets='down'/>"
         "<parameter name='integrator'>density</parameter><parameter name='samples'>32</parameter>"
         "<parameter name='warmup'>8</parameter><parameter name='timestep'>0.08</parameter>"
         "<parameter name='use_drift'>" + (drift_enabled ? "yes" : "no") + "</parameter></estimator>";
@@ -685,8 +685,9 @@ TEST_CASE("Ordinary localized orbital bases safely share species sampling",
     shared.emplace("lcao", std::make_unique<CountedLocalizedSPO>(prototype->makeClone(), true, shared_calls));
     separate.emplace("lcao", std::make_unique<CountedLocalizedSPO>(prototype->makeClone(), false, separate_calls));
     Libxml2Document input;
-    const std::string names = species_input ? "<basis species='u' sposets='lcao'/><basis species='d' sposets='lcao'/>"
-                                            : "<parameter name='basis'>lcao</parameter>";
+    const std::string names =
+        species_input ? "<species_basis species='u' sposets='lcao'/><species_basis species='d' sposets='lcao'/>"
+                      : "<parameter name='basis'>lcao</parameter>";
     REQUIRE(input.parseFromString(
         "<estimator type='OneBodyDensityMatrices' name='lcao_reuse'>" + names +
         "<parameter name='integrator'>uniform</parameter><parameter name='samples'>5</parameter>"
@@ -966,7 +967,7 @@ TEST_CASE("1RDM contraction orders preserve weighted species entries and partial
                         std::make_unique<DensityAnalyticSPO>(lattice, names[s], size, axis, s,
                                                              density ? DensityAnalyticSPO::Kind::polynomial
                                                                      : DensityAnalyticSPO::Kind::fourier));
-          xml += "<basis species='" + names[s] + "' sposets='" + names[s] + "'/>";
+          xml += "<species_basis species='" + names[s] + "' sposets='" + names[s] + "'/>";
         }
       xml += "<parameter name='integrator'>" + std::string(density ? "density" : "uniform") +
           "</parameter><parameter name='samples'>5</parameter><parameter name='warmup'>4</parameter>"

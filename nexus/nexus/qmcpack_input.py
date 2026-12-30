@@ -2831,13 +2831,10 @@ class dm1b(QIxml): # legacy
     write_types = obj(energy_matrix=yesno,check_overlap=yesno,check_derivatives=yesno,acceptance_ratio=yesno,rstats=yesno,normalized=yesno,volume_normed=yesno)
 #end class dm1b
 
-class density_matrix_basis(QIxml):
-    # Internal child key differs from the shared `basis` parameter; XML remains native.
-    tag = 'basis'
+class species_basis(QIxml):
     attributes = ('species','sposets')
     identifier = 'species'
-    collection_id = 'density_matrix_basis'
-#end class density_matrix_basis
+#end class species_basis
 
 
 class onebodydensitymatrices(QIxml): # batched
@@ -2847,38 +2844,8 @@ class onebodydensitymatrices(QIxml): # batched
     attributes = ('species_summed','kpoint_resolved','type','name','reuse') # reuse is consumed during SPO-object generation
     parameters = ('integrator','points','scale','basis','evaluator','center','corner','warmup','timestep',
                   'use_drift','acceptance_ratio','rstats','normalized','volume_normed','samples','normalization_points','density_fraction','normalization','check_normalization','normalization_tolerance')
-    elements = ('density_matrix_basis',)
+    elements = ('species_basis',)
     write_types = obj(kpoint_resolved=yesno,check_normalization=yesno,species_summed=yesno,use_drift=yesno,acceptance_ratio=yesno,rstats=yesno,normalized=yesno,volume_normed=yesno)
-
-    def init_from_xml(self,xml):
-        xml = deepcopy(xml)
-        for key in list(xml._elements.keys()):
-            if self.condense_name(key)=='basis':
-                children = xml._elements[key]
-                if not isinstance(children,(list,tuple)):
-                    children = [children]
-                species = set()
-                for child in children:
-                    attrs = {self.condense_name(k):v for k,v in child._attributes.items()}
-                    if not attrs.get('species') or not attrs.get('sposets'):
-                        raise ValueError('1RDM basis children require species and sposets')
-                    if attrs['species'] in species:
-                        raise ValueError('Duplicate 1RDM species basis')
-                    species.add(attrs['species'])
-                xml._elements['density_matrix_basis'] = children
-                del xml._elements[key]
-        QIxml.init_from_xml(self,xml)
-        self._check_basis_conflict()
-
-    def _check_basis_conflict(self):
-        if 'basis' in self and ('species_bases' in self or 'density_matrix_basis' in self):
-            raise ValueError('Supply a shared 1RDM basis or species basis children')
-        if 'species_summed' in self and self.species_summed in (True,'yes') and 'basis' not in self:
-            raise ValueError('species_summed=yes requires an explicitly shared 1RDM basis')
-
-    def write(self,indent_level=0,pad='   ',*,first=False):
-        self._check_basis_conflict()
-        return QIxml.write(self,indent_level,pad,first=first)
 #end class onebodydensitymatrices
 
 
@@ -3270,7 +3237,7 @@ classes = [   #standard classes
     nofk,mpc_est,flux,orbitalimages,distancetable,cpp,element,spline,setparams,
     backflow,transformation,cubicgrid,molecular_orbital_builder,cmc,sk,skall,gofr,paircorrelation,selfhealingoverlap,
     host,date,user,rpa_jastrow,momentum,override_variational_parameters,
-    momentumdistribution,onebodydensitymatrices,density_matrix_basis,estimators,rotated_sposet,opt_vars,
+    momentumdistribution,onebodydensitymatrices,species_basis,estimators,rotated_sposet,opt_vars,
     # afqmc classes
     afqmcinfo,walkerset,propagator,execute,back_propagation,onerdm
     ]
@@ -3295,7 +3262,7 @@ plurals = obj(
     estimators      = 'estimator',
     spacegrids      = 'spacegrid',
     measurement_grids = 'measurement_grid',
-    species_bases   = 'density_matrix_basis',
+    species_bases   = 'species_basis',
     axes            = 'axis',
     wavefunctions   = 'wavefunction',
     grids           = 'grid',
@@ -7337,7 +7304,6 @@ def generate_estimators_batched(estimators,
                 if 'reuse' in est:
                     del est.reuse
                 est.incorporate_defaults()
-                est._check_basis_conflict()
         #end if
         if est is not None:
             ests.append(est)

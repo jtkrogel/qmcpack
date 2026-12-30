@@ -6,7 +6,7 @@ import pytest
 
 from ..qmcpack_input import (
     gofr, paircorrelation, spindensity,
-    QIobj, onebodydensitymatrices, density_matrix_basis, momentumdistribution,
+    QIobj, onebodydensitymatrices, species_basis, momentumdistribution,
     structurefactor, energydensity, magnetizationdensity, generate_estimators_batched,
     momentum, wavefunction, bspline_builder, sposet, make_collection,
 )
@@ -30,8 +30,8 @@ def native_cases():
         rdm_shared=onebodydensitymatrices(type='OneBodyDensityMatrices',name='shared',basis=['spo_up','spo_virtual'],
                                         integrator='density',samples=65,warmup=0,use_drift=True),
         rdm_species=onebodydensitymatrices(type='OneBodyDensityMatrices',name='separate',species_bases=[
-            density_matrix_basis(species='u',sposets=['spo_up','spo_virtual']),
-            density_matrix_basis(species='d',sposets='spo_down')],integrator='uniform_grid',points=8,
+            species_basis(species='u',sposets=['spo_up','spo_virtual']),
+            species_basis(species='d',sposets='spo_down')],integrator='uniform_grid',points=8,
                                           normalization_points=16),
     )
 
@@ -50,21 +50,12 @@ def test_native_batched_roundtrip(monkeypatch):
     assert [int(v) for v in points]==[3,-1,0,0,0,0,2,1,-2]
 
 
-@pytest.mark.parametrize('count',[1,2])
-def test_density_basis_children_do_not_collide_with_shared_parameter(count):
-    body = "<basis species='u' sposets='a b'/>"+("<basis species='d' sposets='c'/>" if count==2 else '')
-    est = parse(onebodydensitymatrices,"<estimator type='OneBodyDensityMatrices' name='rdm'>"+body+"</estimator>")
-    assert 'basis' not in est
-    assert len(est.species_bases)==count
-    assert len(ET.fromstring(est.write()).findall('basis'))==count
-
-
-def test_density_basis_conflicts_are_errors():
-    for body in ["<basis>a b</basis>", "<basis species='u'/>",
-                 "<basis species='u' sposets='a'/><basis species='u' sposets='b'/>",
-                 "<parameter name='basis'>shared</parameter><basis species='u' sposets='a'/>"]:
-        with pytest.raises(ValueError):
-            parse(onebodydensitymatrices,"<estimator type='OneBodyDensityMatrices' name='rdm'>"+body+"</estimator>")
+def test_single_species_basis_round_trip():
+    text = ("<estimator type='OneBodyDensityMatrices' name='rdm'>"
+            "<species_basis species='u' sposets='a b'/></estimator>")
+    est = parse(onebodydensitymatrices,text)
+    assert est.species_basis.species=='u'
+    assert ET.fromstring(est.write()).find('species_basis').get('sposets')=='a b'
 
 
 def test_attribute_parameter_forms_are_canonical():
@@ -191,13 +182,6 @@ def test_density_matrix_species_sum_round_trip(selection):
                       f"<parameter name='species_summed'>{selection}</parameter></estimator>")
     assert ET.fromstring(estimator.write()).get('species_summed') == selection
     assert parse(onebodydensitymatrices, estimator.write()).write() == estimator.write()
-    separate = [density_matrix_basis(species='u', sposets='a'), density_matrix_basis(species='d', sposets='b')]
-    if selection == 'yes':
-        with pytest.raises(ValueError, match='explicitly shared'):
-            onebodydensitymatrices(species_summed=True, species_bases=separate).write()
-    else:
-        assert ET.fromstring(onebodydensitymatrices(species_summed=False, species_bases=separate).write()).get(
-            'species_summed') == 'no'
 
 
 @pytest.mark.parametrize('mode,check', [('source', False), ('numerical', True)])

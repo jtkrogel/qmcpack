@@ -689,7 +689,8 @@ TEST_CASE("All public batched estimator inputs produce typed snapshots", "[estim
     R"(<estimator type="MomentumDistribution" name="momentum" samples="7"/>)",
     R"(<estimator type="MomentumDistribution" name="momentum_defaults" kmax="3"/>)",
     R"(<estimator type="PairCorrelation" name="pairs"/>)",
-    R"(<estimator type="OneBodyDensityMatrices"><basis species="u" sposets="a b"/><basis species="d" sposets="c"/></estimator>)",
+    R"(<estimator type="OneBodyDensityMatrices">
+         <species_basis species="u" sposets="a b"/><species_basis species="d" sposets="c"/></estimator>)",
     R"(<estimator type="EnergyDensity" name="energy" dynamic="e"><parameter name="grid">2 3 4</parameter></estimator>)",
     R"(<estimator type="SelfHealingOverlap" name="coefficients"/>)"};
   hdf_archive archive;

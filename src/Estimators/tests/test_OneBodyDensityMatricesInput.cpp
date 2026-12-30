@@ -109,16 +109,18 @@ TEST_CASE("OneBodyDensityMatricesInput rejects invalid numerical controls", "[es
 TEST_CASE("1RDM species basis input rejects conflicting or incomplete definitions", "[estimators][obdm_input_contract]")
 {
   Libxml2Document doc;
-  for (const auto& body : {"<basis species='u' sposets='a b'/><basis species='d' sposets='c'/>",
+  for (const auto& body : {"<species_basis species='u' sposets='a b'/><species_basis species='d' sposets='c'/>",
                            "<parameter name='basis'>shared</parameter>"})
   {
     REQUIRE(doc.parseFromString(std::string("<estimator type='OneBodyDensityMatrices' name='rdm'>") + body + "</estimator>"));
     CHECK_NOTHROW(OneBodyDensityMatricesInput(doc.getRoot()));
   }
-  for (const auto& body : {"<basis species='u' sposets='a'/><basis species='u' sposets='b'/>",
-                           "<basis>shared</basis>",
-                           "<basis species='u'/>", "<basis sposets='a'/>", "<basis species='u' sposets=''/>",
-                           "<parameter name='basis'>shared</parameter><basis species='u' sposets='a'/>",
+  for (const auto& body : {"<species_basis species='u' sposets='a'/><species_basis species='u' sposets='b'/>",
+                           "<basis>shared</basis>", "<basis species='u' sposets='a'/>",
+                           "<parameter name='species_summed'>yes</parameter><species_basis species='u' sposets='a'/>",
+                           "<species_basis species='u'/>", "<species_basis sposets='a'/>",
+                           "<species_basis species='u' sposets=''/>",
+                           "<parameter name='basis'>shared</parameter><species_basis species='u' sposets='a'/>",
                            "<parameter name='normalization_points'>0</parameter><parameter name='basis'>a</parameter>"})
   {
     REQUIRE(doc.parseFromString(std::string("<estimator type='OneBodyDensityMatrices' name='rdm'>") + body + "</estimator>"));

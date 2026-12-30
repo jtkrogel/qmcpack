@@ -25,7 +25,7 @@ class OneBodyDensityMatricesTests;
 }
 
 class OneBodyDensityMatrices;
-std::any makeDensityMatrixBasisInput(xmlNodePtr node, std::string& value_label);
+std::any makeSpeciesBasisInput(xmlNodePtr node, std::string& value_label);
 
 /** Native representation for DensityMatrices1B Estimator's inputs
  */
@@ -100,9 +100,13 @@ public:
       integers      = {"points", "samples", "warmup", "normalization_points"};
       reals         = {"scale", "timestep", "density_fraction", "normalization_tolerance"};
       positions     = {"center", "corner"};
-      delegates     = {"basis"};
+      delegates     = {"species_basis", "basis"};
       multiple      = {"species_basis"};
-      registerDelegate("basis", makeDensityMatrixBasisInput);
+      registerDelegate("species_basis", makeSpeciesBasisInput);
+      // Prevent InputSection from treating <basis> as shorthand for <parameter name="basis">.
+      registerDelegate("basis", [](xmlNodePtr, std::string&) -> std::any {
+        throw UniformCommunicateError("OneBodyDensityMatrices: use <parameter name=\"basis\"> or <species_basis>");
+      });
       // I'd much rather see the default defined in simple native c++ as below
       // clang-format on
     }
