@@ -75,6 +75,8 @@ def normalize_queue_response(backend, output, error, returncode):
     if returncode!=0:
         message = error if len(error.strip())>0 else output
         raise RuntimeError(f'queue query failed ({returncode}): {message}')
+    # Some site commands report failure only on stderr and return zero.
+    # Treating empty stdout as an empty queue would retire every tracked job.
     if len(error.strip())>0:
         raise RuntimeError('queue query returned diagnostics: '+error)
     return output
@@ -394,6 +396,8 @@ def render_recorder(sim):
     variable = variables.get(identity_backend(machine))
     if variable is None:
         return None
+    # A job may start and leave the queue while Nexus is down. Its start
+    # record lets us identify that run even if Nexus never saved the job ID.
     fields = ['version=1', 'machine=' + machine.name, 'identifier=' + sim.identifier,
               'simulation_directory=' + canonical_directory(os.path.abspath(sim.locdir)),
               'submission_directory=' + canonical_directory(sim.job.abs_dir)]
@@ -806,6 +810,8 @@ def reconcile_submissions(manager):
             if lookup.status is LookupStatus.COMPLETE and len(scan.problem)==0:
                 _resolved(sim)
                 continue
+        # A newly accepted job may take a few seconds to appear in the queue.
+        # Retrying after the first empty poll could launch it twice.
         started = sim._submission_recovery_started
         if started is None:
             sim._submission_recovery_started = now

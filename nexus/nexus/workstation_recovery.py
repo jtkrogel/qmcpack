@@ -155,6 +155,8 @@ def checkpoint(sim, state, pid=None, *, directory):
         sim.submission_state = state
         if state == 'attempting':
             sim.process_id = None
+            # If Nexus dies between launch and saving the PID, the child can
+            # still be found by the execution ID inherited in its environment.
             sim.process_identity = dict(host_identity(),
                                         attempted_at_ns = time.time_ns(),
                                         cores           = sim.job.cores,
@@ -185,6 +187,8 @@ def launch_environment(job, environment):
 
 def outputs_complete(sim):
     """A subclass must establish completion from existing application evidence."""
+    # Some status checks restart a calculation or move its files. Probing
+    # for completed output during recovery must not trigger those actions.
     probe = copy(sim)
     probe.job          = copy(sim.job)
     probe.input        = deepcopy(sim.input)

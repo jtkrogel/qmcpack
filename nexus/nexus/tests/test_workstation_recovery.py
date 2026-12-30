@@ -215,8 +215,10 @@ def test_departure_alone_is_not_success_evidence(workflow_context, monkeypatch):
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
     (Path(sim.locdir)/sim.outfile).write_text('partial application output\n')
     # Bind the normal subclass contract to each checking instance.
-    monkeypatch.setattr(type(sim), 'check_sim_status', lambda self:
-                        (setattr(self, 'finished', self.job.finished), setattr(self, 'failed', False)))
+    def check_sim_status(self):
+        self.finished = self.job.finished
+        self.failed   = False
+    monkeypatch.setattr(type(sim), 'check_sim_status', check_sim_status)
     assert not recovery.outputs_complete(sim)
     assert not sim.finished and not sim.job.finished
 

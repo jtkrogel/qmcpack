@@ -95,6 +95,7 @@ def run_project(*args):
         graph_sims()
     #end if
     pm = ProjectManager()
+    # A list containing only a downstream simulation would omit its producers.
     pm.add_simulations()
     pm.run_project()
     return pm

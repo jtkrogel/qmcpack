@@ -186,6 +186,7 @@ class ProjectManager(NexusCore):
 
     def validate_cascades(self):
         """Reject cycles before any recursive traversal or filesystem changes."""
+        # A cycle can have no root, so walking from roots alone can miss it.
         simulations = dict(self.simulations)
         simulations.update(self.cascades)
         pending = list(simulations.values())
@@ -491,6 +492,8 @@ class ProjectManager(NexusCore):
             pending.extend(sim.dependents.values())
             if sim.is_bundle:
                 pending.extend(sim.sims)
+        # A failed input leaves a join waiting forever. Keep this decision local
+        # to this run so a repaired input can unblock the join on resume.
         inactive = set()
         while len(failed)>0:
             sim = failed.pop()

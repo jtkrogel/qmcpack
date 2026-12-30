@@ -185,7 +185,7 @@ def run_script(root, manifest, phase):
     from nexus.nexus_base import nexus_config
     from nexus.project_manager import ProjectManager
     from .workflow_driver import run
-    config = {key: (getattr(nexus_config, key) if key == 'main_log_handler'
+    config = {key: (nexus_config.main_log_handler if key == 'main_log_handler'
                    else deepcopy(getattr(nexus_config, key)))
               for key in type(nexus_config).__slots__}
     machines = dict(Machine.machines.items())
@@ -218,7 +218,7 @@ def run_script(root, manifest, phase):
             if machine is machines.get(machine.name):
                 continue
             for process in list(machine.processes.values()):
-                child = getattr(process, 'popen', None)
+                child = process.popen if 'popen' in process else None
                 if child is not None and child.poll() is None:
                     child.kill(); child.wait(timeout=10)
         nexus_config.main_log_handler.close()

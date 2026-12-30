@@ -977,6 +977,8 @@ class Simulation(NexusCore):
 
 
     def get_dependencies(self):
+        # Setup can reach a consumer before its producer has run. Revisit
+        # these dependencies before submitting so placeholders never reach the job.
         unavailable = nexus_config.preparation_only and any(
             name != 'other' and (not dep.sim.finished or not dep.sim.analyzed or dep.sim.failed)
             for dep in self.dependencies.values() for name in dep.result_names)
@@ -1084,6 +1086,8 @@ class Simulation(NexusCore):
                         ) as stream:
                     temporary = Path(stream.name)
                 # Publish only after both contents and metadata have copied.
+                # After an interrupt, a partial copy could be mistaken for the
+                # source file on the next run. Keep it off the final path.
                 shutil.copy2(sourcefile,temporary)
                 os.replace(temporary,destination)
             finally:
@@ -1106,29 +1110,39 @@ class Simulation(NexusCore):
             imagepath = os.path.join(self.imlocdir, self.sim_image)
 
         with open(imagepath, "rb") as img:
-            sim_img = NexusUnpickler(img).load()
+            image = NexusUnpickler(img).load()
 
-        sim_img = vars(sim_img) if not isinstance(sim_img, dict) else sim_img
+        # Older images predate submission checkpoints and deferred dependencies.
+        sim_img = obj(
+            submission_state       = None,
+            process_identity       = None,
+            submission_script_hash = None,
+            _dependencies_deferred = False,
+            timestamps             = {},
+            )
+        sim_img.update(image if isinstance(image, dict) else vars(image))
         preserved = set()
         if preserve_paths:
-            if os.path.normpath(sim_img['path']) != os.path.normpath(self.path):
+            # Copying a workflow to another machine can change its base directory.
+            # Changing the simulation path itself starts a new calculation.
+            if os.path.normpath(sim_img.path) != os.path.normpath(self.path):
                 return False
             preserved.update(('path', 'locdir', 'remdir', 'resdir',
                               'imlocdir', 'imremdir', 'imresdir'))
             # Retained analysis may use an older results layout. Locate that
             # cache relative to the relocated run, never the former host root.
-            if sim_img['analyzed'] and not os.path.isfile(
-                    os.path.join(self.imresdir, sim_img['analyzer_image'])):
+            if sim_img.analyzed and not os.path.isfile(
+                    os.path.join(self.imresdir, sim_img.analyzer_image)):
                 cache_dir = os.path.normpath(os.path.join(self.locdir,
-                    os.path.relpath(sim_img['imresdir'], sim_img['locdir'])))
-                if os.path.isfile(os.path.join(cache_dir, sim_img['analyzer_image'])):
+                    os.path.relpath(sim_img.imresdir, sim_img.locdir)))
+                if os.path.isfile(os.path.join(cache_dir, sim_img.analyzer_image)):
                     self.imresdir = cache_dir
                     self.resdir = os.path.normpath(os.path.join(self.locdir,
-                        os.path.relpath(sim_img['resdir'], sim_img['locdir'])))
-            unstarted = (not sim_img['submitted']
-                         or sim_img.get('submission_state') == 'waiting'
-                         or (not sim_img['finished'] and sim_img.get('process_id') is None
-                             and sim_img.get('submission_state') is None))
+                        os.path.relpath(sim_img.resdir, sim_img.locdir)))
+            unstarted = (not sim_img.submitted
+                         or sim_img.submission_state == 'waiting'
+                         or (not sim_img.finished and sim_img.process_id is None
+                             and sim_img.submission_state is None))
             if unstarted:
                 preserved.update(('app_name', 'app_props'))
         for key in Simulation.save_fields:
@@ -1139,16 +1153,8 @@ class Simulation(NexusCore):
             # into an object that does not already define these controls.
             if key in ('block','block_subcascade') and key in self:
                 continue
-            if key in ('submission_state', 'process_identity', 'submission_script_hash'):
-                # Older dict and object images predate submission checkpoints.
-                self[key] = sim_img.get(key)
-            elif key == '_dependencies_deferred':
-                self[key] = sim_img.get(key, False)
-            elif key == "timestamps":
-                if key in sim_img:
-                    self[key] = obj(sim_img[key])
-                else:
-                    self[key] = obj()
+            if key == "timestamps":
+                self.timestamps = obj(sim_img.timestamps)
             else:
                 self[key] = sim_img[key]
 
@@ -1262,6 +1268,8 @@ class Simulation(NexusCore):
         previous = target.read_bytes() if target.exists() else None
         if not force and previous is not None:
             digest = 'sha256:' + hashlib.sha256(previous).hexdigest()
+            # A user may have edited the script for a retry. Without a matching
+            # checksum we cannot safely regenerate it, even for an older image.
             if digest != self.submission_script_hash:
                 return False
         if not nexus_config.dynamic:
@@ -1280,10 +1288,10 @@ class Simulation(NexusCore):
             temporary = None
             try:
                 with tempfile.NamedTemporaryFile(
-                                                 dir    = target.parent,
-                                                 prefix = '.nexus-job-',
-                                                 delete = False
-                                                 ) as stream:
+                    dir    = target.parent,
+                    prefix = '.nexus-job-',
+                    delete = False
+                    ) as stream:
                     temporary = Path(stream.name)
                     stream.write(content)
                     stream.flush()
@@ -1301,6 +1309,8 @@ class Simulation(NexusCore):
 
     def prepare_submission(self, *, directory):
         """Recheck activation and generated job files immediately before dispatch."""
+        # While a job waits for a slot, a resumed script can block it or
+        # move it to a different machine with different submission directives.
         if self.block or self.finished:
             return False
         with chdir(directory):
@@ -1381,6 +1391,8 @@ class Simulation(NexusCore):
             )
             if not self.skip_submit:
                 self.bind_submission_preparation()
+                # The queue limit can leave a submitted simulation waiting inside
+                # Nexus. On resume it still needs its first launch.
                 if submission_recovery.checkpoints_enabled(self):
                     submission_recovery.bind_checkpoint(self)
                     self.submission_state = 'waiting'
@@ -1441,6 +1453,8 @@ class Simulation(NexusCore):
             if not self.finished and should_check:
                 self.check_sim_status()
 
+            # A crashed application can leave both files present but incomplete.
+            # It must still reach the timeout so dependents do not wait forever.
             if not self.finished:
                 if not self.timeout_started:
                     self.timeout_started = True
@@ -1662,21 +1676,16 @@ class Simulation(NexusCore):
             progress_post = progress
 
         if progress_post:
-            if (
-                not self.got_output
-                and SimStage.get_output in stages
-                ):
+            if not self.got_output and SimStage.get_output in stages:
                 self.get_output()
 
-            if (
-                not self.analyzed
-                and SimStage.analyze in stages
-                ):
+            if not self.analyzed and SimStage.analyze in stages:
                 self.analyze()
 
         if progress and not (self.block_subcascade or self.failed):
             for sim in self.dependents.values():
                 if not sim.bundled:
+                    # A consumer error must not mark its producer as failed.
                     with sim_err_handler(sim), sim_log_handler(sim):
                         sim.progress(self.simid)
     #end def progress

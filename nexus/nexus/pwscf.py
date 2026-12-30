@@ -159,6 +159,8 @@ class Pwscf(Simulation):
         """Read supported output fields from current or historical caches."""
         if 'results_out' in analyzer:
             return getattr(analyzer.results_out, name)
+        # A newly added consumer may need results cached before the producer
+        # stored them under results_out. Avoid rerunning that calculation.
         legacy_name = {'relax_structures': 'structures', 'E': 'E'}.get(name)
         if legacy_name is not None and legacy_name in analyzer:
             return analyzer[legacy_name]

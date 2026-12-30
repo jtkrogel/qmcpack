@@ -328,6 +328,8 @@ class SimulationBundle(Simulation):
 
 
     def reset_wait_ids(self):
+        # A completed bundle can gain new dependents on resume. Refresh the
+        # member wait lists so the new branches can progress.
         Simulation.reset_wait_ids(self)
         for sim in self.sims:
             sim.reset_wait_ids()

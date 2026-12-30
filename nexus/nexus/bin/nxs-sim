@@ -206,17 +206,19 @@ class SimTool:
                 # they stand, including user-completed dependency inputs.
                 sim._dependencies_deferred = False
                 remote_directory = path.parent
-                if sim.get('imlocdir') is not None and sim.get('imremdir') is not None:
+                if ('imlocdir' in sim and 'imremdir' in sim
+                        and sim.imlocdir is not None and sim.imremdir is not None):
                     # Resolve staged provenance from this image's location.
                     # A copied image must not archive the original run's files.
-                    remote_directory = path.parent / os.path.relpath(sim['imremdir'], sim['imlocdir'])
+                    remote_directory = path.parent / os.path.relpath(sim.imremdir, sim.imlocdir)
                 for directory in {path.parent, remote_directory}:
                     archive_receipts(directory)
-                clear_execution_times(sim.get('timestamps',{}))
+                if 'timestamps' in sim:
+                    clear_execution_times(sim.timestamps)
             for ind in inds:
                 if ind == "submitted" and val is False:
                     self.vprint(
-                        f"  {ind + ':':<{spacing}} {sim[ind]} -> {val} "
+                        f"  {ind + ':':<{spacing}} {sim.submitted} -> {val} "
                         "(and setting sim.process_id to None)"
                     )
                     sim.process_id = None

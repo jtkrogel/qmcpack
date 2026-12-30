@@ -22,7 +22,7 @@ def workflow_context(tmp_path, monkeypatch):
     # Polling behavior is independent of forced whole-interpreter collection.
     monkeypatch.setattr('gc.collect', lambda: 0)
     # Logging handlers own locks/streams and must be restored by identity.
-    config = {name: (getattr(nexus_config, name) if name == 'main_log_handler'
+    config = {name: (nexus_config.main_log_handler if name == 'main_log_handler'
                      else deepcopy(getattr(nexus_config, name)))
               for name in type(nexus_config).__slots__}
     old_sims = Simulation.all_sims
@@ -43,7 +43,7 @@ def workflow_context(tmp_path, monkeypatch):
         yield context
     finally:
         for process in list(machine.processes.values()):
-            child = getattr(process, 'popen', None)
+            child = process.popen if 'popen' in process else None
             if child is not None and child.poll() is None:
                 child.terminate()
                 try:

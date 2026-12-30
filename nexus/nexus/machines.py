@@ -1337,6 +1337,8 @@ class Workstation(Machine):
             if nexus_config.generate_only:
                 qpid,status = pid,0
             elif 'recovered_identity' in process:
+                # A surviving process is not a child of this controller, so waitpid
+                # cannot track it. Its PID may also have been reused.
                 alive = same_execution(process.recovered_identity, observe_process(pid))
                 qpid,status = (0,None) if alive else (pid,None)
             else:
@@ -2220,6 +2222,8 @@ class Supercomputer(Machine):
             if pid<=0 or (len(dot)>0 and len(suffix)==0):
                 raise ValueError('Invalid sacct job ID: '+native)
             if len(dot)>0:
+                # A step can finish while its allocation is still running.
+                # Using the step state could release dependent jobs too early.
                 steps.add(pid)
                 continue
             if status.startswith('CANCELLED by ') and status[len('CANCELLED by '):].isdigit():
@@ -2414,6 +2418,8 @@ class Supercomputer(Machine):
             job.status = job.states.running
             process = obj()
             process.job = job
+            # The scheduler can accept the job just before Nexus is killed.
+            # Save the attempt first so a restart can find the accepted job.
             checkpoint = job._submission_checkpoint
             if checkpoint is not None:
                 checkpoint('attempting')
