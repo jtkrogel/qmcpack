@@ -2431,12 +2431,98 @@ relates it to the simulation cell. For an appended VMC/DMC history,
 ``qmc_sections`` records half-open scalar-series block ranges for each
 method. Start a new series when continuing an incompatible layout.
 
-SpinDensity reports ``species/i/value[block,voxel]``. It requires a
-collinear particle set. PairCorrelation uses ``species/i/j/value[block,bin]``
-for dynamic pairs with ``i <= j``. It optionally writes
-``fixed_species/i/j/value[block,bin]`` with the fixed species index first.
-The population in the corresponding metadata counts the available distinct
-pairs, ``N_i*(N_i-1)/2`` for a same-species dynamic pair and ``N_i*N_j``
+The paths below are relative to ``/<instance>/`` in ``stat.h5``. Indices
+``i`` and ``j`` start at zero. The first axis ``block`` counts Monte Carlo
+blocks. A final axis of length two stores real and imaginary parts, in
+that order. Parentheses around ``(2)`` indicate that this axis appears
+only for complex output.
+
+.. list-table:: Batched estimator datasets
+   :header-rows: 1
+   :widths: 22 34 19 25
+
+   * - Estimator
+     - Dataset path
+     - Dimensions
+     - Condition or meaning
+   * - SpinDensity
+     - ``species/i/value``
+     - ``[block,voxel]``
+     - Collinear particles
+   * - MagnetizationDensity
+     - ``species/0/value``
+     - ``[block,voxel,3]``
+     - Spinor Pauli components x, y, z
+   * - EnergyDensity
+     - ``species/i/<field>/value``
+     - ``[block,voxel]``
+     - ``<field>`` is ``weight``, ``kinetic`` or ``potential``
+   * -
+     - ``outside/species/i/<field>/value``
+     - ``[block,1]``
+     - Outside the grid, for each field
+   * -
+     - ``fixed_species/i/potential/value``
+     - ``[block,particle]``
+     - Each particle in fixed species ``i``
+   * -
+     - ``variables/nsamples``
+     - ``[block,1]``
+     - Walker measurements per block
+   * - PairCorrelation
+     - ``species/i/j/value``
+     - ``[block,bin]``
+     - Dynamic pairs, ``i <= j``
+   * -
+     - ``fixed_species/i/j/value``
+     - ``[block,bin]``
+     - Fixed source ``i``, dynamic species ``j``
+   * - StructureFactor
+     - ``species/i/i/value``
+     - ``[block,k]``
+     - Same species
+   * -
+     - ``species/i/j/value``
+     - ``[block,k,2]``
+     - Different species, ``i < j``
+   * -
+     - ``rho/species/i/value``
+     - ``[block,k,2]``
+     - ``writerho=yes``
+   * -
+     - ``fixed_species/i/rho/value``
+     - ``[k,2]``
+     - ``writeionion=yes``, static
+   * - MomentumDistribution
+     - ``species/i/value``
+     - ``[block,k]``
+     - Occupation per k-point
+   * - OneBodyDensityMatrices (1RDM)
+     - ``species/i/value``
+     - ``[block,N,N,(2)]``
+     - Dense, per species
+   * -
+     - ``sum/value``
+     - ``[block,N,N,(2)]``
+     - Dense, ``species_summed=yes``
+   * -
+     - ``species/i/block_<b>/value``
+     - ``[block,B_b,B_b,(2)]``
+     - ``kpoint_resolved=yes``, per species
+   * -
+     - ``sum/block_<b>/value``
+     - ``[block,B_b,B_b,(2)]``
+     - ``kpoint_resolved=yes`` and ``species_summed=yes``
+   * - SelfHealingOverlap
+     - ``value``
+     - ``[block,determinant,(2)]``
+     - Retained determinants in CI order
+
+For the 1RDM, ``N`` is the channel's basis size and ``B_b`` is the number
+of orbitals in k-point sector ``b``. Sector sizes can differ.
+
+For PairCorrelation, the population in the corresponding metadata counts
+the available distinct pairs, ``N_i*(N_i-1)/2`` for a same-species dynamic pair and ``N_i*N_j``
 for different species or sets. These populations give the weights for
 reconstructing a combined radial distribution. Spinor pair measurements use
 the same spatial distances with one spinor species.
@@ -2491,6 +2577,15 @@ are stored separately::
   /rdm/output_metadata/species/0/block_0/matrix_axis_indices    [B_0]
   /rdm/species/0/block_0/value                                 [MC_blocks,B_0,B_0,(2)]
   /rdm/species/0/block_1/value                                 [MC_blocks,B_1,B_1,(2)]
+
+With both ``species_summed=yes`` and ``kpoint_resolved=yes``, the shared
+basis gives one summed matrix per sector at ``sum/block_<i>/value``.
+For example, the first sector and its orbital mapping use these paths::
+
+  /rdm/sum/block_0/value                                       [MC_blocks,B_0,B_0,(2)]
+  /rdm/output_metadata/sum/kpoints                              [N_sectors,3]
+  /rdm/output_metadata/sum/block_0/orbital_indices              [B_0]
+  /rdm/output_metadata/sum/block_0/matrix_axis_indices          [B_0]
 
 Row ``i`` in ``kpoints`` identifies ``block_i``. The ``kpoint_cell`` lattice
 vectors are rows in Bohr. K-vectors use reduced reciprocal coordinates,
