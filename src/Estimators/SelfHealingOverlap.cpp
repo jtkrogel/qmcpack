@@ -147,10 +147,10 @@ void SelfHealingOverlap::collect(const RefVector<OperatorEstBase>& estimators) {
 void SelfHealingOverlap::registerOperatorEstimator(hdf_archive& file)
 {
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
-  constexpr int schema_version  = 1; // Twist metadata uses a fixed float64 storage type.
-  const auto existing_version   = validateOutputIdentity(file, schema_version, 0);
+  constexpr int schema_version  = 0;
+  const bool continuing         = validateOutputIdentity(file, schema_version);
   const std::string source_kind = determinant_source_ ? "hdf5" : "inline";
-  if (existing_version.has_value())
+  if (continuing)
   {
     requireOutputField(file, "source_kind", source_kind);
     if (determinant_source_)
@@ -166,7 +166,7 @@ void SelfHealingOverlap::registerOperatorEstimator(hdf_archive& file)
   if constexpr (IsComplex_t<ValueType>::value)
     shape.push_back(2);
   h5desc_.back().set_dimensions(shape, 0);
-  writeVersionedMetadata(file, input_, schema_version, existing_version, "determinant_basis");
+  writeVersionedMetadata(file, input_, schema_version, continuing, "determinant_basis");
   file.push(hdf_path(my_name_) / "output_metadata");
   std::vector<int> indices(det_ratios.size());
   std::iota(indices.begin(), indices.end(), 0);

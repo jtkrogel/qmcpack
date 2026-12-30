@@ -475,8 +475,7 @@ def _density_manifest(group, count):
 
 
 
-@pytest.mark.parametrize("schema_version", (0, 1))
-def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path, schema_version):
+def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path):
     path = tmp_path / 'matrices.h5'
     dense = np.arange(8).reshape(2, 2, 2) + 1j * np.arange(8, 16).reshape(2, 2, 2)
     ragged = [np.arange(18).reshape(2, 3, 3), np.array([[[19.]], [[23.]]])]
@@ -486,7 +485,7 @@ def test_density_dense_and_ragged_keep_manifest_identity_and_values(tmp_path, sc
             group['input/kpoint_resolved'] = blocked
             if blocked:
                 metadata = group.create_group('output_metadata')
-                metadata['schema_version'] = schema_version
+                metadata['schema_version'] = 0
                 metadata['representation'] = 'orbital_basis'
                 channel = metadata.create_group('species/0')
                 channel['name'] = 'u'

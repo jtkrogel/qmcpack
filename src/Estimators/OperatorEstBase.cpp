@@ -38,22 +38,20 @@ OperatorEstBase::OperatorEstBase(const OperatorEstBase& oth)
       walkers_weight_(0)
 {}
 
-std::optional<int> OperatorEstBase::validateOutputIdentity(hdf_archive& file,
-                                                           int schema_version,
-                                                           std::optional<int> append_compatible_version) const
+bool OperatorEstBase::validateOutputIdentity(hdf_archive& file, int schema_version) const
 {
   if (!file.is_group(my_name_))
-    return std::nullopt;
+    return false;
   const std::string metadata = my_name_ + "/output_metadata";
   int existing_version       = -1;
   std::string existing_name, existing_type;
   if (!file.is_group(metadata) || !file.readEntry(existing_version, metadata + "/schema_version") ||
-      (existing_version != schema_version && existing_version != append_compatible_version.value_or(schema_version)) ||
+      existing_version != schema_version ||
       !file.readEntry(existing_type, metadata + "/type") || existing_type != my_type_ ||
       !file.readEntry(existing_name, metadata + "/name") || existing_name != my_name_)
     throw std::runtime_error(my_type_ + " " + my_name_ +
                              ": incompatible output schema on continuation; use a new output series");
-  return existing_version;
+  return true;
 }
 
 void OperatorEstBase::validateHistoryLayout(hdf_archive& file) const
@@ -135,7 +133,6 @@ void OperatorEstBase::writeMeasurementCell(hdf_archive& file, const ParticleSet&
   }
   if (lattice.SuperCellEnum != SUPERCELL_OPEN)
   {
-    // Existing HDF5 datasets keep their stored type when appending a version-0 history.
     file.write(TinyVector<Real, QMCTraits::DIM>(particles.getTwist()), "twist");
     file.write(std::string("simulation_cell"), "twist_frame");
   }

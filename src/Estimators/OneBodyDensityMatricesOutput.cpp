@@ -508,7 +508,7 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
   static auto& timer = createGlobalTimer("OneBodyDensityMatrixHDFRegistration", timer_level_fine);
   ScopedTimer measured(timer);
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
-  constexpr int schema_version = 1; // Twist metadata uses a fixed float64 storage type.
+  constexpr int schema_version = 0;
   const std::string convention = "direct";
   const bool species_summed    = input_.get_species_summed();
   using Integrator             = OneBodyDensityMatricesInput::Integrator;
@@ -517,8 +517,7 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
         : integrator == Integrator::UNIFORM                        ? "uniform"
                                                                    : "uniform_grid";
   const std::string domain     = all_space_density_ ? "all_space" : "finite_cell";
-  const auto existing_version  = validateOutputIdentity(file, schema_version, 0);
-  const bool continuing        = existing_version.has_value();
+  const bool continuing        = validateOutputIdentity(file, schema_version);
   if (continuing)
   {
     requireOutputField(file, "matrix_convention", convention);
@@ -536,7 +535,7 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
   if (instance_path.back() != '/')
     instance_path += '/';
   instance_path += my_name_;
-  writeVersionedMetadata(file, input_, schema_version, existing_version, "orbital_basis");
+  writeVersionedMetadata(file, input_, schema_version, continuing, "orbital_basis");
   file.push(hdf_path(my_name_) / "output_metadata");
   const std::string measure = is_spinor_ ? "dr^3*ds/(2*pi)" : "dr^3";
   const std::string normalization =

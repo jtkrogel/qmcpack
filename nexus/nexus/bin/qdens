@@ -524,7 +524,7 @@ class StatFile(QDBase):
                 if not description['legacy']:
                     if description['type'] != 'SpinDensity':
                         continue
-                    if description['schema_version'] not in (0, 1):
+                    if description['schema_version'] != 0:
                         raise ValueError(f'Unsupported SpinDensity schema version for {name!r}')
                     metadata = root['output_metadata']
                     grid, cell, corner, periodic = cartesian_density_geometry(metadata)

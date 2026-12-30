@@ -263,10 +263,9 @@ protected:
   void writeVersionedMetadata(hdf_archive& file,
                               const INPUT& input,
                               int schema_version,
-                              std::optional<int> existing_version,
+                              bool continuing,
                               const std::string& representation) const
   {
-    const bool continuing = existing_version.has_value();
     if (continuing)
     {
       validateHistoryLayout(file);
@@ -281,7 +280,7 @@ protected:
       file.pop();
     }
 
-    writeOutputMetadata(file, existing_version.value_or(schema_version), representation);
+    writeOutputMetadata(file, schema_version, representation);
     file.pop();
   }
 
@@ -297,10 +296,8 @@ protected:
   static void writeSpeciesMetadata(hdf_archive& file, const ParticleSet& particles, bool fixed = false);
 
   static void writeSpeciesProperties(hdf_archive& file, const SpeciesSet& species, int group, int population);
-  /// Return nullopt for a new instance, the stored version for compatible history, or throw on mismatch.
-  std::optional<int> validateOutputIdentity(hdf_archive& file,
-                                            int schema_version,
-                                            std::optional<int> append_compatible_version = std::nullopt) const;
+  /// Return true for a matching history, false for a new instance, and throw on mismatch.
+  bool validateOutputIdentity(hdf_archive& file, int schema_version) const;
   void validateHistoryLayout(hdf_archive& file) const;
   void validateSpeciesMetadata(hdf_archive& file, const ParticleSet& particles, bool fixed = false) const;
 

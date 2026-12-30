@@ -213,10 +213,10 @@ void SpinDensityNew::zero()
 void SpinDensityNew::registerOperatorEstimator(hdf_archive& file)
 {
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
-  constexpr int schema_version = 1; // Twist metadata uses a fixed float64 storage type.
-  const auto existing_version  = validateOutputIdentity(file, schema_version, 0);
+  constexpr int schema_version = 0;
+  const bool continuing        = validateOutputIdentity(file, schema_version);
   const auto& parameters       = grid_.parameters();
-  if (existing_version.has_value())
+  if (continuing)
     grid_.validateMetadata(file, my_name_, my_type_);
 
   h5desc_.clear();
@@ -225,7 +225,7 @@ void SpinDensityNew::registerOperatorEstimator(hdf_archive& file)
     h5desc_.emplace_back(hdf_path(my_name_) / "species" / std::to_string(species));
     h5desc_.back().set_dimensions({static_cast<int>(parameters.npoints)}, species * parameters.npoints);
   }
-  writeVersionedMetadata(file, input_, schema_version, existing_version, "cartesian_histogram");
+  writeVersionedMetadata(file, input_, schema_version, continuing, "cartesian_histogram");
   file.push(hdf_path(my_name_) / "output_metadata");
   grid_.writeMetadata(file);
   if (!output_particles_)

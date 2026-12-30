@@ -2838,10 +2838,9 @@ identifies a species in the estimator's optional fixed set. Their names and
 populations are recorded at corresponding paths under ``output_metadata``.
 This group also identifies the selected particle set, wavefunction,
 Hamiltonian, simulation cell and boundary conditions, when available.
-Periodic simulations record the reduced simulation-cell twist. Version 1
-stores twists as ``float64`` in both full- and mixed-precision builds,
-including 1RDM proposal reference twists. Version 0 histories can still be
-read and continued with their original schema and stored types. When a
+Periodic simulations record the reduced simulation-cell twist. Full- and
+mixed-precision builds store twists as ``float64``, including 1RDM
+proposal reference twists. When a
 primitive cell can be identified from the orbitals, ``tile_matrix``
 relates it to the simulation cell. For an appended VMC/DMC history,
 ``qmc_sections`` records half-open scalar-series block ranges for each
