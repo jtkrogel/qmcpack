@@ -126,12 +126,7 @@ SpinDensityInput::DerivedParameters SpinDensityInput::calculateDerivedParameters
   TinyVector<int, DIM> grid;
   if (have_dr_)
     for (int d = 0; d < DIM; ++d)
-    {
-      const Real count = std::ceil(std::sqrt(dot(lattice.Rv[d], lattice.Rv[d])) / dr_[d]);
-      if (!qmcplusplus::isfinite(count) || count < 1 || count > std::numeric_limits<int>::max())
-        throw UniformCommunicateError("Rectilinear grid: spacing produces unrepresentable dimensions");
-      grid[d] = static_cast<int>(count);
-    }
+      grid[d] = estimatorinput::uniformBinCount(std::sqrt(dot(lattice.Rv[d], lattice.Rv[d])), dr_[d]);
   else
     grid = grid_;
 

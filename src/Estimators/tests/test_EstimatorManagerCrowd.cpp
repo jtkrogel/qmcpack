@@ -265,7 +265,7 @@ void createElectronPair(ParticleSet& electrons, QMCTraits::RealType separation)
 }
 } // namespace
 
-TEST_CASE("PairCorrelation includes a partial final radial bin", "[estimators][pair_contract]")
+TEST_CASE("PairCorrelation uses uniform shells up to the cutoff", "[estimators][pair_contract]")
 {
   const SimulationCell cell;
   ParticleSet electrons(cell);
@@ -278,7 +278,7 @@ TEST_CASE("PairCorrelation includes a partial final radial bin", "[estimators][p
   FakeRandom<QMCTraits::FullPrecRealType> rng;
   estimator.accumulate({walker}, {electrons}, {}, {}, rng);
   REQUIRE(estimator.get_data().size() == 4);
-  const double shell_volume = 4 * M_PI / 3 * (1 - 0.9 * 0.9 * 0.9);
+  const double shell_volume = 4 * M_PI / 3 * (1 - 0.75 * 0.75 * 0.75);
   CHECK(estimator.get_data()[3] * shell_volume == Approx(1).epsilon(1e-6));
   estimator.zero();
   electrons.R[1] = {1, 0, 0};

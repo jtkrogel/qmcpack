@@ -1200,8 +1200,10 @@ Additional information:
    ``gofr_e_0_0``, ``gofr_e_0_1``, and ``gofr_e_1_1`` for up-up,
    up-down, and down-down correlations, respectively.
 
-Bin edges and exact shell volumes are recorded for every channel, including a
-partial final bin when only ``dr`` and the cutoff determine the resolution.
+With ``dr`` and no explicit bin count, the estimator uses the smallest number
+of equal-width bins covering the cutoff with width at most ``dr``. For example,
+a cutoff of 3 Bohr and ``dr="0.4"`` give eight bins of width 0.375 Bohr.
+Bin edges and exact shell volumes are recorded in the output metadata.
 Explicit bins, spacing and cutoff must agree. Existing histogram paths and
 ``values[blocks,bins]`` remain. Each channel also records its particle-set and
 species names, populations, pair population, normalization volume and formula.

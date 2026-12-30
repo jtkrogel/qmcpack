@@ -10,6 +10,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include "PairCorrelationEstimator.h"
+#include "EstimatorInput.h"
 #include <cmath>
 #include <limits>
 #include "CPU/math.hpp"
@@ -135,31 +136,19 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
   if (!qmcplusplus::isfinite(rmax_) || rmax_ <= 0)
     throw UniformCommunicateError("PairCorrelation requires a finite positive cutoff");
   num_bins_ = input_.get_nbins();
-  if (input_.get_explicit_set_delta())
+  if (input_.get_explicit_set_delta() && input_.get_explicit_set_nbins())
   {
-    delta_ = input_.get_delta();
-    if (input_.get_explicit_set_nbins())
-    {
-      const Real extent = delta_ * num_bins_;
-      if (input_.get_explicit_set_rmax() &&
-          std::abs(rmax_ - extent) > 32 * std::numeric_limits<Real>::epsilon() * std::max(rmax_, extent))
-        throw UniformCommunicateError("PairCorrelation: explicit bins, spacing and cutoff are inconsistent");
+    const Real extent = input_.get_delta() * num_bins_;
+    if (!qmcplusplus::isfinite(extent) || (input_.get_explicit_set_rmax() &&
+        std::abs(rmax_ - extent) > 32 * std::numeric_limits<Real>::epsilon() * std::max(rmax_, extent)))
+      throw UniformCommunicateError("PairCorrelation: explicit bins, spacing and cutoff are inconsistent");
+    if (!input_.get_explicit_set_rmax())
       rmax_ = extent;
-    }
-    else
-    {
-      const Real count = rmax_ / delta_;
-      if (!qmcplusplus::isfinite(count) || count > std::numeric_limits<int>::max())
-        throw UniformCommunicateError("PairCorrelation: requested histogram is too large");
-      // The final bin may be shorter than dr; its exact shell volume is used below.
-      const Real rounded   = std::round(count);
-      const Real tolerance = 32 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), count);
-      num_bins_ = std::max(1, static_cast<int>(std::abs(count - rounded) <= tolerance ? rounded : std::ceil(count)));
-    }
   }
-  else
-    delta_ = rmax_ / num_bins_;
+  else if (input_.get_explicit_set_delta())
+    num_bins_ = estimatorinput::uniformBinCount(rmax_, input_.get_delta());
 
+  delta_     = rmax_ / num_bins_;
   delta_inv_ = 1.0 / delta_;
   if (!qmcplusplus::isfinite(rmax_) || !qmcplusplus::isfinite(delta_inv_) || delta_ <= 0)
     throw UniformCommunicateError("PairCorrelation: derived histogram extent or spacing is not representable");

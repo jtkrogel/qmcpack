@@ -111,6 +111,14 @@ TEST_CASE("SpinDensityInput rejects invalid grid counts", "[estimators]")
 TEST_CASE("Rectilinear spacing and output sizes are checked before allocation", "[estimators][rectilinear]")
 {
   Libxml2Document doc;
+  Lattice unit;
+  unit.R.diagonal(1);
+  unit.reset();
+  REQUIRE(doc.parseFromString("<estimator type='spindensity'><parameter name='dr'>"
+                              "0.09999999999999999 0.4 2</parameter></estimator>"));
+  const auto grid = SpinDensityInput(doc.getRoot()).calculateDerivedParameters(unit).grid;
+  CHECK(grid == TinyVector<int, 3>(10, 3, 1));
+
   for (const auto spacing : {"0 1 1", "-0.1 1 1", "1e-300 1 1"})
   {
     REQUIRE(doc.parseFromString(std::string("<estimator type='spindensity'><parameter name='dr'>") +
