@@ -252,6 +252,19 @@ From the repository root, run the machine tests that cover the new definition:
      nexus/tests/test_machines.py::test_job_run_command \
      nexus/tests/test_machines.py::test_write_job
 
+If you change scheduler handling, also check :ref:`workflow recovery
+<static-workflow-recovery>`. Test valid and empty queues, failed queries,
+and resuming after the scheduler accepts a job but before Nexus saves its ID.
+These tests use local fixtures and an emulated queue.
+
+.. code-block:: bash
+
+   python -m pytest \
+     nexus/tests/test_scheduler_queries.py \
+     nexus/tests/test_workflow_accounting.py \
+     nexus/tests/test_submission_checkpoints.py \
+     nexus/tests/test_submission_recovery.py
+
 If the new machine requires an extra mandatory job field, either provide a safe
 default in the machine class or add a narrow special case in the relevant test,
 as ``summit`` and ``flight`` already do.

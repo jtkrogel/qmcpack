@@ -21,9 +21,11 @@ Nexus's Internal Modules
 * :py:mod:`.periodic_table`
 * :py:mod:`.project_manager`
 * :py:mod:`.simulation`
+* :py:mod:`.submission_recovery`
 * :py:mod:`.testing`
 * :py:mod:`.unit_converter`
 * :py:mod:`.utilities`
+* :py:mod:`.workstation_recovery`
 * :py:mod:`.xmlreader`
 
 
@@ -46,7 +48,9 @@ Nexus's Internal Modules
     periodic_table
     project_manager
     simulation
+    submission_recovery
     testing
     unit_converter
     utilities
+    workstation_recovery
     xmlreader

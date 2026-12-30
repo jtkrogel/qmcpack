@@ -189,7 +189,8 @@ Note that the flags ``created_directories``, ``got_dependencies``, ``exited_queu
     .. tab-item:: submitted
 
         The ``submitted`` flag indicates that a simulation has been submitted to Nexus's internal queue.
-        If a simulation should be re-tried using the existing input files, you can use the :ref:`nxs-sim-unset` command to set this flag to ``False``, which will cause Nexus to resubmit it.
+        Clearing ``submitted`` alone will not rerun a finished calculation.
+        To retry with the existing input, follow the :ref:`retry recipes <workflow-retry>`.
 
         .. important::
             This flag **does not** indicate that a simulation has been submitted to an external queue manager (e.g. SLURM) or that it has been started on a workstation.
@@ -279,7 +280,7 @@ Nexus retains your edited input. Clear the later flags to request another run:
 
 .. code-block:: bash
 
-    nxs-sim unset submitted finished got_output analyzed failed runs/water_scf/sim_water_scf/sim.p
+    nxs-sim unset submitted finished failed got_output analyzed runs/water_scf/sim_water_scf/sim.p
 
 **Edited files and submitted the job yourself:** wait for that job to finish.
 Keep ``submitted`` and ``finished`` set, and request fresh output collection
@@ -294,10 +295,9 @@ This last case does not request another submission. If necessary, use
 Nexus. These recipes also apply when continuing a copied workflow on another
 machine.
 
-Resetting the simulation or clearing ``submitted`` also clears ``exited_queue``, ``timed_out``,
-and the previous execution identity. Nexus archives any job-start records
-under ``sim_*/job-records.archive``. Keep the ``sim_*`` directory when moving
-a workflow.
+Resetting the simulation or clearing ``submitted`` also clears ``exited_queue``,
+``timed_out`` and the previous execution identity. Nexus archives any job-start
+records. See :ref:`workflow-recovery-files` for their location.
 
 When staging pseudopotentials from a library or a physical system, Nexus
 keeps a same-named file in the local run directory. Move that file aside
@@ -337,13 +337,47 @@ Show the selected simulation status indicators.
 ``showall``
 """""""""""
 
-Show all simulation properties.
+Show all fields saved in ``sim.p``. Older runs may lack some recovery
+fields. Use ``set`` and ``unset`` only for the status flags listed above.
 
-.. dropdown:: Example
+.. list-table::
+    :header-rows: 1
+    :widths: 32 68
+
+    * - Recovery field
+      - What it tells you
+    * - ``submission_state``
+      - ``waiting`` means queued inside Nexus. With ``attempting``, the job
+        may have launched before Nexus saved its ID. ``accepted`` means Nexus
+        recorded the ID. ``None`` means no launch step was recorded.
+    * - ``process_id``
+      - The scheduler job ID or workstation process ID, if known.
+        The ID can remain after the job ends.
+    * - ``process_identity``
+      - Details such as the start time help Nexus recognize a surviving
+        workstation process even when process IDs can be reused.
+    * - ``submission_script_hash``
+      - A checksum of the last submission script Nexus wrote. Nexus uses
+        it to recognize manual edits before submission.
+    * - ``_dependencies_deferred``
+      - If ``True``, Nexus must still fill in results from earlier simulations.
+    * - ``timestamps``
+      - When Nexus recorded each stage. The queue exit time starts the
+        wait for complete output.
+    * - ``block``
+      - If ``True``, pauses this simulation and its dependents.
+    * - ``block_subcascade``
+      - If ``True``, pauses dependents. This simulation can still run if
+        ``block`` is ``False``.
+    * - ``subcascade_finished``
+      - If ``True``, Nexus found no further work on this branch at its last
+        check. This can also happen when a simulation fails or is blocked.
+
+.. dropdown:: Example with abbreviated file list, checksum and timestamps
     :color: info
     :icon: code-square
 
-    .. code-block:: bash
+    .. code-block:: text
 
         > nxs-sim showall -v runs/water_scf/sim_water_scf/sim.p
         Loading sim images:
@@ -351,41 +385,45 @@ Show all simulation properties.
         Done!
 
         ./runs/water_scf/sim_water_scf/sim.p
-          analyzed:            True
-          analyzer_image:      'analyzer.p'
-          app_name:            'pw.x'
-          app_props:           ['mpi', 'serial']
-          block:               False
-          block_subcascade:    False
-          created_directories: True
-          errfile:             'water_scf.err'
-          exited_queue:        True
-          failed:              False
-          files:               {...}
-          finished:            True
-          got_dependencies:    True
-          got_output:          True
-          identifier:          'water_scf'
-          image_dir:           'sim_water_scf'
-          imlocdir:            './runs/water_scf/sim_water_scf'
-          imremdir:            './runs/water_scf/sim_water_scf'
-          imresdir:            './runs/water_scf/sim_water_scf'
-          infile:              'water_scf.in'
-          input_image:         'input.p'
-          locdir:              './runs/water_scf'
-          outfile:             'water_scf.out'
-          outputs:             None
-          path:                'water_scf'
-          process_id:          3080365
-          remdir:              './runs/water_scf'
-          resdir:              './runs/water_scf'
-          sent_files:          True
-          setup:               True
-          sim_image:           'sim.p'
-          subcascade_finished: False
-          submitted:           True
-          timed_out:           False
-          timestamps:          {...}
+          _dependencies_deferred: False
+          analyzed:               True
+          analyzer_image:         'analyzer.p'
+          app_name:               'pw.x'
+          app_props:              ['mpi', 'serial']
+          block:                  False
+          block_subcascade:       False
+          created_directories:    True
+          errfile:                'water_scf.err'
+          exited_queue:           True
+          failed:                 False
+          files:                  {...}
+          finished:               True
+          got_dependencies:       True
+          got_output:             True
+          identifier:             'water_scf'
+          image_dir:              'sim_water_scf'
+          imlocdir:               './runs/water_scf/sim_water_scf'
+          imremdir:               './runs/water_scf/sim_water_scf'
+          imresdir:               './runs/water_scf/sim_water_scf'
+          infile:                 'water_scf.in'
+          input_image:            'input.p'
+          locdir:                 './runs/water_scf'
+          outfile:                'water_scf.out'
+          outputs:                None
+          path:                   'water_scf'
+          process_id:             3080365
+          process_identity:       None
+          remdir:                 './runs/water_scf'
+          resdir:                 './runs/water_scf'
+          sent_files:             True
+          setup:                  True
+          sim_image:              'sim.p'
+          subcascade_finished:    False
+          submission_script_hash: 'sha256:...'
+          submission_state:       'accepted'
+          submitted:              True
+          timed_out:              False
+          timestamps:             {...}
 
 .. _nxs-sim-complete:
 
@@ -483,28 +521,29 @@ Set the specified simulation status flags to ``True``.
 ``unset``
 """""""""
 
-Set the specified simulation status flags to ``False``. The opposite of ``set``
+Set the selected flags to ``False``. Clearing ``submitted`` also clears
+``exited_queue`` and ``timed_out``. This example prepares a timed-out
+calculation for another attempt using the existing input.
 
 .. dropdown:: Example
     :color: info
     :icon: code-square
 
-    .. code-block:: bash
+    .. code-block:: text
 
-        > nxs-sim unset -v setup sent_files submitted runs/water_*/sim_*/sim.p
+        > nxs-sim unset -v submitted finished failed got_output analyzed runs/water_scf/sim_water_scf/sim.p
         Loading sim images:
-          ./runs/water_relax/sim_water_relax/sim.p
           ./runs/water_scf/sim_water_scf/sim.p
         Done!
 
-        ./runs/water_relax/sim_water_relax/sim.p
-          setup:      True -> False (and removing timestamp)
-          sent_files: True -> False (and removing timestamp)
-          submitted:  True -> False (also setting sim.process_id to None and removing timestamp)
         ./runs/water_scf/sim_water_scf/sim.p
-          setup:      True -> False (and removing timestamp)
-          sent_files: True -> False (and removing timestamp)
-          submitted:  True -> False (also setting sim.process_id to None and removing timestamp)
+          submitted:    True -> False (also setting sim.process_id to None and removing timestamp)
+          finished:     True -> False (and removing timestamp)
+          failed:       True -> False (and removing timestamp)
+          got_output:   False -> False
+          analyzed:     False -> False
+          exited_queue: True -> False (and removing timestamp)
+          timed_out:    True -> False (and removing timestamp)
         Changes completed.
 
 .. _nxs-sim-backup:
@@ -512,7 +551,7 @@ Set the specified simulation status flags to ``False``. The opposite of ``set``
 ``backup``
 """"""""""
 
-Make a backup of the specified simulation image file at ``sim_backup.p``.
+Copy ``sim.p`` to ``backup_sim.p`` in the same directory.
 
 .. dropdown:: Example
     :color: info
@@ -547,8 +586,8 @@ Make a backup of the specified simulation image file at ``sim_backup.p``.
 ``restore``
 """""""""""
 
-Take a backup of the specified simulation image file at ``sim_backup.p``
-and copy it back to ``sim.p``.
+Copy ``backup_sim.p`` back to ``sim.p``. This restores only the saved
+simulation state. It leaves job-start records and calculation files unchanged.
 
 .. dropdown:: Example
     :color: info

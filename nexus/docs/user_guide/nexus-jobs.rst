@@ -424,10 +424,9 @@ permissions are not part of this check. Manually edited scripts are preserved. O
 from older saved states without a checksum, existing scripts are preserved.
 An explicit simulation reset requests fresh file generation.
 
-For batch-job recovery, Nexus may add ``sim_*/record_job.sh`` and
-``sim_*/job-<job-ID>.started`` files. Keep these with the workflow. The generated
-submission script invokes the helper in one line; a missing helper does not
-prevent the calculation from running.
+A generated batch script can call ``record_job.sh`` to record the job ID
+at startup. If the helper is missing, the calculation can still run.
+See :ref:`workflow-recovery-files` for the files to keep.
 
 If you supply a complete submission script through ``job(template=...)``, put
 ``@NEXUS_RECORD_JOB@`` on its own line before the application command to include

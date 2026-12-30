@@ -21,6 +21,14 @@ queue-size limit remain eligible for submission as space opens.
 Queue departure alone does not establish success: Nexus checks the simulation
 output before allowing dependent calculations to proceed.
 
+If Nexus says a submission **requires review**, check the scheduler's queue
+and job history for the job name and run directory. Compare the job IDs
+with any ``sim_*/job-*.started`` files. If the job is active or you are
+unsure, keep the saved state and avoid resubmitting. Rerun Nexus once the
+job can be identified. If it ended, check its output. If the scheduler
+never accepted it, you can retry with the existing input. See the
+:ref:`retry recipes <workflow-retry>`.
+
 On a workstation, Nexus monitors a surviving calculation without starting a
 second copy. If the calculation process has stopped without finishing, Nexus
 starts it again from the beginning. Any restart from an application checkpoint
@@ -56,6 +64,45 @@ Older saved simulation images remain supported. New writes replace ``sim.p``
 only after the new image is fully written, so an interrupted write preserves
 the previous valid image. Required file copies, including pseudopotentials,
 are also replaced only after copying finishes.
+
+
+.. _workflow-recovery-files:
+
+Recovery Files
+--------------
+
+Keep the ``sim_<identifier>`` directories when copying a workflow. For
+example, look in ``runs/water_scf/sim_water_scf/`` for a simulation named
+``water_scf`` in ``runs/water_scf/``. Batch jobs can also leave start
+records there. Workstation jobs store process details in ``sim.p``.
+
+.. list-table::
+    :header-rows: 1
+    :widths: 38 62
+
+    * - File or directory
+      - Purpose
+    * - ``sim.p``
+      - Saved progress and launch details. Inspect them with :ref:`nxs-sim-showall`.
+    * - ``input.p`` and ``analyzer.p``
+      - Nexus saves the input during setup and the analyzer after analysis.
+        Keep the results directory too if Nexus stores the analyzer there.
+    * - ``record_job.sh``
+      - Optional helper that the batch script runs when the job starts.
+    * - ``job-<job-ID>.started``
+      - Records the batch job ID, start time and run location. It can identify
+        a job that started while Nexus was stopped. It does not indicate success.
+    * - ``job-records.archive/reset-<N>/``
+      - Earlier start records moved aside on reset or when clearing ``submitted``.
+        Nexus ignores these during recovery. Keep them for run history.
+    * - ``backup_sim.p``
+      - Created by :ref:`nxs-sim-backup`. Keep it if you want to restore that state.
+
+An interruption can leave hidden temporary files beside their destinations.
+These include ``.nexus-image-*.tmp``, ``.nexus-copy-*.tmp``, ``.nexus-job-*``,
+``.record_job.*`` and ``.job-*.started.tmp.*``. Nexus ignores them on resume.
+You can remove leftovers to reclaim space once Nexus and the jobs writing
+those files have stopped.
 
 
 .. _internal_nexus_errors:
