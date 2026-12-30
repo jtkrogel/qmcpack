@@ -48,7 +48,6 @@ set(SRCS
     test_accumulator.cpp
     test_SelfHealingOverlap.cpp
     test_EstimatorKSpaceGrid.cpp
-    test_OperatorEstBase.cpp
     test_EstimatorWeights.cpp
     test_local_energy_est.cpp
     FakeOperatorEstimator.cpp

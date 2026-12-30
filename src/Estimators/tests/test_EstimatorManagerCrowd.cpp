@@ -253,15 +253,23 @@ TEST_CASE("PairCorrelation source tables and species populations", "[estimators]
   }
 }
 
-TEST_CASE("PairCorrelation includes a partial final radial bin", "[estimators][pair_contract]")
+namespace
 {
-  const SimulationCell cell;
-  ParticleSet electrons(cell);
+void createElectronPair(ParticleSet& electrons, QMCTraits::RealType separation)
+{
   electrons.setName("e");
   electrons.getSpeciesSet().addSpecies("u");
   electrons.create({2});
   electrons.R[0] = {0, 0, 0};
-  electrons.R[1] = {0.95, 0, 0};
+  electrons.R[1] = {separation, 0, 0};
+}
+} // namespace
+
+TEST_CASE("PairCorrelation includes a partial final radial bin", "[estimators][pair_contract]")
+{
+  const SimulationCell cell;
+  ParticleSet electrons(cell);
+  createElectronPair(electrons, 0.95);
   Libxml2Document doc;
   REQUIRE(doc.parseFromString(R"(<estimator type="PairCorrelation" rmax="1" dr="0.3"/>)"));
   PairCorrelationEstimator estimator(PairCorrelationInput(doc.getRoot()), {}, electrons);
@@ -292,10 +300,7 @@ TEST_CASE("PairCorrelation appends radial blocks to HDF", "[estimators][pair_con
   if (OHMMS::Controller->rank() != 0) return;
   const SimulationCell cell;
   ParticleSet electrons(cell);
-  electrons.setName("e");
-  electrons.getSpeciesSet().addSpecies("u");
-  electrons.create({2});
-  electrons.R[0] = {0, 0, 0};
+  createElectronPair(electrons, 0.1);
   Libxml2Document doc;
   REQUIRE(doc.parseFromString(R"(<estimator type="PairCorrelation" name="gofr" num_bin="4" rmax="1"/>)"));
   PairCorrelationEstimator estimator(PairCorrelationInput(doc.getRoot()), {}, electrons);
@@ -415,11 +420,7 @@ TEST_CASE("PairCorrelation crowd clones retain independent measurements", "[esti
 {
   const SimulationCell cell;
   ParticleSet particles(cell);
-  particles.setName("e");
-  particles.getSpeciesSet().addSpecies("up");
-  particles.create({2});
-  particles.R[0] = {0, 0, 0};
-  particles.R[1] = {0.25, 0, 0};
+  createElectronPair(particles, 0.25);
   Libxml2Document doc;
   REQUIRE(doc.parseFromString("<estimator type='PairCorrelation' num_bin='2' rmax='1'/>"));
   PairCorrelationEstimator estimator(PairCorrelationInput(doc.getRoot()), {}, particles);
