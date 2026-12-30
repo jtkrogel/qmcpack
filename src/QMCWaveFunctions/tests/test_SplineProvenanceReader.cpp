@@ -91,7 +91,7 @@ double evaluatedSquaredNorm(SPOSet& spo, ParticleSet& electrons)
   for (int cell = 0; cell < 4; ++cell)
     for (int node = 0; node < 8; ++node)
     {
-      electrons.R[0] = {cell + .5 * (1 + nodes[node]), .73, 1.17};
+      electrons.R[0] = {QMCTraits::RealType(cell + .5 * (1 + nodes[node])), .73, 1.17};
       spo.evaluateValue(electrons, 0, values);
       integral += weights[node] * std::norm(std::complex<double>(values[0])) / 8;
     }
@@ -330,7 +330,7 @@ TEST_CASE("Rotated spline provenance reconstructs native cross-k values", "[wave
   const double x[] = {.31, 2.7, 9.1};
   for (int p = 0; p < 3; ++p)
   {
-    electrons.R[0] = {x[p], .73, 1.17};
+    electrons.R[0] = {QMCTraits::RealType(x[p]), .73, 1.17};
     spo->evaluateValue(electrons, 0, values);
     for (int i = 0; i < 2; ++i)
     {
@@ -365,7 +365,7 @@ TEST_CASE("Rotated spline provenance reconstructs native cross-k values", "[wave
     }
     for (int p = 0; p < 3; ++p)
     {
-      electrons.R[0] = {x[p], .73, 1.17};
+      electrons.R[0] = {QMCTraits::RealType(x[p]), .73, 1.17};
       spo->evaluateValue(electrons, 0, values);
       std::complex<double> reconstructed{};
       for (const auto& term : axis.expansion)
