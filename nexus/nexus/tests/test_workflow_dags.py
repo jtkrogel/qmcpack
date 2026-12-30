@@ -34,10 +34,10 @@ def workflow_context(tmp_path, monkeypatch):
     monkeypatch.setattr(ProjectManager, 'machine', machine)
     monkeypatch.setattr(Job, 'machine', machine.name)
     nexus_config.restore_defaults()
-    nexus_config.local_directory = str(tmp_path)
+    nexus_config.local_directory  = str(tmp_path)
     nexus_config.remote_directory = str(tmp_path)
-    nexus_config.sleep = 0.005
-    nexus_config.quiet = True
+    nexus_config.sleep            = 0.005
+    nexus_config.quiet            = True
     context = SimpleNamespace(root=tmp_path, machine=machine, event_log=tmp_path/'events.jsonl')
     try:
         yield context
@@ -58,16 +58,17 @@ def workflow_context(tmp_path, monkeypatch):
         Simulation.all_sims = old_sims
         Simulation.sim_directories.update(old_directories)
         Simulation.sim_count = old_count
-        Job.job_count = old_job_count
+        Job.job_count        = old_job_count
 
 
 def make_sim(context, label, seed, dependencies=(), fail=False):
     return WorkflowSimulation(
-        identifier=label, path=label,
-        job=job(machine=context.machine.name, cores=1, serial=True),
-        input=WorkflowInput(label, seed, context.event_log, fail=fail),
-        dependencies=list(dependencies),
-    )
+        identifier   = label,
+        path         = label,
+        job          = job(machine=context.machine.name, cores=1, serial=True),
+        input        = WorkflowInput(label, seed, context.event_log, fail=fail),
+        dependencies = list(dependencies),
+        )
 
 
 def run_project(context, simulations, on_progress=None):
@@ -214,8 +215,11 @@ def test_large_independent_components_actually_overlap(workflow_context):
             observed.append(sorted(roots))
             release.touch()
     try:
-        exercise_graph(context, graph, mixed_control=True, root_gate=release,
-                       on_progress=release_after_all_roots_start)
+        exercise_graph(context, graph,
+                       mixed_control = True,
+                       root_gate     = release,
+                       on_progress   = release_after_all_roots_start
+                       )
         assert observed == [sorted(roots)]
     finally:
         release.touch()
@@ -261,10 +265,13 @@ class CommandWorkflowSimulation(WorkflowSimulation):
 def test_dependency_incorporation_renews_actual_application_command(workflow_context):
     context = workflow_context
     producer = make_sim(context, 'A', 17)
-    consumer = CommandWorkflowSimulation(identifier='B', path='B',
-        job=job(machine=context.machine.name, cores=1, serial=True),
-        input=WorkflowInput('B', 3, context.event_log),
-        dependencies=[(producer, 'value')])
+    consumer = CommandWorkflowSimulation(
+        identifier   = 'B',
+        path         = 'B',
+        job          = job(machine=context.machine.name, cores=1, serial=True),
+        input        = WorkflowInput('B', 3, context.event_log),
+        dependencies = [(producer, 'value')]
+        )
     assert 'NEXUS_COMMAND_PAYLOAD=0 ' in consumer.job.app_command
     run_project(context, [producer, consumer])
     actual = json.loads(consumer.result_path().read_text())

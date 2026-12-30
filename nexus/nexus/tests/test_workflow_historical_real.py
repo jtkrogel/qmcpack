@@ -32,16 +32,21 @@ def test_historical_relaxation_cache_feeds_new_written_scf(tmp_path, version, ca
         for name, digest in provenance['files'].items():
             assert hashlib.sha256((original / name).read_bytes()).hexdigest() == digest
         shutil.copytree(original, tmp_path, dirs_exist_ok=True)
-        nexus_config.local_directory = str(tmp_path)
+        nexus_config.local_directory  = str(tmp_path)
         nexus_config.remote_directory = str(tmp_path)
-        nexus_config.runs = ''
-        nexus_config.results = 'results'
-        nexus_config.quiet = True
+        nexus_config.runs             = ''
+        nexus_config.results          = 'results'
+        nexus_config.quiet            = True
         create_pseudo_files(tmp_path, ['C.BFD.upf'])
         initial = PwscfInput(tmp_path / 'relax' / 'relax.in')
         system = initial.return_system(C=4)
-        producer = Pwscf(identifier='relax', path='relax', input=initial,
-                         system=system, job=job(machine='ws1', cores=1))
+        producer = Pwscf(
+                         identifier = 'relax',
+                         path       = 'relax',
+                         input      = initial,
+                         system     = system,
+                         job        = job(machine='ws1', cores=1)
+                         )
         if version == 'current':
             producer.save_analyzer_image(producer.analyzer_type(producer, analyze=True))
         image = Path(producer.imresdir) / producer.analyzer_image
@@ -55,8 +60,13 @@ def test_historical_relaxation_cache_feeds_new_written_scf(tmp_path, version, ca
         for label in ('scf_left', 'scf_right'):
             input = PwscfInput(tmp_path / 'relax' / 'relax.in')
             input.control.calculation = 'scf'
-            consumer = Pwscf(identifier=label, path=label, input=input,
-                             system=system.copy(), job=job(machine='ws1', cores=1))
+            consumer = Pwscf(
+                             identifier = label,
+                             path       = label,
+                             input      = input,
+                             system     = system.copy(),
+                             job        = job(machine='ws1', cores=1)
+                             )
             consumer.depends(producer, 'structure')
             assert producer.check_result('structure', consumer)
             consumer.create_directories()

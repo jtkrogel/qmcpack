@@ -26,19 +26,25 @@ from .test_vasp_simulation import setup_vasp_sim
 
 
 def configure(root):
-    nexus_config.local_directory = str(root)
+    nexus_config.local_directory  = str(root)
     nexus_config.remote_directory = str(root)
-    nexus_config.runs = ''
-    nexus_config.results = ''
-    nexus_config.quiet = True
+    nexus_config.runs             = ''
+    nexus_config.results          = ''
+    nexus_config.quiet            = True
 
 
 def pwscf(label, **kwargs):
     sync = kwargs.pop('sync_from_scf', None)
     directory = kwargs.pop('path', label)
-    simulation = generate_pwscf(identifier=label, path=directory,
-                          job=job(machine='ws1', cores=1), system=get_system(),
-                          pseudos=['C.BFD.upf'], ecutwfc=20, **kwargs)
+    simulation = generate_pwscf(
+                          identifier = label,
+                          path       = directory,
+                          job        = job(machine='ws1', cores=1),
+                          system     = get_system(),
+                          pseudos    = ['C.BFD.upf'],
+                          ecutwfc    = 20,
+                          **kwargs
+                          )
     if sync is not None:
         simulation.sync_from_scf = sync
     return simulation
@@ -151,9 +157,9 @@ def test_incomplete_output_after_queue_exit_has_bounded_failure(tmp_path):
     sim.create_directories()
     (Path(sim.locdir)/sim.outfile).write_text('Application began initialization\n')
     (Path(sim.locdir)/sim.errfile).write_text('External launcher exited unexpectedly\n')
-    sim.job.finished=True
-    nexus_config.timeout=1
-    sim.timestamps.exited_queue=(datetime.now().astimezone()-timedelta(minutes=10)).isoformat()
+    sim.job.finished            =True
+    nexus_config.timeout        =1
+    sim.timestamps.exited_queue =(datetime.now().astimezone()-timedelta(minutes=10)).isoformat()
     sim.check_status()
     # Current status handling starts its countdown on the first poll.
     # A second ordinary poll must enforce the already-expired grace budget.
@@ -172,8 +178,8 @@ def test_partial_output_can_complete_during_grace_period(tmp_path):
     output=Path(sim.locdir)/sim.outfile
     output.write_text('Application began initialization\n')
     (Path(sim.locdir)/sim.errfile).touch()
-    sim.job.finished=True
-    sim.timestamps.exited_queue=datetime.now().astimezone().isoformat()
+    sim.job.finished            =True
+    sim.timestamps.exited_queue =datetime.now().astimezone().isoformat()
     sim.check_status()
     assert not sim.finished and not sim.failed
     output.write_text('Application began initialization\nJOB DONE.\n')
@@ -190,13 +196,19 @@ def test_analyzer_selected_jastrow_passes_to_written_consumers(tmp_path):
     configure(tmp_path)
     create_pseudo_files(tmp_path, ['C.BFD.xml'])
     recorded=TEST_DIR/'test_qmcpack_analyzer_files/diamond_gamma/opt'
-    optimizer=Qmcpack(identifier='opt',path='optimization',
-                     job=job(machine='ws1',cores=1),system=get_system(),
-                     input=QmcpackInput(recorded/'opt.in.xml'))
+    optimizer=Qmcpack(
+                     identifier = 'opt',
+                     path       = 'optimization',
+                     job        = job(machine='ws1',cores=1),
+                     system     = get_system(),
+                     input      = QmcpackInput(recorded/'opt.in.xml')
+                     )
     optimizer.create_directories()
     shutil.copytree(recorded,optimizer.locdir,dirs_exist_ok=True)
     optimizer.analysis_request=QmcpackAnalysisRequest(
-        source=str(Path(optimizer.locdir)/optimizer.infile),equilibration=5)
+        source        = str(Path(optimizer.locdir)/optimizer.infile),
+        equilibration = 5
+        )
     optimizer.finished=True  # recorded completed application, no executable run
     optimizer.analyze()
     assert optimizer.analyzed
@@ -208,9 +220,14 @@ def test_analyzer_selected_jastrow_passes_to_written_consumers(tmp_path):
               for item in ElementTree.parse(chosen).findall('.//jastrow//coefficients')}
     assert len(expected)>0
     for label in ('jastrow_left','jastrow_right'):
-        consumer=generate_qmcpack(identifier=label,path=label,
-                     job=job(machine='ws1',cores=1),system=get_system(),
-                     pseudos=['C.BFD.xml'],jastrows=[])
+        consumer=generate_qmcpack(
+                     identifier = label,
+                     path       = label,
+                     job        = job(machine='ws1',cores=1),
+                     system     = get_system(),
+                     pseudos    = ['C.BFD.xml'],
+                     jastrows   = []
+                     )
         consumer.depends(optimizer,'jastrow')
         consumer.create_directories()
         consumer.get_dependencies()

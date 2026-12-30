@@ -31,8 +31,12 @@ def observe_process(pid):
             fields = (directory/'stat').read_text().rsplit(')', 1)[1].split()
             if fields[0] in ('Z', 'X'):
                 return None
-            result = dict(host_identity(), pid=pid, start=fields[19],
-                          parent=int(fields[1]), uid=directory.stat().st_uid)
+            result = dict(host_identity(),
+                          pid    = pid,
+                          start  = fields[19],
+                          parent = int(fields[1]),
+                          uid    = directory.stat().st_uid
+                          )
             if result['uid'] != os.getuid():
                 result.update(cwd=None, command=[], execution_id=None)
                 return result
@@ -57,8 +61,11 @@ def observe_process(pid):
             return None
     # Portable POSIX fallback; lstart, unlike elapsed time, survives reattachment.
     result = subprocess.run(['ps', '-p', str(pid), '-o', 'stat=', '-o', 'lstart=',
-                             '-o', 'uid=', '-o', 'command='], capture_output=True, text=True,
-                            env=dict(os.environ, LC_ALL='C'))
+                             '-o', 'uid=', '-o', 'command='],
+                            capture_output = True,
+                            text           = True,
+                            env            = dict(os.environ, LC_ALL='C')
+                            )
     if result.returncode == 1 or len(result.stdout.strip())==0:
         return None
     if result.returncode!=0:
@@ -69,11 +76,20 @@ def observe_process(pid):
     if fields[0].startswith(('Z', 'X')):
         return None
     environment = subprocess.run(['ps', 'eww', '-p', str(pid), '-o', 'command='],
-                                 capture_output=True, text=True, env=dict(os.environ, LC_ALL='C'))
+                                 capture_output = True,
+                                 text           = True,
+                                 env            = dict(os.environ, LC_ALL='C')
+                                 )
     token = re.search(r'(?:^|\s)'+EXECUTION_ENV+r'=([0-9a-f]{32})(?:\s|$)', environment.stdout)
-    return dict(host_identity(), pid=pid, start=' '.join(fields[1:6]),
-                parent=None, uid=int(fields[6]), cwd=None,
-                command=shlex.split(fields[7]), execution_id=token.group(1) if token is not None else None)
+    return dict(host_identity(),
+                pid          = pid,
+                start        = ' '.join(fields[1:6]),
+                parent       = None,
+                uid          = int(fields[6]),
+                cwd          = None,
+                command      = shlex.split(fields[7]),
+                execution_id = token.group(1) if token is not None else None
+                )
 
 
 def same_execution(saved, observed):
@@ -139,8 +155,11 @@ def checkpoint(sim, state, pid=None, *, directory):
         sim.submission_state = state
         if state == 'attempting':
             sim.process_id = None
-            sim.process_identity = dict(host_identity(), attempted_at_ns=time.time_ns(),
-                                        cores=sim.job.cores, execution_id=uuid.uuid4().hex)
+            sim.process_identity = dict(host_identity(),
+                                        attempted_at_ns = time.time_ns(),
+                                        cores           = sim.job.cores,
+                                        execution_id    = uuid.uuid4().hex
+                                        )
             sim.job._workstation_execution_id = sim.process_identity['execution_id']
         else:
             identity = observe_process(pid)
@@ -167,9 +186,9 @@ def launch_environment(job, environment):
 def outputs_complete(sim):
     """A subclass must establish completion from existing application evidence."""
     probe = copy(sim)
-    probe.job = copy(sim.job)
-    probe.input = deepcopy(sim.input)
-    probe.restartable = False
+    probe.job          = copy(sim.job)
+    probe.input        = deepcopy(sim.input)
+    probe.restartable  = False
     # Do not turn an unknown exit status into success for subclasses that only
     # echo job.finished. A completion marker/result must stand on its own.
     probe.job.finished = False
@@ -214,15 +233,18 @@ def restore(sim, *, observe_only=False):
         identity['cores'] = saved.get('cores', machine.cores)
         sim.process_id = job.system_id = observed['pid']
         sim.process_identity = identity
-        job.finished = False
-        job.status = job.states.running
+        job.finished         = False
+        job.status           = job.states.running
         machine.running.add(iid)
-        machine.processes[observed['pid']] = obj(job=job, recovered_identity=identity,
-                                                cores=identity['cores'])
+        machine.processes[observed['pid']] = obj(
+                                                job                = job,
+                                                recovered_identity = identity,
+                                                cores              = identity['cores']
+                                                )
     else:
         job.system_id = sim.process_id
-        job.finished = True
-        job.status = job.states.finished
+        job.finished  = True
+        job.status    = job.states.finished
         machine.finished.add(iid)
     sim.submission_state = 'accepted'
     sim.save_image()

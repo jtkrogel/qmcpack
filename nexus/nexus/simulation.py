@@ -356,28 +356,28 @@ class Simulation(NexusCore):
         self,
         *,
         job: Job,
-        identifier: str | None = None,
-        path: PathLike = '',
-        infile: PathLike | None = None,
-        outfile: PathLike | None = None,
-        errfile: PathLike | None = None,
-        nexus_logfile: PathLike | None = None,
-        imagefile: PathLike | None = None,
-        input: SimulationInput | None = None,
-        files: Collection[PathLike] | None = None,
+        identifier: str | None                                                     = None,
+        path: PathLike                                                             = '',
+        infile: PathLike | None                                                    = None,
+        outfile: PathLike | None                                                   = None,
+        errfile: PathLike | None                                                   = None,
+        nexus_logfile: PathLike | None                                             = None,
+        imagefile: PathLike | None                                                 = None,
+        input: SimulationInput | None                                              = None,
+        files: Collection[PathLike] | None                                         = None,
         dependencies: tuple[Simulation, str] | list[tuple[Simulation, str]] | None = None,
-        analysis_request: QmcpackAnalysisRequest | None = None,
-        block: bool = False,
-        block_subcascade: bool = False,
-        app_name: str | PathLike | None = None,
-        app_props: Collection[str] | None = None,
-        system: PhysicalSystem | None = None,
-        skip_submit: bool | None = None,
-        force_write: bool = False,
-        simlabel: str | None = None,
-        fake_sim: bool | None = None,
-        restartable: bool = False,
-        force_restart: bool = False,
+        analysis_request: QmcpackAnalysisRequest | None                            = None,
+        block: bool                                                                = False,
+        block_subcascade: bool                                                     = False,
+        app_name: str | PathLike | None                                            = None,
+        app_props: Collection[str] | None                                          = None,
+        system: PhysicalSystem | None                                              = None,
+        skip_submit: bool | None                                                   = None,
+        force_write: bool                                                          = False,
+        simlabel: str | None                                                       = None,
+        fake_sim: bool | None                                                      = None,
+        restartable: bool                                                          = False,
+        force_restart: bool                                                        = False,
     ):
         cls = self.__class__
         # User specified variables
@@ -452,35 +452,35 @@ class Simulation(NexusCore):
                 )
             raise TypeError(msg)
 
-        self.created_directories = False
-        self.got_dependencies = False
-        self.setup      = False
-        self.sent_files = False
-        self.submitted  = False
-        self.finished   = False
-        self.failed     = False
-        self.got_output = False
-        self.analyzed   = False
-        self.timestamps = obj()
-        self.timeout_started = False
-        self.subcascade_finished = False
-        self.block            = block
-        self.block_subcascade = block_subcascade
-        self.skip_submit    = skip_submit if skip_submit is not None else nexus_config.skip_submit
-        self.force_write    = force_write
-        self.loaded         = False
-        self.process_id     = None
-        self.submission_state = None # Legacy/unknown until registered for batch submission.
-        self.process_identity = None
-        self.submission_script_hash = None
-        self._dependencies_deferred = False
-        self._submission_recovery_pending = False
-        self._submission_recovery_unresolved = False
-        self._submission_retry_at = 0.0
-        self._submission_passive_retry_at = 0.0
-        self._submission_seen_unowned = None
-        self._submission_receipt_stamp = None
-        self._submission_recovery_started = None
+        self.created_directories               = False
+        self.got_dependencies                  = False
+        self.setup                             = False
+        self.sent_files                        = False
+        self.submitted                         = False
+        self.finished                          = False
+        self.failed                            = False
+        self.got_output                        = False
+        self.analyzed                          = False
+        self.timestamps                        = obj()
+        self.timeout_started                   = False
+        self.subcascade_finished               = False
+        self.block                             = block
+        self.block_subcascade                  = block_subcascade
+        self.skip_submit                       = skip_submit if skip_submit is not None else nexus_config.skip_submit
+        self.force_write                       = force_write
+        self.loaded                            = False
+        self.process_id                        = None
+        self.submission_state                  = None # Legacy/unknown until registered for batch submission.
+        self.process_identity                  = None
+        self.submission_script_hash            = None
+        self._dependencies_deferred            = False
+        self._submission_recovery_pending      = False
+        self._submission_recovery_unresolved   = False
+        self._submission_retry_at              = 0.0
+        self._submission_passive_retry_at      = 0.0
+        self._submission_seen_unowned          = None
+        self._submission_receipt_stamp         = None
+        self._submission_recovery_started      = None
         self._submission_absence_confirmations = 0
 
         if infile is None:
@@ -653,8 +653,8 @@ class Simulation(NexusCore):
 
 
     def reset_indicators(self):
-        self.submission_state = None
-        self.process_identity = None
+        self.submission_state       = None
+        self.process_identity       = None
         self._dependencies_deferred = False
         # Explicit reset starts a new execution; old receipts are history.
         if self.job is not None and self.job.batch_mode:
@@ -1076,8 +1076,12 @@ class Simulation(NexusCore):
                 destination = destination.resolve()
             temporary = None
             try:
-                with tempfile.NamedTemporaryFile(dir=destination.parent,
-                        prefix='.nexus-copy-',suffix='.tmp',delete=False) as stream:
+                with tempfile.NamedTemporaryFile(
+                        dir    = destination.parent,
+                        prefix = '.nexus-copy-',
+                        suffix = '.tmp',
+                        delete = False
+                        ) as stream:
                     temporary = Path(stream.name)
                 # Publish only after both contents and metadata have copied.
                 shutil.copy2(sourcefile,temporary)
@@ -1275,8 +1279,11 @@ class Simulation(NexusCore):
             target.parent.mkdir(parents=True, exist_ok=True)
             temporary = None
             try:
-                with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.nexus-job-',
-                                                 delete=False) as stream:
+                with tempfile.NamedTemporaryFile(
+                                                 dir    = target.parent,
+                                                 prefix = '.nexus-job-',
+                                                 delete = False
+                                                 ) as stream:
                     temporary = Path(stream.name)
                     stream.write(content)
                     stream.flush()
@@ -1377,8 +1384,8 @@ class Simulation(NexusCore):
                 if submission_recovery.checkpoints_enabled(self):
                     submission_recovery.bind_checkpoint(self)
                     self.submission_state = 'waiting'
-                    self.process_id = None
-                    self.job.system_id = None
+                    self.process_id       = None
+                    self.job.system_id    = None
                 elif isinstance(self.job.get_machine(), Workstation) and not nexus_config.generate_only:
                     workstation_recovery.bind_checkpoint(self)
                     self.submission_state = 'waiting'
@@ -1690,7 +1697,7 @@ class Simulation(NexusCore):
                 if not self.bundled and not self.finished and not self.block:
                     self.bind_submission_preparation()
                     self._submission_recovery_pending = True
-                    self.job.system_id = self.process_id
+                    self.job.system_id                = self.process_id
             else:
                 # continue from interruption
                 if self.submitted and not self.finished and not nexus_config.preparation_only:
@@ -1800,8 +1807,13 @@ class Simulation(NexusCore):
                     self.submitted = True
                     self.record_timestamp('submitted')
                     self.job._workstation_checkpoint('attempting')
-                process = Popen(command,env=workstation_recovery.launch_environment(job,env) if local_checkpoint else env,
-                                stdout=fout,stderr=ferr,shell=True,close_fds=True)
+                process = Popen(command,
+                                env       = workstation_recovery.launch_environment(job,env) if local_checkpoint else env,
+                                stdout    = fout,
+                                stderr    = ferr,
+                                shell     = True,
+                                close_fds = True
+                                )
                 if local_checkpoint:
                     self.job.system_id = process.pid
                     self.job._workstation_checkpoint('accepted', process.pid)

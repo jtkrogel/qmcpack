@@ -44,8 +44,12 @@ def test_transient_terminal_queue_record_defers_outcome_to_simulation(
         tracked_generic_job, workflow_context, state, valid_result):
     machine, request = tracked_generic_job
     context = workflow_context
-    sim = WorkflowSimulation(identifier='observed', path='observed', job=request,
-                             input=WorkflowInput('observed', 5, context.event_log))
+    sim = WorkflowSimulation(
+                             identifier = 'observed',
+                             path       = 'observed',
+                             job        = request,
+                             input      = WorkflowInput('observed', 5, context.event_log)
+                             )
     # Bind the independently tracked fixture request to the simulation;
     # this test exercises observations/status/analysis and submits no job.
     sim.job = request

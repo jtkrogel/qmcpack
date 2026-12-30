@@ -29,18 +29,23 @@ def test_native_old_scf_analysis_and_new_density_consumer(tmp_path):
     pseudo=Path(__file__).parents[1]/'examples/qmcpack/pseudopotentials/C.BFD.upf'
     create_pseudo_files(tmp_path,['C.BFD.upf'],[pseudo.read_text()])
     shutil.copyfile(pseudo,case/'runs/diamond/scf/C.BFD.upf')
-    nexus_config.local_directory='.'
-    nexus_config.remote_directory='.'
-    nexus_config.runs='runs'
-    nexus_config.results='results'
-    nexus_config.quiet=True
+    nexus_config.local_directory  ='.'
+    nexus_config.remote_directory ='.'
+    nexus_config.runs             ='runs'
+    nexus_config.results          ='results'
+    nexus_config.quiet            =True
     previous=os.getcwd()
     try:
         os.chdir(case)
         input=PwscfInput('runs/diamond/scf/scf.in')
         system=input.return_system(C=4)
-        producer=Pwscf(identifier='scf',path='diamond/scf',input=input,system=system,
-                       job=job(machine='ws1',cores=1,serial=True))
+        producer=Pwscf(
+                       identifier = 'scf',
+                       path       = 'diamond/scf',
+                       input      = input,
+                       system     = system,
+                       job        = job(machine='ws1',cores=1,serial=True)
+                       )
         machine=producer.job.get_machine()
         before=(set(machine.waiting),set(machine.running),set(machine.processes))
         producer.reconstruct_cascade()
@@ -51,8 +56,13 @@ def test_native_old_scf_analysis_and_new_density_consumer(tmp_path):
         assert abs(producer.load_analyzer_image().energy('Ry')-provenance['energy_Ry'])<1e-6
         received_input=PwscfInput('runs/diamond/scf/scf.in')
         received_input.control.calculation='nscf'
-        consumer=Pwscf(identifier='consumer',path='diamond/consumer',input=received_input,
-                       system=deepcopy(system),job=job(machine='ws1',cores=1,serial=True))
+        consumer=Pwscf(
+                       identifier = 'consumer',
+                       path       = 'diamond/consumer',
+                       input      = received_input,
+                       system     = deepcopy(system),
+                       job        = job(machine='ws1',cores=1,serial=True)
+                       )
         consumer.sync_from_scf=False
         consumer.depends(producer,'charge_density')
         assert producer.check_result('charge_density',consumer)

@@ -1481,7 +1481,7 @@ def test_write_job():
     Machine.allow_warnings = False
 
     job_write_ref = dict(
-        eldorado = '''#!/bin/bash
+        eldorado      = '''#!/bin/bash
 #FLUX: --job-name=jobname
 #FLUX: -N 2
 #FLUX: -t 23400s
@@ -1492,7 +1492,7 @@ def test_write_job():
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 flux run -N 2 -n 8 -x test.x''',
-        amber = '''#!/bin/bash
+        amber         = '''#!/bin/bash
 #SBATCH -p batch
 #SBATCH --job-name jobname
 #SBATCH --account=ABC123
@@ -1508,7 +1508,7 @@ flux run -N 2 -n 8 -x test.x''',
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun test.x''',
-        amos = '''#!/bin/bash -x
+        amos          = '''#!/bin/bash -x
 #SBATCH --export=ALL
 #SBATCH -J None
 #SBATCH -p debug
@@ -1522,7 +1522,7 @@ srun test.x''',
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 srun test.x''',
-        riker = '''#!/bin/bash
+        riker         = '''#!/bin/bash
 #SBATCH --job-name=jobname
 #SBATCH --account=ABC123
 #SBATCH --partition=batch
@@ -1540,7 +1540,7 @@ cd "$SLURM_SUBMIT_DIR"
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun -N 2 -c 1 --cpu-bind=cores -n 256 test.x''',
-        andes = '''#!/bin/bash
+        andes         = '''#!/bin/bash
 #SBATCH --job-name jobname
 #SBATCH --account=ABC123
 #SBATCH -N 2
@@ -1558,7 +1558,7 @@ echo List of nodes assigned to the job: $SLURM_NODELIST
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun -N 2 -n 64 test.x''',  # noqa: W291
-        archer2 = '''#!/bin/bash
+        archer2       = '''#!/bin/bash
 #SBATCH --job-name jobname
 #SBATCH --account=ABC123
 #SBATCH -N 2
@@ -1578,7 +1578,7 @@ export ENV_VAR=1
 export OMP_NUM_THREADS=1
 
 srun --distribution=block:block --hint=nomultithread -N 2 -n 256 test.x''',
-        attaway = '''#!/bin/bash
+        attaway       = '''#!/bin/bash
 #SBATCH -p batch
 #SBATCH --job-name jobname
 #SBATCH --account=ABC123
@@ -1622,7 +1622,7 @@ cd $PBS_O_WORKDIR
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 aprun -n 32 test.x''',
-        cades = '''#!/bin/bash
+        cades         = '''#!/bin/bash
 #SBATCH -A ABC123
 #SBATCH -p skylake
 #SBATCH -J jobname
@@ -1639,7 +1639,7 @@ aprun -n 32 test.x''',
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 mpirun -np 72 test.x''',
-        cades_moab = '''#!/bin/bash
+        cades_moab    = '''#!/bin/bash
 #PBS -A ABC123
 #PBS -W group_list=cades-ABC123
 #PBS -q skylake
@@ -1656,7 +1656,7 @@ cd $PBS_O_WORKDIR
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 mpirun -np 72 test.x''',
-        cetus = '''#!/bin/bash
+        cetus         = '''#!/bin/bash
 #COBALT -q default
 #COBALT -A ABC123
 #COBALT -n 2
@@ -1668,7 +1668,7 @@ echo "Cobalt location args: $LOCARGS" >&2
 
 
 runjob --np 32 -p 16 $LOCARGS --verbose=INFO --envs OMP_NUM_THREADS=1 ENV_VAR=1 : test.x''',
-        cooley = '''#!/bin/bash
+        cooley        = '''#!/bin/bash
 #COBALT -q default
 #COBALT -A ABC123
 #COBALT -n 2
@@ -1678,7 +1678,7 @@ runjob --np 32 -p 16 $LOCARGS --verbose=INFO --envs OMP_NUM_THREADS=1 ENV_VAR=1 
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 mpirun -np 24 test.x''',
-        cori = '''#!/bin/bash
+        cori          = '''#!/bin/bash
 #SBATCH -p regular
 #SBATCH -C knl
 #SBATCH -J jobname
@@ -1696,7 +1696,7 @@ cd $SLURM_SUBMIT_DIR
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 srun test.x''',
-        eclipse = '''#!/bin/bash
+        eclipse       = '''#!/bin/bash
 #SBATCH -p batch
 #SBATCH --job-name jobname
 #SBATCH --account=ABC123
@@ -1712,7 +1712,7 @@ srun test.x''',
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun test.x''',
-        eos = '''#!/bin/bash
+        eos           = '''#!/bin/bash
 #PBS -A ABC123
 #PBS -q batch
 #PBS -N jobname
@@ -1729,7 +1729,7 @@ cd $PBS_O_WORKDIR
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 aprun -n 32 test.x''',
-        flight = '''#!/bin/bash
+        flight        = '''#!/bin/bash
 #SBATCH -p batch
 #SBATCH --job-name jobname
 #SBATCH --account=ABC123
@@ -1746,7 +1746,7 @@ aprun -n 32 test.x''',
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun test.x''',
-        ghost = '''#!/bin/bash
+        ghost         = '''#!/bin/bash
 #SBATCH -p batch
 #SBATCH --job-name jobname
 #SBATCH --account=ABC123
@@ -1762,7 +1762,7 @@ srun test.x''',
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun test.x''',
-        hops = '''#!/bin/bash
+        hops          = '''#!/bin/bash
 #SBATCH -p batch
 #SBATCH --job-name jobname
 #SBATCH --account=ABC123
@@ -1779,7 +1779,7 @@ srun test.x''',
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun test.x''',
-        improv = '''#!/bin/bash -l
+        improv        = '''#!/bin/bash -l
 #PBS -l select=2:ncpus=128:mpiprocs=256
 #PBS -l walltime=06:30:00
 #PBS -A ABC123
@@ -1794,7 +1794,7 @@ cd ${PBS_O_WORKDIR}
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 mpirun --bind-to socket --map-by ppr:64:package -np 256 test.x''',
-        jaguar = '''#!/bin/bash
+        jaguar        = '''#!/bin/bash
 #PBS -A ABC123
 #PBS -q batch
 #PBS -N jobname
@@ -1816,7 +1816,7 @@ export MPI_MSGS_PER_PROC=32768
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 aprun -n 32 test.x''',
-        komodo = '''#!/bin/bash -x
+        komodo        = '''#!/bin/bash -x
 #SBATCH --export=ALL
 #SBATCH -J None
 #SBATCH -p defq
@@ -1830,7 +1830,7 @@ aprun -n 32 test.x''',
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 mpirun -np 24 test.x''',
-        kraken = '''#!/bin/bash
+        kraken        = '''#!/bin/bash
 #PBS -A ABC123
 #PBS -N jobname
 #PBS -l walltime=06:30:00
@@ -1849,7 +1849,7 @@ export MPI_MSGS_PER_PROC=32768
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 aprun -n 24 test.x''',
-        lonestar = '''#!/bin/bash
+        lonestar      = '''#!/bin/bash
 #$ -q batch
 #$ -N jobname
 #$ -o test.out
@@ -1862,7 +1862,7 @@ aprun -n 24 test.x''',
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 ibrun -n 24 -o 0 test.x''',
-        manzano = '''#!/bin/bash
+        manzano       = '''#!/bin/bash
 #SBATCH -p batch
 #SBATCH --job-name jobname
 #SBATCH --account=ABC123
@@ -1878,7 +1878,7 @@ ibrun -n 24 -o 0 test.x''',
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun test.x''',
-        matisse = '''#!/bin/bash -x
+        matisse       = '''#!/bin/bash -x
 #SBATCH --export=ALL
 #SBATCH -J None
 #SBATCH -p defq
@@ -1892,7 +1892,7 @@ srun test.x''',
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 mpirun -np 32 test.x''',
-        mira = '''#!/bin/bash
+        mira          = '''#!/bin/bash
 #COBALT -q default
 #COBALT -A ABC123
 #COBALT -n 2
@@ -1904,7 +1904,7 @@ echo "Cobalt location args: $LOCARGS" >&2
 
 
 runjob --np 32 -p 16 $LOCARGS --verbose=INFO --envs OMP_NUM_THREADS=1 ENV_VAR=1 : test.x''',
-        oic5 = '''#!/bin/bash
+        oic5          = '''#!/bin/bash
 #PBS -q mstqmc13q
 #PBS -N jobname
 #PBS -l walltime=06:30:00
@@ -1920,7 +1920,7 @@ cd $PBS_O_WORKDIR
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 mpirun -np 64 test.x''',
-        perlmutter = '''#!/bin/bash
+        perlmutter    = '''#!/bin/bash
 #SBATCH -C cpu
 #SBATCH -q regular
 #SBATCH -t 06:30:00
@@ -1938,7 +1938,7 @@ cd $SLURM_SUBMIT_DIR
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 srun test.x''',
-        polaris = '''#!/bin/sh
+        polaris       = '''#!/bin/sh
 #PBS -l select=2:system=polaris
 #PBS -l place=scatter
 #PBS -l filesystems=home:eagle:grand
@@ -1955,7 +1955,7 @@ cd ${PBS_O_WORKDIR}
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 mpiexec --cpu-bind depth --depth=1 -n 64 --ppn 32 --env OMP_NUM_THREADS=1 test.x''',
-        rhea = '''#!/bin/bash
+        rhea          = '''#!/bin/bash
 #SBATCH --job-name jobname
 #SBATCH --account=ABC123
 #SBATCH -N 2
@@ -1973,7 +1973,7 @@ echo List of nodes assigned to the job: $SLURM_NODELIST
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun -N 2 -n 32 test.x''',  # noqa: W291
-        solo = '''#!/bin/bash
+        solo          = '''#!/bin/bash
 #SBATCH -p batch
 #SBATCH --job-name jobname
 #SBATCH --account=ABC123
@@ -1989,7 +1989,7 @@ srun -N 2 -n 32 test.x''',  # noqa: W291
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun test.x''',
-        stampede2 = '''#!/bin/bash
+        stampede2     = '''#!/bin/bash
 #SBATCH --job-name jobname
 #SBATCH --account=ABC123
 #SBATCH -N 2
@@ -2004,7 +2004,7 @@ srun test.x''',
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 ibrun -n 136 -o 0 test.x''',
-        summit = '''#!/bin/bash
+        summit        = '''#!/bin/bash
 #BSUB -P ABC123
 #BSUB -J jobname
 #BSUB -o test.out
@@ -2016,7 +2016,7 @@ ibrun -n 136 -o 0 test.x''',
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 jsrun -a 7 -r 6 -b rs -c 7 -d packed -n 12 -g 1 test.x''',
-        supermuc = '''#!/bin/bash
+        supermuc      = '''#!/bin/bash
 #@ job_name         = jobname
 #@ job_type         = MPICH
 #@ class            = general
@@ -2040,7 +2040,7 @@ module load mpi.intel
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 mpiexec -n 56 test.x''',
-        supermucng = '''#!/bin/bash
+        supermucng    = '''#!/bin/bash
 #SBATCH --account=ABC123
 #SBATCH --partition=general
 #SBATCH -J jobname
@@ -2059,7 +2059,7 @@ mpiexec -n 56 test.x''',
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 mpiexec -n 96 test.x''',
-        golub = '''#PBS -q secondary
+        golub         = '''#PBS -q secondary
 #PBS -N jobname
 #PBS -l nodes=2:ppn=12
 #PBS -l walltime=06:30:00
@@ -2073,7 +2073,7 @@ cd ${PBS_O_WORKDIR}
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 mpirun -np 24 test.x''',
-        theta = '''#!/bin/bash
+        theta         = '''#!/bin/bash
 #COBALT -q default
 #COBALT -A ABC123
 #COBALT -n 2
@@ -2084,7 +2084,7 @@ mpirun -np 24 test.x''',
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 aprun -e OMP_NUM_THREADS=1 -d 1 -cc depth -j 1 -n 128 -N 64 test.x''',
-        titan = '''#!/bin/bash
+        titan         = '''#!/bin/bash
 #PBS -A ABC123
 #PBS -q batch
 #PBS -N jobname
@@ -2101,7 +2101,7 @@ cd $PBS_O_WORKDIR
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 aprun -n 32 test.x''',
-        tomcat3 = '''#!/bin/bash -l
+        tomcat3       = '''#!/bin/bash -l
 #SBATCH -J jobname
 #SBATCH -N 2
 #SBATCH -t 06:30:00
@@ -2113,7 +2113,7 @@ ulimit -a
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 mpirun -np 128 test.x >test.out 2>test.err''',
-        vesta = '''#!/bin/bash
+        vesta         = '''#!/bin/bash
 #COBALT -q default
 #COBALT -A ABC123
 #COBALT -n 2
@@ -2125,7 +2125,7 @@ echo "Cobalt location args: $LOCARGS" >&2
 
 
 runjob --np 32 -p 16 $LOCARGS --verbose=INFO --envs OMP_NUM_THREADS=1 ENV_VAR=1 : test.x''',
-        kagayaki = '''#!/bin/bash
+        kagayaki      = '''#!/bin/bash
 #PBS -N jobname
 #PBS -o test.out
 #PBS -e test.err
@@ -2135,7 +2135,7 @@ cd $PBS_O_WORKDIR
 export OMP_NUM_THREADS=1
 export ENV_VAR=1
 mpirun -machinefile $PBS_NODEFILE -np 256 -x OMP_NUM_THREADS test.x''',
-        kestrel = '''#!/bin/bash
+        kestrel       = '''#!/bin/bash
 #SBATCH -A ABC123
 #SBATCH -p regular
 #SBATCH -J jobname
@@ -2153,7 +2153,7 @@ cd $SLURM_SUBMIT_DIR
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun test.x''',
-        lassen = '''#!/bin/bash
+        lassen        = '''#!/bin/bash
 #BSUB -G ABC123
 #BSUB -J jobname
 #BSUB -o test.out
@@ -2164,7 +2164,7 @@ srun test.x''',
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 lrun -M "-gpu" -N 2 -T 42 test.x''',
-        ruby = '''#!/bin/bash
+        ruby          = '''#!/bin/bash
 #SBATCH -A ABC123
 #SBATCH -p regular
 #SBATCH -J jobname
@@ -2182,7 +2182,7 @@ cd $SLURM_SUBMIT_DIR
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun test.x''',
-        inti = '''#!/bin/bash
+        inti          = '''#!/bin/bash
 #SBATCH -p QMCREGULAR
 #SBATCH -J jobname
 #SBATCH -t 06:30:00
@@ -2198,7 +2198,7 @@ srun test.x''',
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun test.x''',
-        baseline = '''#!/bin/bash
+        baseline      = '''#!/bin/bash
 #SBATCH -A ABC123
 #SBATCH -p batch_cnms
 #SBATCH -J jobname
@@ -2213,7 +2213,7 @@ srun test.x''',
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun test.x''',
-        besms = '''#!/bin/bash
+        besms         = '''#!/bin/bash
 #SBATCH -A ABC123
 #SBATCH -p t92
 #SBATCH -J jobname
@@ -2230,7 +2230,7 @@ srun test.x''',
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun test.x''',
-        frontier = '''#!/bin/sh
+        frontier      = '''#!/bin/sh
 #SBATCH -A ABC123
 #SBATCH -p batch
 #SBATCH -J jobname
@@ -2245,7 +2245,7 @@ srun test.x''',
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 srun -N 2 -c 1 --cpu-bind=threads -n 112 --threads-per-core=1 test.x''',
-        aurora = '''#!/bin/sh
+        aurora        = '''#!/bin/sh
 #PBS -l select=2
 #PBS -l place=scatter
 #PBS -l filesystems=flare
@@ -2262,7 +2262,7 @@ cd ${PBS_O_WORKDIR}
 export ENV_VAR=1
 export OMP_NUM_THREADS=1
 mpiexec --cpu-bind depth --depth=1 -n 204 --ppn 102 --env OMP_NUM_THREADS=1 --env OMP_PLACES=cores test.x''',
-        leonardo = '''#!/bin/bash
+        leonardo      = '''#!/bin/bash
 #SBATCH --job-name=jobname
 #SBATCH --account=ABC123
 #SBATCH --partition=boost_usr_prod

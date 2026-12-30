@@ -12,15 +12,23 @@ def tracked_generic_job(monkeypatch, request):
     querier = getattr(request, 'param', 'squeue')
     monkeypatch.setattr(nexus_config, 'dynamic', False)
     monkeypatch.setattr(Job, 'job_count', Job.job_count)
-    machine = Supercomputer(nodes=2, procs_per_node=1, cores_per_proc=4,
-                            ram_per_node=8, queue_size=2, app_launcher='srun',
-                            sub_launcher='sbatch', queue_querier=querier,
-                            job_remover='scancel', name='generic_slurm_query_test')
+    machine = Supercomputer(
+                            nodes          = 2,
+                            procs_per_node = 1,
+                            cores_per_proc = 4,
+                            ram_per_node   = 8,
+                            queue_size     = 2,
+                            app_launcher   = 'srun',
+                            sub_launcher   = 'sbatch',
+                            queue_querier  = querier,
+                            job_remover    = 'scancel',
+                            name           = 'generic_slurm_query_test'
+                            )
     request = Job(machine=machine.name, cores=1)
     request.set_id()
     request.system_id = 101
     request.submitted = True
-    request.status = request.states.running
+    request.status    = request.states.running
     request.reenter_queue()
     try:
         yield machine, request

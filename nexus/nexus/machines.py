@@ -536,26 +536,26 @@ class Job(NexusCore):
         #end if
 
         # initialize other internal variables
-        self.app_options        = Options()
-        self.run_options        = Options()
-        self.sub_options        = Options()
-        self.env                = None
-        self.internal_id        = None
-        self.system_id          = None
-        self.tot_cores          = None
-        self.identifier         = None
-        self.submitted          = False
-        self.status             = self.states.none
-        self.crashed            = False
-        self.overtime           = False
-        self.successful         = False
-        self.finished           = False
-        self.out                = None
-        self.err                = None
-        self.recording_script   = None
-        self._prepare_submission = None
-        self._workstation_checkpoint = None
-        self._submission_checkpoint = None
+        self.app_options               = Options()
+        self.run_options               = Options()
+        self.sub_options               = Options()
+        self.env                       = None
+        self.internal_id               = None
+        self.system_id                 = None
+        self.tot_cores                 = None
+        self.identifier                = None
+        self.submitted                 = False
+        self.status                    = self.states.none
+        self.crashed                   = False
+        self.overtime                  = False
+        self.successful                = False
+        self.finished                  = False
+        self.out                       = None
+        self.err                       = None
+        self.recording_script          = None
+        self._prepare_submission       = None
+        self._workstation_checkpoint   = None
+        self._submission_checkpoint    = None
         self._workstation_execution_id = None
 
         self.user_app_command = self.app_command is not None
@@ -1484,8 +1484,13 @@ class Workstation(Machine):
             checkpoint = job._workstation_checkpoint
             if checkpoint is not None:
                 checkpoint('attempting')
-            p = Popen(command,env=launch_environment(job,job.env),stdout=job.out,stderr=job.err,shell=True,
-                      start_new_session=not nexus_config.monitor)
+            p = Popen(command,
+                      env               = launch_environment(job,job.env),
+                      stdout            = job.out,
+                      stderr            = job.err,
+                      shell             = True,
+                      start_new_session = not nexus_config.monitor
+                      )
             process.popen = p
             job.system_id = p.pid
             if checkpoint is not None:
@@ -1594,8 +1599,8 @@ class Supercomputer(Machine):
     aprun_options = frozenset({'n','d'})
 
     # Exact optional site commands, not executable names to receive native flags.
-    queue_query_command = None
-    queue_fallback_command = None
+    queue_query_command      = None
+    queue_fallback_command   = None
     submission_recovery_wait = 5.0
 
     required_inputs = (
@@ -1656,7 +1661,7 @@ class Supercomputer(Machine):
         # Live queues establish departure by absence; accounting retains terminal
         # history and may temporarily lack an allocation record.
 
-        self.system_queue = obj()
+        self.system_queue            = obj()
         self._missing_accounting_ids = set()
         self.initialize_job_states()
     #end def __init__
@@ -1682,85 +1687,85 @@ class Supercomputer(Machine):
             #already gives status as queued, running, etc.
             pass
         elif  self.queue_querier=='squeue':
-            self.job_states=dict(CG = 'exiting',
-                                 TO = 'timeout',
-                                 CA = 'failed',
-                                 F = 'failed',
-                                 NF = 'node_fail',
-                                 PD = 'waiting',
-                                 R = 'running',
-                                 S = 'suspended',
-                                 CD = 'complete',
-                                 RD = 'held',
-                                 BF = 'failed',
-                                 CF = 'configuring',
-                                 DL = 'deadline',
-                                 OOM= 'out_of_memory',
-                                 PR = 'preempted',
-                                 RF = 'requeue_fed',
-                                 RH = 'requeue_hold',
-                                 RQ = 'requeued',
-                                 RS = 'resizing',
-                                 RV = 'revoked',
-                                 SI = 'signaling',
-                                 SE = 'special_exit',
-                                 SO = 'stage_out',
-                                 ST = 'stopped',
+            self.job_states=dict(CG  = 'exiting',
+                                 TO  = 'timeout',
+                                 CA  = 'failed',
+                                 F   = 'failed',
+                                 NF  = 'node_fail',
+                                 PD  = 'waiting',
+                                 R   = 'running',
+                                 S   = 'suspended',
+                                 CD  = 'complete',
+                                 RD  = 'held',
+                                 BF  = 'failed',
+                                 CF  = 'configuring',
+                                 DL  = 'deadline',
+                                 OOM = 'out_of_memory',
+                                 PR  = 'preempted',
+                                 RF  = 'requeue_fed',
+                                 RH  = 'requeue_hold',
+                                 RQ  = 'requeued',
+                                 RS  = 'resizing',
+                                 RV  = 'revoked',
+                                 SI  = 'signaling',
+                                 SE  = 'special_exit',
+                                 SO  = 'stage_out',
+                                 ST  = 'stopped',
                                  )
         elif self.queue_querier=='sacct':
-            self.job_states=dict(CANCELLED = 'failed',  #long form
-                                 COMPLETED = 'complete',
-                                 COMPLETING = 'exiting',
-                                 CONFIGURING = 'waiting',
-                                 FAILED = 'failed',
-                                 PREEMPTED = 'failed',
-                                 PREMEEMPTED = 'failed', # legacy spelling retained
-                                 BOOT_FAIL = 'failed',
-                                 DEADLINE = 'failed',
+            self.job_states=dict(CANCELLED     = 'failed',  #long form
+                                 COMPLETED     = 'complete',
+                                 COMPLETING    = 'exiting',
+                                 CONFIGURING   = 'waiting',
+                                 FAILED        = 'failed',
+                                 PREEMPTED     = 'failed',
+                                 PREMEEMPTED   = 'failed', # legacy spelling retained
+                                 BOOT_FAIL     = 'failed',
+                                 DEADLINE      = 'failed',
                                  OUT_OF_MEMORY = 'failed',
-                                 REQUEUED = 'requeued',
-                                 REQUEUE_FED = 'requeue_fed',
-                                 REQUEUE_HOLD = 'requeue_hold',
+                                 REQUEUED      = 'requeued',
+                                 REQUEUE_FED   = 'requeue_fed',
+                                 REQUEUE_HOLD  = 'requeue_hold',
                                  RESV_DEL_HOLD = 'held',
-                                 REVOKED = 'revoked',
-                                 SIGNALING = 'signaling',
-                                 SPECIAL_EXIT = 'special_exit',
-                                 STAGE_OUT = 'stage_out',
-                                 STOPPED = 'stopped',
-                                 EXPEDITING = 'waiting',
+                                 REVOKED       = 'revoked',
+                                 SIGNALING     = 'signaling',
+                                 SPECIAL_EXIT  = 'special_exit',
+                                 STAGE_OUT     = 'stage_out',
+                                 STOPPED       = 'stopped',
+                                 EXPEDITING    = 'waiting',
                                  POWER_UP_NODE = 'configuring',
                                  LAUNCH_FAILED = 'launch_failed',
                                  RECONFIG_FAIL = 'reconfig_fail',
-                                 UPDATE_DB = 'updating',
-                                 PENDING = 'waiting',
-                                 NODE_FAIL = 'failed',
-                                 RESIZING = 'resizing',
-                                 RUNNING = 'running',
-                                 SUSPENDED = 'suspended',
-                                 TIMEOUT = 'failed',
-                                 CA = 'failed',        #short form
-                                 CD = 'complete',
-                                 CG = 'exiting',
-                                 CF = 'waiting',
-                                 F = 'failed',
-                                 PR = 'failed',
-                                 PD = 'waiting',
-                                 NF = 'failed',
-                                 RS = 'resizing',
-                                 R = 'running',
-                                 S = 'suspended',
-                                 TO = 'failed',
-                                 BF = 'failed',
-                                 DL = 'failed',
-                                 OOM = 'failed',
-                                 RQ = 'requeued',
-                                 RF = 'requeue_fed',
-                                 RH = 'requeue_hold',
-                                 RV = 'revoked',
-                                 SI = 'signaling',
-                                 SE = 'special_exit',
-                                 SO = 'stage_out',
-                                 ST = 'stopped'
+                                 UPDATE_DB     = 'updating',
+                                 PENDING       = 'waiting',
+                                 NODE_FAIL     = 'failed',
+                                 RESIZING      = 'resizing',
+                                 RUNNING       = 'running',
+                                 SUSPENDED     = 'suspended',
+                                 TIMEOUT       = 'failed',
+                                 CA            = 'failed',        #short form
+                                 CD            = 'complete',
+                                 CG            = 'exiting',
+                                 CF            = 'waiting',
+                                 F             = 'failed',
+                                 PR            = 'failed',
+                                 PD            = 'waiting',
+                                 NF            = 'failed',
+                                 RS            = 'resizing',
+                                 R             = 'running',
+                                 S             = 'suspended',
+                                 TO            = 'failed',
+                                 BF            = 'failed',
+                                 DL            = 'failed',
+                                 OOM           = 'failed',
+                                 RQ            = 'requeued',
+                                 RF            = 'requeue_fed',
+                                 RH            = 'requeue_hold',
+                                 RV            = 'revoked',
+                                 SI            = 'signaling',
+                                 SE            = 'special_exit',
+                                 SO            = 'stage_out',
+                                 ST            = 'stopped'
                                  )
         elif self.queue_querier=='llq':
             self.job_states=dict(I  = 'idle',
@@ -5014,9 +5019,9 @@ class Riker(Supercomputer):
     separate from this initial CPU definition; do not reuse Andes geometry.
     """
 
-    name = 'riker'
+    name             = 'riker'
     requires_account = True
-    batch_capable = True
+    batch_capable    = True
 
     def pre_process_job(self, job):
         if job.queue is None:
@@ -5030,9 +5035,9 @@ class Riker(Supercomputer):
 
     def post_process_job(self, job):
         job.run_options.add(
-            N=f'-N {job.nodes}',
-            n=f'-n {job.processes}',
-            c=f'-c {job.threads}',
+            N = f'-N {job.nodes}',
+            n = f'-n {job.processes}',
+            c = f'-c {job.threads}',
         )
         if 'cpu_bind' not in job.run_options:
             job.run_options.add(cpu_bind='--cpu-bind=cores')

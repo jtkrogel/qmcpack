@@ -75,8 +75,12 @@ def test_failed_allocation_defers_scientific_outcome_to_simulation(
         tracked_generic_job, workflow_context, valid_result):
     machine, request = tracked_generic_job
     context = workflow_context
-    sim = WorkflowSimulation(identifier='observed', path='observed', job=request,
-                             input=WorkflowInput('observed', 5, context.event_log))
+    sim = WorkflowSimulation(
+                             identifier = 'observed',
+                             path       = 'observed',
+                             job        = request,
+                             input      = WorkflowInput('observed', 5, context.event_log)
+                             )
     sim.job = request
     sim.create_directories()
     (Path(sim.locdir)/sim.outfile).touch()
@@ -270,8 +274,12 @@ def test_step_completion_cannot_release_prepared_named_result_dag(
         tracked_generic_job, workflow_context):
     machine, request = tracked_generic_job
     context = workflow_context
-    producer = WorkflowSimulation(identifier='producer', path='producer', job=request,
-        input=WorkflowInput('producer', 5, context.event_log))
+    producer = WorkflowSimulation(
+        identifier = 'producer',
+        path       = 'producer',
+        job        = request,
+        input      = WorkflowInput('producer', 5, context.event_log)
+        )
     producer.job = request
     consumer = make_sim(context, 'consumer', 3, [(producer, 'value', 'artifact')])
     producer.create_directories()
@@ -341,12 +349,16 @@ def test_native_accounting_checks_missing_saved_ids_beyond_default_time_window(
 def test_fresh_controller_checks_known_accounting_id_before_adoption(
         tracked_generic_job, workflow_context, monkeypatch, state):
     machine, request = tracked_generic_job
-    sim = WorkflowSimulation(identifier='restored', path='restored', job=request,
-        input=WorkflowInput('restored', 5, workflow_context.event_log))
+    sim = WorkflowSimulation(
+        identifier = 'restored',
+        path       = 'restored',
+        job        = request,
+        input      = WorkflowInput('restored', 5, workflow_context.event_log)
+        )
     sim.create_directories()
-    sim.process_id = 101
-    sim.submission_state = 'accepted'
-    sim.submitted = True
+    sim.process_id                   = 101
+    sim.submission_state             = 'accepted'
+    sim.submitted                    = True
     sim._submission_recovery_pending = True
     # Reconstructing a batch owner does not register its job before reconciliation.
     machine.processes.clear()
@@ -420,12 +432,16 @@ def test_site_can_parse_its_own_live_fallback_format(tracked_generic_job, monkey
 def test_live_identity_recovers_accepted_unsaved_id_missing_from_accounting(
         tracked_generic_job, workflow_context, monkeypatch, accounting):
     machine, request = tracked_generic_job
-    sim = WorkflowSimulation(identifier='accepted', path='accepted', job=request,
-        input=WorkflowInput('accepted', 5, workflow_context.event_log))
+    sim = WorkflowSimulation(
+        identifier = 'accepted',
+        path       = 'accepted',
+        job        = request,
+        input      = WorkflowInput('accepted', 5, workflow_context.event_log)
+        )
     sim.create_directories()
     sim.process_id = sim.job.system_id = None
-    sim.submission_state = 'attempting'
-    sim.submitted = True
+    sim.submission_state             = 'attempting'
+    sim.submitted                    = True
     sim._submission_recovery_pending = True
     machine.processes.clear()
     machine.running.clear()

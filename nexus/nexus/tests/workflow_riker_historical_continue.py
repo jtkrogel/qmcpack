@@ -18,9 +18,17 @@ args=parser.parse_args();root=args.root.resolve(strict=True)
 assert socket.gethostname().startswith('riker')
 os.chdir(root)
 old=json.loads((root/'historical_prepared.json').read_text())
-settings(machine='riker',pseudo_dir=str(root/'pseudos'),local_directory='.',
-         remote_directory='.',runs='runs',results='results',command_line=False,
-         sleep=1,quiet=True)
+settings(
+         machine          = 'riker',
+         pseudo_dir       = str(root/'pseudos'),
+         local_directory  = '.',
+         remote_directory = '.',
+         runs             = 'runs',
+         results          = 'results',
+         command_line     = False,
+         sleep            = 1,
+         quiet            = True
+         )
 binary=Path('/lustre/orion/mat151/scratch/jtkrogel/nexus_workflow_testing/applications/qe-7.5-gcc14-mpich5/bin/pw.x')
 module_setup='''source /etc/profile
 set -e
@@ -33,16 +41,50 @@ def request(label):
     content='#!/bin/bash\nset -euo pipefail\nprintf "%s %s %s\\n" '+shlex.quote(label)+' "$SLURM_JOB_ID" "$BASHPID" >> '+shlex.quote(str(root/'application_starts.log'))+'\nexec '+shlex.quote(str(binary))+' "$@"\n'
     if launcher.exists():assert launcher.read_text()==content
     else:launcher.write_text(content);launcher.chmod(0o700)
-    return job(machine='riker',account='mat151',queue='batch',qos='normal',nodes=1,
-               cores=2,threads=1,minutes=15,app=str(launcher),presub=module_setup)
-system=generate_physical_system(units='A',axes=[[1.785,1.785,0],[0,1.785,1.785],[1.785,0,1.785]],
-        elem=['C','C'],pos=[[0,0,0],[0.8925,0.8925,0.8925]],kgrid=(1,1,1),kshift=(0,0,0),C=4)
-common=dict(input_type='generic',system=system,pseudos=['C.BFD.upf'],input_dft='lda',
-            ecutwfc=40,conv_thr=1e-7,electron_maxstep=150,mixing_beta=0.4,nosym=True,
-            nogamma=True,prefix='pwscf',outdir='pwscf_output')
+    return job(
+               machine = 'riker',
+               account = 'mat151',
+               queue   = 'batch',
+               qos     = 'normal',
+               nodes   = 1,
+               cores   = 2,
+               threads = 1,
+               minutes = 15,
+               app     = str(launcher),
+               presub  = module_setup
+               )
+system=generate_physical_system(
+        units  = 'A',
+        axes   = [[1.785,1.785,0],[0,1.785,1.785],[1.785,0,1.785]],
+        elem   = ['C','C'],
+        pos    = [[0,0,0],[0.8925,0.8925,0.8925]],
+        kgrid  = (1,1,1),
+        kshift = (0,0,0),
+        C      = 4
+        )
+common=dict(
+            input_type       = 'generic',
+            system           = system,
+            pseudos          = ['C.BFD.upf'],
+            input_dft        = 'lda',
+            ecutwfc          = 40,
+            conv_thr         = 1e-7,
+            electron_maxstep = 150,
+            mixing_beta      = 0.4,
+            nosym            = True,
+            nogamma          = True,
+            prefix           = 'pwscf',
+            outdir           = 'pwscf_output'
+            )
 scf=generate_pwscf(identifier='scf',path='diamond/scf',job=request('scf'),calculation='scf',**common)
-nscf=generate_pwscf(identifier='nscf',path='diamond/nscf',job=request('nscf'),
-                    calculation='nscf',dependencies=(scf,'charge_density'),**common)
+nscf=generate_pwscf(
+                    identifier   = 'nscf',
+                    path         = 'diamond/nscf',
+                    job          = request('nscf'),
+                    calculation  = 'nscf',
+                    dependencies = (scf,'charge_density'),
+                    **common
+                    )
 run_project([scf,nscf])
 assert all(s.completed() and not s.failed for s in (scf,nscf))
 assert scf.process_id==old['scheduler_id']

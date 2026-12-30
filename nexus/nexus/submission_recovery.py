@@ -104,7 +104,7 @@ def bind_checkpoint(sim):
 
 
 class LookupStatus(Enum):
-    COMPLETE = auto()
+    COMPLETE    = auto()
     UNAVAILABLE = auto()
     UNSUPPORTED = auto()
 
@@ -129,7 +129,7 @@ class QueueJob:
 class LookupResult:
     status: LookupStatus
     jobs: tuple[QueueJob, ...] = ()
-    message: str = ''
+    message: str               = ''
 
 
 @dataclass(frozen=True)
@@ -143,7 +143,7 @@ class Receipt:
 @dataclass(frozen=True)
 class ReceiptScan:
     records: tuple[Receipt, ...] = ()
-    problem: str = ''
+    problem: str                 = ''
 
 
 def recovery_user(machine):
@@ -556,7 +556,7 @@ def attach_existing_job(machine, job, system_id, *, active):
     machine.jobs[iid] = job
     job.system_id = system_id
     job.submitted = True
-    job.finished = not active
+    job.finished  = not active
     if active:
         machine.running.add(iid)
         machine.processes[system_id] = obj(job=job)
@@ -576,24 +576,24 @@ def _publish_image(sim):
 def _replace_execution_state(sim, *, active, member=False, publish=True):
     # An external retry is already using the user's prepared files.
     sim.created_directories = True
-    sim.got_dependencies = True
-    sim.setup = True
-    sim.sent_files = True
-    sim.submitted = True
-    sim.finished = False
-    sim.failed = False
-    sim.got_output = False
-    sim.analyzed = False
-    sim.timeout_started = False
+    sim.got_dependencies    = True
+    sim.setup               = True
+    sim.sent_files          = True
+    sim.submitted           = True
+    sim.finished            = False
+    sim.failed              = False
+    sim.got_output          = False
+    sim.analyzed            = False
+    sim.timeout_started     = False
     sim.subcascade_finished = False
     clear_execution_times(sim.timestamps)
     sim.record_timestamp('submitted')
     if member:
         sim.submission_state = None
-        sim.process_id = None
-        sim.job.system_id = None
-        sim.job.submitted = True
-        sim.job.finished = not active
+        sim.process_id       = None
+        sim.job.system_id    = None
+        sim.job.submitted    = True
+        sim.job.finished     = not active
     if publish:
         _publish_image(sim)
 
@@ -601,7 +601,7 @@ def _replace_execution_state(sim, *, active, member=False, publish=True):
 def adopt_submission(sim, system_id, *, active, replacement):
     """Adopt an accepted job; its outputs still determine simulation outcome."""
     machine = sim.job.get_machine()
-    sim.process_id = system_id
+    sim.process_id       = system_id
     sim.submission_state = 'accepted'
     if replacement:
         # Publish the owner's new ID only after all member resets are saved.
@@ -613,18 +613,18 @@ def adopt_submission(sim, system_id, *, active, replacement):
                 _replace_execution_state(member, active=active, member=True)
     sim.job.system_id = system_id
     attach_existing_job(machine, sim.job, system_id, active=active)
-    sim._submission_recovery_pending = False
+    sim._submission_recovery_pending    = False
     sim._submission_recovery_unresolved = False
     _publish_image(sim)
 
 
 def _resolved(sim):
-    sim._submission_recovery_pending = False
+    sim._submission_recovery_pending    = False
     sim._submission_recovery_unresolved = False
 
 
 def _unresolved(sim, message):
-    sim._submission_recovery_pending = False
+    sim._submission_recovery_pending    = False
     sim._submission_recovery_unresolved = True
     sim.logger.error('Submission recovery for %s at %s requires review: %s',
                      sim.identifier, sim.locdir, message)
@@ -748,7 +748,7 @@ def reconcile_submissions(manager):
             if lookup.status is LookupStatus.UNAVAILABLE:
                 sim._submission_passive_retry_at = now + float(machine.submission_recovery_wait)
             else:
-                sim._submission_seen_unowned = unowned
+                sim._submission_seen_unowned  = unowned
                 sim._submission_receipt_stamp = _receipt_directory_stamp(sim)
         matches = matching_jobs(sim, lookup)
         if len(matches) > 1:

@@ -75,8 +75,12 @@ def test_generation_preserves_genuinely_completed_work(tmp_path, emulated_queue,
 @pytest.mark.parametrize('preparation', ['generate_all', 'setup_only'])
 def test_preparation_preserves_a_real_pending_submission(tmp_path, emulated_queue, preparation):
     emulated_queue('configure', {'hold': True})
-    spec = dict(backend='generic_slurm', nodes=[dict(label='A', seed=5)],
-                monitor=False, expect_complete=False)
+    spec = dict(
+                backend         = 'generic_slurm',
+                nodes           = [dict(label='A', seed=5)],
+                monitor         = False,
+                expect_complete = False
+                )
     manifest = tmp_path/'manifest.json'; manifest.write_text(json.dumps(spec))
     run_script(tmp_path, manifest, 'submit')
     layout = json.loads((tmp_path/'layout.json').read_text())

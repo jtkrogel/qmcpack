@@ -32,8 +32,13 @@ def edit_and_submit(root, layout, phase='finished'):
     script = input_path.parent/'A.sbatch.in'
     script.write_text(script.read_text() + '\n# user changed batch resources\n')
     wait_for_distinct_execution_time(layout['A']['image'])
-    response = subprocess.run(['sbatch', script.name], cwd=script.parent,
-                              capture_output=True, text=True, check=True, timeout=30)
+    response = subprocess.run(['sbatch', script.name],
+                              cwd            = script.parent,
+                              capture_output = True,
+                              text           = True,
+                              check          = True,
+                              timeout        = 30
+                              )
     return int(response.stdout.split()[-1]), input_path.read_bytes(), script.read_bytes()
 
 
@@ -87,8 +92,13 @@ def test_completed_manual_bundle_retry_reuses_only_bundle_submission(tmp_path, e
     script.write_text(script.read_text()+'\n# manual bundle retry\n')
     preserved = path.read_bytes(), script.read_bytes()
     wait_for_distinct_execution_time(layout['group']['image'])
-    response = subprocess.run(['sbatch', script.name], cwd=script.parent,
-                              capture_output=True, text=True, check=True, timeout=30)
+    response = subprocess.run(['sbatch', script.name],
+                              cwd            = script.parent,
+                              capture_output = True,
+                              text           = True,
+                              check          = True,
+                              timeout        = 30
+                              )
     identity = int(response.stdout.split()[-1])
     wait_for(lambda: emulated_queue('inspect')['jobs'][str(identity)]['state'] == 'CD', timeout=30)
     spec['expect_complete'] = True; manifest.write_text(json.dumps(spec))

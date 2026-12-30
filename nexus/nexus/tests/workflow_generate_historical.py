@@ -23,24 +23,27 @@ expected=Path(os.environ['NEXUS_WORKFLOW_EXPECTED_SOURCE']).resolve()
 for module in (base,machines,project,simulation):
     assert Path(module.__file__).resolve().is_relative_to(expected),module.__file__
 config=base.nexus_core
-config.local_directory='.'
-config.remote_directory='.'
-config.runs='runs'
-config.results='results'
-config.sleep=0.01
-config.verbose=False
-config.dynamic=False
+config.local_directory  ='.'
+config.remote_directory ='.'
+config.runs             ='runs'
+config.results          ='results'
+config.sleep            =0.01
+config.verbose          =False
+config.dynamic          =False
 stages=['setup','send_files']
 if args.boundary!='setup':stages+=['submit','get_output']
 if args.boundary=='completed':stages+=['analyze']
-config.stages=stages
-config.stages_set=set(stages)
-config.mode=config.modes.stages
+config.stages     =stages
+config.stages_set =set(stages)
+config.mode       =config.modes.stages
 machine=machines.Workstation('historical_fixture_ws2',2,'mpirun')
 project.ProjectManager.machine=machine
-sim=WorkflowSimulation(identifier='A',path='A',
-    job=machines.job(machine=machine.name,cores=1,serial=True),
-    input=WorkflowInput('A',5,'../../events.jsonl'))
+sim=WorkflowSimulation(
+    identifier = 'A',
+    path       = 'A',
+    job        = machines.job(machine=machine.name,cores=1,serial=True),
+    input      = WorkflowInput('A',5,'../../events.jsonl')
+    )
 manager=project.ProjectManager();manager.add_simulations(sim)
 progress=manager.progress_cascades
 deadline=time.monotonic()+120

@@ -19,19 +19,23 @@ source = Path(os.environ['NEXUS_WORKFLOW_EXPECTED_SOURCE']).resolve()
 for module in (base, pwscf, inputs, machines, analyzers):
     assert Path(module.__file__).resolve().is_relative_to(source)
 config = base.nexus_core
-config.local_directory = '.'
+config.local_directory  = '.'
 config.remote_directory = '.'
-config.runs = ''
-config.results = 'results'
+config.runs             = ''
+config.results          = 'results'
 recorded = Path(os.environ['NEXUS_WORKFLOW_RECORDED_RELAX'])
 directory = Path('relax')
 directory.mkdir()
 for name in ('relax.in', 'relax.out', 'relax.err'):
     shutil.copyfile(recorded / name, directory / name)
 input = inputs.PwscfInput(str(directory / 'relax.in'))
-producer = pwscf.Pwscf(identifier='relax', path='relax', input=input,
-                      system=input.return_system(C=4),
-                      job=machines.job(machine='ws1', cores=1, serial=True))
+producer = pwscf.Pwscf(
+                      identifier = 'relax',
+                      path       = 'relax',
+                      input      = input,
+                      system     = input.return_system(C=4),
+                      job        = machines.job(machine='ws1', cores=1, serial=True)
+                      )
 analyzer = analyzers.PwscfAnalyzer(producer, analyze=True)
 assert len(analyzer.structures) > 1
 Path(producer.imresdir).mkdir(parents=True)

@@ -200,8 +200,8 @@ class SimTool:
             sim = obj(self.sims[i])
             spacing = max(map(len, inds)) + 1
             if not val and 'submitted' in inds:
-                sim.submission_state = None
-                sim.process_identity = None
+                sim.submission_state       = None
+                sim.process_identity       = None
                 # Explicit resubmission accepts retained prepared files as
                 # they stand, including user-completed dependency inputs.
                 sim._dependencies_deferred = False

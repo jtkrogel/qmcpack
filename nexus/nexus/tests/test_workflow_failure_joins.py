@@ -114,7 +114,11 @@ def test_failed_join_repairs_and_resumes_in_fresh_scripts(tmp_path, emulated_que
     # Use the supported reset command, which also clears process_id.
     nodes[0]['fail'] = False
     reset = subprocess.run([sys.executable, str(SOURCE_ROOT / 'nexus/bin/nxs-sim'),
-                            'reset', str(bad_image)], capture_output=True, text=True, timeout=60)
+                            'reset', str(bad_image)],
+        capture_output = True,
+        text           = True,
+        timeout        = 60
+        )
     assert reset.returncode == 0, reset.stdout + reset.stderr
     spec['expect_complete'] = True
     manifest.write_text(json.dumps(spec))

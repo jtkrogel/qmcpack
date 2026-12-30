@@ -93,8 +93,8 @@ def test_finished_unanalyzed_batch_work_is_not_registered_for_execution(
     sim = make_sim(batch_context, 'finished', 5)
     sim.create_directories()
     sim.setup = sim.sent_files = sim.submitted = sim.finished = sim.got_output = True
-    sim.analyzed = False
-    sim.process_id = None
+    sim.analyzed         = False
+    sim.process_id       = None
     sim.submission_state = None
     sim.save_image()
     sim.block = blocked
@@ -120,8 +120,13 @@ def test_finished_manual_retry_recollects_and_reanalyzes_without_submission(
     script = path.parent/'A.sbatch.in'
     script.write_text(script.read_text()+'\n# deliberate manual retry\n')
     preserved = path.read_bytes(), script.read_bytes()
-    response = subprocess.run(['sbatch', script.name], cwd=script.parent,
-                              capture_output=True, text=True, check=True, timeout=30)
+    response = subprocess.run(['sbatch', script.name],
+                              cwd            = script.parent,
+                              capture_output = True,
+                              text           = True,
+                              check          = True,
+                              timeout        = 30
+                              )
     pid = response.stdout.split()[-1]
     wait_for(lambda: emulated_queue('inspect')['jobs'][pid]['state'] == 'CD', timeout=60)
     set_flags(layout['A']['image'], 'unset', 'got_output', 'analyzed', 'failed')
@@ -138,14 +143,18 @@ def test_finished_manual_retry_recollects_and_reanalyzes_without_submission(
 def test_output_collection_does_not_restore_stale_remote_flags(workflow_context):
     context = workflow_context
     nexus_config.remote_directory = str(context.root/'remote')
-    nexus_config.results = 'results'
+    nexus_config.results          = 'results'
     sim = make_sim(context, 'A', 31)
     sim.create_directories(); sim.get_dependencies(); sim.write_inputs(); sim.send_files()
     sim.submitted = sim.finished = sim.failed = sim.got_output = sim.analyzed = True
     sim.save_image()
     sim.copy_file(str(Path(sim.imlocdir)/sim.sim_image), sim.imremdir)
     subprocess.run([sys.executable, str(Path(__file__).with_name('workflow_worker.py')),
-                    sim.infile, sim.result_path().name], cwd=sim.locdir, check=True, timeout=30)
+                    sim.infile, sim.result_path().name],
+        cwd     = sim.locdir,
+        check   = True,
+        timeout = 30
+        )
     for name in [sim.infile, sim.outfile, sim.errfile, sim.result_path().name]:
         path = Path(sim.locdir)/name
         if not path.exists(): path.write_text('')

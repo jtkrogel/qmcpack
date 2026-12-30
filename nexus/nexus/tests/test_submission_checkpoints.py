@@ -27,7 +27,7 @@ def test_queue_limited_work_remains_eligible_when_metadata_is_optional(
     for i, sim in enumerate(sims):
         sim.create_directories()
         sim.setup = sim.sent_files = sim.submitted = True
-        sim.process_id = 101 + i if i < 3 else None
+        sim.process_id       = 101 + i if i < 3 else None
         sim.submission_state = 'accepted' if i < 3 else 'waiting'
         sim.save_image()
         if image_kind != 'current':
@@ -70,8 +70,8 @@ def test_waiting_and_attempted_checkpoints_have_distinct_recovery(batch_context,
     attempted = make_sim(batch_context, 'attempted', 2)
     for sim, state in ((waiting, 'waiting'), (attempted, 'attempting')):
         sim.create_directories(); sim.submitted = True
-        sim.submission_state = state
-        sim._submission_recovery_pending = True
+        sim.submission_state                    = state
+        sim._submission_recovery_pending        = True
     manager = ProjectManager(); manager.add_simulations(waiting, attempted)
     recovery.reconcile_submissions(manager)
     assert waiting.job.internal_id in machine.waiting
@@ -182,7 +182,11 @@ save_simulation_image({'submission_state':'attempting','process_id':None},image)
 '''
     env = os.environ.copy(); env['PYTHONPATH'] = str(SOURCE_ROOT)
     child = subprocess.run([sys.executable, '-B', '-c', script, str(image), boundary],
-                           env=env, cwd=workflow_context.root, capture_output=True, timeout=30)
+                           env            = env,
+                           cwd            = workflow_context.root,
+                           capture_output = True,
+                           timeout        = 30
+                           )
     assert child.returncode == -signal.SIGKILL, child.stderr.decode()
     if boundary == 'after_replace':
         assert pickle.loads(image.read_bytes()) == {'submission_state': 'attempting', 'process_id': None}

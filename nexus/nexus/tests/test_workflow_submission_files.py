@@ -124,7 +124,11 @@ raise AssertionError('kill boundary was not reached')
 '''
     environment = dict(os.environ, PYTHONPATH=str(SOURCE_ROOT))
     child = subprocess.run([sys.executable, '-c', program, str(batch_context.root), boundary],
-                           cwd=batch_context.root, env=environment, capture_output=True, timeout=60)
+                           cwd            = batch_context.root,
+                           env            = environment,
+                           capture_output = True,
+                           timeout        = 60
+                           )
     assert child.returncode == -signal.SIGKILL, child.stderr.decode()
     contents = script.read_bytes()
     assert contents == previous if boundary == 'before_replace' else b'fresh_job' in contents
@@ -143,13 +147,22 @@ def test_generated_file_refresh_uses_each_scheduler_adapter(workflow_context, na
     from nexus.machines import FluxMachine, Machine, job
     from .workflow_support import WorkflowInput, WorkflowSimulation
     context = workflow_context
-    machine = (FluxMachine(nodes=2, procs_per_node=1, cores_per_proc=4,
-                           ram_per_node=8, queue_size=2, name='checksum_flux')
+    machine = (FluxMachine(
+                           nodes          = 2,
+                           procs_per_node = 1,
+                           cores_per_proc = 4,
+                           ram_per_node   = 8,
+                           queue_size     = 2,
+                           name           = 'checksum_flux'
+                           )
                if name == 'flux' else Machine.get(name))
     try:
-        sim = WorkflowSimulation(identifier='A', path='A',
-            job=job(machine=machine.name, nodes=2, account='ABC123', hours=1),
-            input=WorkflowInput('A', 3, context.event_log))
+        sim = WorkflowSimulation(
+            identifier = 'A',
+            path       = 'A',
+            job        = job(machine=machine.name, nodes=2, account='ABC123', hours=1),
+            input      = WorkflowInput('A', 3, context.event_log)
+            )
         sim.create_directories(); sim.get_dependencies(); sim.write_inputs()
         script = Path(sim.job.directory)/sim.job.subfile
         assert script.is_file() and (sim.submission_script_hash is not None and len(sim.submission_script_hash)>0)

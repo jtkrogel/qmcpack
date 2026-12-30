@@ -27,13 +27,17 @@ for module in (nexus,machines,simulation,project_manager):
 os.chdir(root)
 
 class HistoricalRiker(Supercomputer):
-    name='workflow_historical_riker'
-    requires_account=True
+    name             ='workflow_historical_riker'
+    requires_account =True
     def pre_process_job(self,request):
         request.queue='batch'
     def post_process_job(self,request):
-        request.run_options.add(N=f'-N {request.nodes}',n=f'-n {request.processes}',
-                                c=f'-c {request.threads}',cpu_bind='--cpu-bind=cores')
+        request.run_options.add(
+                                N        = f'-N {request.nodes}',
+                                n        = f'-n {request.processes}',
+                                c        = f'-c {request.threads}',
+                                cpu_bind = '--cpu-bind=cores'
+                                )
     def write_job_header(self,request):
         return ('#!/bin/bash\n#SBATCH --account='+request.account+
                 '\n#SBATCH --partition=batch\n#SBATCH --qos=normal\n#SBATCH --nodes=1'+
@@ -44,9 +48,18 @@ class HistoricalRiker(Supercomputer):
                 '\n#SBATCH --error='+request.errfile+'\n\ncd "$SLURM_SUBMIT_DIR"\n')
 
 machine=HistoricalRiker(128,2,64,2267,1000,'srun','sbatch','squeue','scancel')
-settings(machine=machine.name,pseudo_dir=str(root/'pseudos'),local_directory='.',
-         remote_directory='.',runs='runs',results='results',command_line=False,
-         stages=['setup','send_files','submit','get_output'],sleep=1,verbose=False)
+settings(
+         machine          = machine.name,
+         pseudo_dir       = str(root/'pseudos'),
+         local_directory  = '.',
+         remote_directory = '.',
+         runs             = 'runs',
+         results          = 'results',
+         command_line     = False,
+         stages           = ['setup','send_files','submit','get_output'],
+         sleep            = 1,
+         verbose          = False
+         )
 binary=Path('/lustre/orion/mat151/scratch/jtkrogel/nexus_workflow_testing/applications/qe-7.5-gcc14-mpich5/bin/pw.x')
 assert binary.is_file()
 (root/'launchers').mkdir(exist_ok=True)
@@ -59,14 +72,44 @@ module load gcc/14.2.0 mpich/5.0.1 hdf5/1.14.6-mpi fftw/3.3.11-mpi-omp netlib-la
 export OMP_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1
 '''
-system=generate_physical_system(units='A',axes=[[1.785,1.785,0],[0,1.785,1.785],[1.785,0,1.785]],
-        elem=['C','C'],pos=[[0,0,0],[0.8925,0.8925,0.8925]],kgrid=(1,1,1),kshift=(0,0,0),C=4)
-scf=generate_pwscf(identifier='scf',path='diamond/scf',
-        job=job(machine=machine.name,account='mat151',queue='batch',qos='normal',
-                nodes=1,cores=2,threads=1,minutes=15,app=str(launcher),presub=module_setup),
-        input_type='generic',calculation='scf',system=system,pseudos=['C.BFD.upf'],
-        input_dft='lda',ecutwfc=40,conv_thr=1e-7,electron_maxstep=150,mixing_beta=0.4,
-        nosym=True,nogamma=True,prefix='pwscf',outdir='pwscf_output')
+system=generate_physical_system(
+        units  = 'A',
+        axes   = [[1.785,1.785,0],[0,1.785,1.785],[1.785,0,1.785]],
+        elem   = ['C','C'],
+        pos    = [[0,0,0],[0.8925,0.8925,0.8925]],
+        kgrid  = (1,1,1),
+        kshift = (0,0,0),
+        C      = 4
+        )
+scf=generate_pwscf(
+        identifier       = 'scf',
+        path             = 'diamond/scf',
+        job              = job(
+                machine = machine.name,
+                account = 'mat151',
+                queue   = 'batch',
+                qos     = 'normal',
+                nodes   = 1,
+                cores   = 2,
+                threads = 1,
+                minutes = 15,
+                app     = str(launcher),
+                presub  = module_setup
+                ),
+        input_type       = 'generic',
+        calculation      = 'scf',
+        system           = system,
+        pseudos          = ['C.BFD.upf'],
+        input_dft        = 'lda',
+        ecutwfc          = 40,
+        conv_thr         = 1e-7,
+        electron_maxstep = 150,
+        mixing_beta      = 0.4,
+        nosym            = True,
+        nogamma          = True,
+        prefix           = 'pwscf',
+        outdir           = 'pwscf_output'
+        )
 run_project(scf)
 assert scf.finished and scf.got_output and not scf.analyzed and not scf.failed
 analyzer=scf.analyzer_type(scf,analyze=True)

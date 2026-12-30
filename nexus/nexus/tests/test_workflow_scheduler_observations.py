@@ -14,18 +14,29 @@ def observed_job(request, monkeypatch):
     backend = request.param
     monkeypatch.setattr(nexus_config, 'dynamic', False)
     monkeypatch.setattr(Job, 'job_count', Job.job_count)
-    arguments = dict(nodes=2, procs_per_node=1, cores_per_proc=4,
-                     ram_per_node=8, queue_size=2, name='workflow_observation_'+backend)
+    arguments = dict(
+                     nodes          = 2,
+                     procs_per_node = 1,
+                     cores_per_proc = 4,
+                     ram_per_node   = 8,
+                     queue_size     = 2,
+                     name           = 'workflow_observation_'+backend
+                     )
     if backend == 'flux':
         machine = FluxMachine(**arguments)
     else:
-        machine = Supercomputer(app_launcher='srun', sub_launcher='sbatch',
-                                queue_querier=backend, job_remover='scancel', **arguments)
+        machine = Supercomputer(
+                                app_launcher  = 'srun',
+                                sub_launcher  = 'sbatch',
+                                queue_querier = backend,
+                                job_remover   = 'scancel',
+                                **arguments
+                                )
     job = Job(machine=machine.name, cores=1)
     job.set_id()
     job.system_id = 101
     job.submitted = True
-    job.status = job.states.running
+    job.status    = job.states.running
     job.reenter_queue()
     machine.system_queue[101] = 'running'
     try:

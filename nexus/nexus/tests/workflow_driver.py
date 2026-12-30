@@ -44,28 +44,35 @@ def run(root, manifest):
                 LookupStatus[identity_status.upper()], message='test optional metadata unavailable')
     else:
         machine = Workstation('workflow_script_ws2', 2, 'mpirun')
-    ProjectManager.machine = machine
-    nexus_config.local_directory = str(root)
+    ProjectManager.machine        = machine
+    nexus_config.local_directory  = str(root)
     nexus_config.remote_directory = str(root)
-    nexus_config.results = manifest.get('results', nexus_config.results)
-    nexus_config.sleep = 0.01
-    nexus_config.quiet = True
-    nexus_config.monitor = manifest.get('monitor', True)
-    nexus_config.generate_only = manifest.get('generate_only', False)
-    nexus_config.timeout = manifest.get('application_timeout', nexus_config.timeout)
+    nexus_config.results          = manifest.get('results', nexus_config.results)
+    nexus_config.sleep            = 0.01
+    nexus_config.quiet            = True
+    nexus_config.monitor          = manifest.get('monitor', True)
+    nexus_config.generate_only    = manifest.get('generate_only', False)
+    nexus_config.timeout          = manifest.get('application_timeout', nexus_config.timeout)
     if 'stages' in manifest:
         nexus_config.stages = SimStage.from_list(manifest['stages'])
     simulations = {}
     for entry in manifest['nodes']:
         label = entry['label']
         simulations[label] = WorkflowSimulation(
-            identifier=label, path=entry.get('path', label),
-            job=job(machine=machine.name, cores=entry.get('cores', 1), serial=True,
-                    local=entry.get('local', False)),
-            input=WorkflowInput(label, entry['seed'], root/'events.jsonl',
-                                gate=entry.get('gate', ''), fail=entry.get('fail', False)),
-            block=entry.get('block', False),
-        )
+            identifier = label,
+            path       = entry.get('path', label),
+            job        = job(
+                    machine = machine.name,
+                    cores   = entry.get('cores', 1),
+                    serial  = True,
+                    local   = entry.get('local', False)
+                    ),
+            input      = WorkflowInput(label, entry['seed'], root/'events.jsonl',
+                                gate = entry.get('gate', ''),
+                                fail = entry.get('fail', False)
+                                ),
+            block      = entry.get('block', False),
+            )
     for entry in manifest['nodes']:
         dependencies = [(simulations[item['producer']], *item['results'])
                         for item in entry.get('dependencies', [])]
@@ -76,8 +83,10 @@ def run(root, manifest):
         assert label not in simulations
         simulations[label] = bundle(
             *[simulations[name] for name in entry['members']],
-            identifier=label, path='bundle_' + label,
-            serial=entry.get('serial', False))
+            identifier = label,
+            path       = 'bundle_' + label,
+            serial     = entry.get('serial', False)
+            )
     layout = {name: {'image': str(Path(sim.imlocdir)/sim.sim_image),
                      'result': str(sim.result_path()) if hasattr(sim, 'result_path') else None,
                      'input': str(Path(sim.locdir)/sim.infile) if sim.infile is not None else None} for name, sim in simulations.items()}

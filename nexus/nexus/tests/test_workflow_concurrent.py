@@ -10,8 +10,12 @@ from .workflow_support import (
 
 
 def test_sequential_controllers_preserve_one_surviving_execution(tmp_path):
-    spec = dict(monitor=False, expect_complete=False, nodes=[
-        dict(label='A', seed=5, gate=str(tmp_path/'release'))])
+    spec = dict(
+        monitor         = False,
+        expect_complete = False,
+        nodes           = [
+        dict(label='A', seed=5, gate=str(tmp_path/'release'))]
+        )
     manifest = tmp_path/'manifest.json'; manifest.write_text(json.dumps(spec))
     drivers = []
     try:
@@ -34,8 +38,12 @@ def test_sequential_controllers_preserve_one_surviving_execution(tmp_path):
             assert saved.process_id == original_id
             assert Counter(row['label'] for row in starts(tmp_path)) == Counter(A=1)
         spec.pop('monitor'); spec.pop('expect_complete')
-        spec['nodes'] += [dict(label='B', seed=3, dependencies=[
-            dict(producer='A', results=['value', 'artifact'])]), dict(label='C', seed=7)]
+        spec['nodes'] += [dict(
+            label        = 'B',
+            seed         = 3,
+            dependencies = [
+            dict(producer='A', results=['value', 'artifact'])]
+            ), dict(label='C', seed=7)]
         manifest.write_text(json.dumps(spec))
         final = start_driver(tmp_path, manifest, 'extended-controller'); drivers.append(final)
         wait_for(lambda: (tmp_path/'runs/C/C.result.json').is_file(), timeout=60)

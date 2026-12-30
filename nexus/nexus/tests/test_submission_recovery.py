@@ -27,7 +27,7 @@ def batch_context(workflow_context, emulated_queue, monkeypatch):
     context = workflow_context
     machine = generic_machine()
     machine.submission_recovery_wait = 0.02
-    context.machine = machine
+    context.machine                  = machine
     monkeypatch.setattr(ProjectManager, 'machine', machine)
     try:
         yield context
@@ -37,8 +37,14 @@ def batch_context(workflow_context, emulated_queue, monkeypatch):
 
 @pytest.fixture
 def flux_context(workflow_context, monkeypatch):
-    machine = FluxMachine(nodes=2, procs_per_node=1, cores_per_proc=4,
-                          ram_per_node=8, queue_size=2, name='workflow_recovery_flux')
+    machine = FluxMachine(
+                          nodes          = 2,
+                          procs_per_node = 1,
+                          cores_per_proc = 4,
+                          ram_per_node   = 8,
+                          queue_size     = 2,
+                          name           = 'workflow_recovery_flux'
+                          )
     workflow_context.machine = machine
     monkeypatch.setattr(ProjectManager, 'machine', machine)
     try:
@@ -206,8 +212,13 @@ def test_identity_matching_accounts_for_directory_override_and_alias(batch_conte
 
 def _run_helper(sim, native='123456'):
     env = os.environ.copy(); env['SLURM_JOB_ID'] = native
-    return subprocess.run(['/bin/sh', sim.job.recording_script], env=env,
-                          cwd=sim.locdir, capture_output=True, text=True, timeout=15)
+    return subprocess.run(['/bin/sh', sim.job.recording_script],
+                          env            = env,
+                          cwd            = sim.locdir,
+                          capture_output = True,
+                          text           = True,
+                          timeout        = 15
+                          )
 
 
 def test_generated_helper_writes_atomic_identity_record(batch_context):
@@ -232,8 +243,13 @@ def test_optional_recorder_cannot_abort_application_under_errexit(batch_context,
         directory.chmod(0o500)
     try:
         env = os.environ.copy(); env['SLURM_JOB_ID'] = '123456'
-        result = subprocess.run(['/bin/bash', sim.job.subfile], cwd=sim.locdir, env=env,
-                                capture_output=True, text=True, timeout=30)
+        result = subprocess.run(['/bin/bash', sim.job.subfile],
+                                cwd            = sim.locdir,
+                                env            = env,
+                                capture_output = True,
+                                text           = True,
+                                timeout        = 30
+                                )
         assert result.returncode == 0, result.stderr
         assert json.loads(sim.result_path().read_text())['value'] == 5
     finally:
@@ -329,8 +345,12 @@ def test_live_manual_retry_reactivates_failed_join_without_restarting_healthy_ro
             path = Path(bad.locdir)/bad.infile
             payload = json.loads(path.read_text()); payload.update(fail=False, seed=17)
             path.write_text(json.dumps(payload))
-            subprocess.run(['sbatch', bad.job.subfile], cwd=bad.locdir,
-                           capture_output=True, check=True, timeout=30)
+            subprocess.run(['sbatch', bad.job.subfile],
+                           cwd            = bad.locdir,
+                           capture_output = True,
+                           check          = True,
+                           timeout        = 30
+                           )
             submitted = True
         if submitted and joined.completed():
             (context.root/'release').touch()
@@ -346,8 +366,8 @@ def test_live_manual_retry_reactivates_failed_join_without_restarting_healthy_ro
 def test_known_id_monitoring_does_not_require_optional_metadata(batch_context, monkeypatch):
     sim = make_sim(batch_context, 'scf', 5)
     sim.create_directories()
-    sim.submitted = True; sim.process_id = 101
-    sim._submission_recovery_pending = True
+    sim.submitted                        = True; sim.process_id = 101
+    sim._submission_recovery_pending     = True
     machine = batch_context.machine
     machine.system_queue[101] = 'running'
     monkeypatch.setattr(machine, 'lookup_submissions', lambda: pytest.fail('Known active ID needs no identity query'))
@@ -360,7 +380,7 @@ def test_known_id_monitoring_does_not_require_optional_metadata(batch_context, m
 def test_ambiguous_active_identity_requires_review_and_does_not_submit(batch_context, monkeypatch):
     sim = make_sim(batch_context, 'scf', 5)
     sim.create_directories(); sim.submitted = True
-    sim._submission_recovery_pending = True
+    sim._submission_recovery_pending        = True
     machine = batch_context.machine
     machine.system_queue.update({101: 'running', 102: 'running'})
     jobs = tuple(recovery.QueueJob(pid, str(pid), sim.identifier, str(Path(sim.job.abs_dir).resolve()),
@@ -391,8 +411,13 @@ def test_recorders_preserve_scheduler_native_job_ids(batch_context, backend, var
     batch_context.machine.queue_querier = backend
     sim.create_directories(); recovery.prepare_recorder(sim)
     environment = os.environ.copy(); environment[variable] = native
-    result = subprocess.run(['/bin/sh', sim.job.recording_script], cwd=sim.locdir,
-                            env=environment, capture_output=True, text=True, timeout=15)
+    result = subprocess.run(['/bin/sh', sim.job.recording_script],
+                            cwd            = sim.locdir,
+                            env            = environment,
+                            capture_output = True,
+                            text           = True,
+                            timeout        = 15
+                            )
     assert result.returncode == 0, result.stderr
     scan = recovery.scan_receipts(sim)
     assert len(scan.problem)==0 and len(scan.records) == 1
@@ -404,9 +429,9 @@ def test_recorded_attempt_cannot_be_resubmitted_after_failed_lookup(batch_contex
     import time
     sim = make_sim(batch_context, 'scf', 5)
     sim.create_directories(); sim.submitted = True
-    sim.submission_state = 'attempting'
-    sim._submission_recovery_pending = True
-    sim._submission_recovery_started = time.monotonic() - 10
+    sim.submission_state                    = 'attempting'
+    sim._submission_recovery_pending        = True
+    sim._submission_recovery_started        = time.monotonic() - 10
     machine = batch_context.machine
     machine.system_queue[101] = 'running'
     monkeypatch.setattr(machine, 'lookup_submissions', lambda: recovery.LookupResult(status, message='No verified identity'))
@@ -422,8 +447,13 @@ def test_actual_flux_adapter_records_and_normalizes_native_ids(flux_context):
     assert flux_context.machine.queue_querier == 'flux jobs'
     sim.create_directories(); recovery.prepare_recorder(sim)
     environment = os.environ.copy(); environment['FLUX_JOB_ID'] = 'f123'
-    result = subprocess.run(['/bin/sh', sim.job.recording_script], cwd=sim.locdir,
-                            env=environment, capture_output=True, text=True, timeout=15)
+    result = subprocess.run(['/bin/sh', sim.job.recording_script],
+                            cwd            = sim.locdir,
+                            env            = environment,
+                            capture_output = True,
+                            text           = True,
+                            timeout        = 15
+                            )
     assert result.returncode == 0
     commands = []
     def convert(command):
@@ -449,8 +479,8 @@ def test_actual_flux_retry_ignores_terminal_history(flux_context, monkeypatch):
         commands.append(command)
         return output, '', 0
     monkeypatch.setattr('nexus.machines.execute', query)
-    sim.process_id = 101; sim.submitted = True; sim.finished = True; sim.failed = True
-    sim._submission_recovery_pending = True
+    sim.process_id                                                              = 101; sim.submitted                                         = True; sim.finished                    = True; sim.failed = True
+    sim._submission_recovery_pending                                            = True
     manager = ProjectManager(); manager.add_simulations(sim)
     recovery.reconcile_submissions(manager)
     assert sim.process_id == sim.job.system_id == 102

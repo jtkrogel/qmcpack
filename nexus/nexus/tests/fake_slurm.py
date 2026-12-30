@@ -62,8 +62,12 @@ def submit(arguments):
     # This independent supervisor survives abrupt death of the Nexus process.
     with (root / (str(identifier) + '.supervisor.log')).open('w') as log:
         subprocess.Popen([sys.executable, str(Path(__file__).resolve()),
-                          'run-job', str(identifier)], stdout=log, stderr=log,
-                         start_new_session=True, close_fds=True)
+                          'run-job', str(identifier)],
+                         stdout            = log,
+                         stderr            = log,
+                         start_new_session = True,
+                         close_fds         = True
+                         )
     gate = os.environ.get('NEXUS_TEST_SUBMIT_GATE')
     if (gate is not None and len(gate)>0):
         deadline = time.monotonic() + 120
@@ -106,8 +110,12 @@ def run_job(identifier):
                         streams[key] = destination
     with streams['output'].open('w') as output, streams['error'].open('w') as error:
         child = subprocess.Popen(['/bin/bash', selected['script']],
-                                 cwd=selected['cwd'], env=environment,
-                                 stdout=output, stderr=error, start_new_session=True)
+                                 cwd               = selected['cwd'],
+                                 env               = environment,
+                                 stdout            = output,
+                                 stderr            = error,
+                                 start_new_session = True
+                                 )
         with registry() as (_, state):
             state['jobs'][identifier]['worker_pid'] = child.pid
         while child.poll() is None:

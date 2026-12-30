@@ -19,12 +19,12 @@ else:
 
 class WorkflowInput(SimulationInput):
     def __init__(self, label='', seed=0, event_log='', fail=False, gate=''):
-        self.label = label
-        self.seed = seed
-        self.event_log = str(event_log)
-        self.fail = fail
-        self.gate = str(gate)
-        self.scalar_inputs = {}
+        self.label           = label
+        self.seed            = seed
+        self.event_log       = str(event_log)
+        self.fail            = fail
+        self.gate            = str(gate)
+        self.scalar_inputs   = {}
         self.artifact_inputs = {}
 
     def is_valid(self):
@@ -41,7 +41,7 @@ class WorkflowInput(SimulationInput):
 
 class WorkflowAnalyzer(SimulationAnalyzer):
     def __init__(self, sim):
-        self.result_file = str(sim.result_path())
+        self.result_file        = str(sim.result_path())
         self.application_failed = sim.failed
 
     def analyze(self):
@@ -51,12 +51,12 @@ class WorkflowAnalyzer(SimulationAnalyzer):
 
 
 class WorkflowSimulation(Simulation):
-    input_type = WorkflowInput
-    analyzer_type = WorkflowAnalyzer
-    generic_identifier = 'workflow'
-    application = sys.executable
+    input_type             = WorkflowInput
+    analyzer_type          = WorkflowAnalyzer
+    generic_identifier     = 'workflow'
+    application            = sys.executable
     application_properties = frozenset({'serial'})
-    application_results = frozenset({'value', 'artifact'})
+    application_results    = frozenset({'value', 'artifact'})
 
     def result_path(self):
         return Path(self.locdir).resolve() / (self.identifier + '.result.json')
@@ -85,7 +85,7 @@ class WorkflowSimulation(Simulation):
 
     def check_sim_status(self):
         self.finished = self.job.finished
-        self.failed = self.finished and not self.result_path().is_file()
+        self.failed   = self.finished and not self.result_path().is_file()
 
     def get_output_files(self):
         return [self.result_path().name] if self.result_path().exists() else []

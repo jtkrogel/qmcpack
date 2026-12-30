@@ -19,7 +19,7 @@ from .test_workflow_dags import exercise_graph, workflow_context
 
 
 class GenericSlurm(Supercomputer):
-    batch_capable = True
+    batch_capable   = True
     redirect_output = True
 
     def write_job_header(self, request):
@@ -66,10 +66,18 @@ def emulated_queue(tmp_path, monkeypatch):
 
 
 def generic_machine():
-    machine = GenericSlurm(nodes=2, procs_per_node=1, cores_per_proc=2,
-                        ram_per_node=4, queue_size=3, app_launcher='srun',
-                        sub_launcher='sbatch', queue_querier='squeue',
-                        job_remover='scancel', name='workflow_generic_slurm')
+    machine = GenericSlurm(
+                        nodes          = 2,
+                        procs_per_node = 1,
+                        cores_per_proc = 2,
+                        ram_per_node   = 4,
+                        queue_size     = 3,
+                        app_launcher   = 'srun',
+                        sub_launcher   = 'sbatch',
+                        queue_querier  = 'squeue',
+                        job_remover    = 'scancel',
+                        name           = 'workflow_generic_slurm'
+                        )
     machine.submission_recovery_wait = 0.02
     return machine
 

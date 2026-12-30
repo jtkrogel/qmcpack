@@ -17,16 +17,23 @@ from .workflow_support import starts, wait_for
 
 
 def identity(pid=101, **changes):
-    result = dict(recovery.host_identity(), pid=pid, start='42', uid=os.getuid(),
-                  parent=1, cwd='/unused', command=['unused'], cores=4)
+    result = dict(recovery.host_identity(),
+                  pid     = pid,
+                  start   = '42',
+                  uid     = os.getuid(),
+                  parent  = 1,
+                  cwd     = '/unused',
+                  command = ['unused'],
+                  cores   = 4
+                  )
     result.update(changes)
     return result
 
 
 def test_reused_pid_cannot_be_attached(workflow_context, monkeypatch):
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
-    sim.submitted = True; sim.process_id = 101
-    sim.process_identity = identity()
+    sim.submitted                        = True; sim.process_id = 101
+    sim.process_identity                 = identity()
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: identity(start='99'))
     assert not recovery.restore(sim)
     assert len(workflow_context.machine.processes)==0
@@ -34,7 +41,7 @@ def test_reused_pid_cannot_be_attached(workflow_context, monkeypatch):
 
 def test_foreign_host_is_not_treated_as_the_local_pid(workflow_context, monkeypatch):
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
-    sim.process_id = 101; sim.process_identity = identity(host='different-host', boot='another-boot')
+    sim.process_id                             = 101; sim.process_identity = identity(host='different-host', boot='another-boot')
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: pytest.fail('Foreign-host PID inspected locally'))
     assert not recovery.restore(sim)
     assert len(workflow_context.machine.processes)==0
@@ -42,7 +49,7 @@ def test_foreign_host_is_not_treated_as_the_local_pid(workflow_context, monkeypa
 
 def test_hostname_change_does_not_reject_a_verified_local_process(workflow_context, monkeypatch):
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
-    sim.process_id = 101; sim.process_identity = identity(host='old-hostname')
+    sim.process_id                             = 101; sim.process_identity = identity(host='old-hostname')
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: identity())
     assert recovery.restore(sim)
     assert workflow_context.machine.processes[101].job is sim.job
@@ -55,14 +62,19 @@ def test_copied_workstation_state_never_requires_the_former_host(
     context = workflow_context
     sim = make_sim(context, 'A', 5); sim.create_directories()
     sim.get_dependencies(); sim.write_inputs(); sim.send_files()
-    sim.submitted = True
-    sim.process_id = 2**30
+    sim.submitted        = True
+    sim.process_id       = 2**30
     sim.process_identity = identity(pid=sim.process_id, host='former-workstation', boot='different-boot')
     if complete:
         with (Path(sim.locdir)/sim.outfile).open('w') as out, (Path(sim.locdir)/sim.errfile).open('w') as err:
             subprocess.run([sys.executable, str(Path(__file__).with_name('workflow_worker.py')),
-                            sim.infile, sim.result_path().name], cwd=sim.locdir,
-                           stdout=out, stderr=err, check=True, timeout=30)
+                            sim.infile, sim.result_path().name],
+                           cwd     = sim.locdir,
+                           stdout  = out,
+                           stderr  = err,
+                           check   = True,
+                           timeout = 30
+                           )
     sim.save_image()
     sim.block = blocked
     sim.reconstruct_cascade()
@@ -78,7 +90,7 @@ def test_copied_workstation_state_never_requires_the_former_host(
 
 def test_recovered_processes_reserve_original_cores_and_do_not_use_waitpid(workflow_context, monkeypatch):
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories(); sim.submitted = True
-    sim.process_id = 101; sim.process_identity = identity()
+    sim.process_id                                                                    = 101; sim.process_identity                                        = identity()
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: identity())
     assert recovery.restore(sim)
     machine = workflow_context.machine
@@ -112,7 +124,10 @@ def test_zombie_is_not_a_running_execution(tmp_path):
 def test_posix_process_observation_fallback(monkeypatch):
     monkeypatch.setattr(Path, 'is_file', lambda path: False)
     monkeypatch.setattr(subprocess, 'run', lambda *args, **kwargs: SimpleNamespace(
-        returncode=0, stdout=f'S Tue Dec 22 16:00:00 2026 {os.getuid()} /usr/bin/app input.in\n', stderr=''))
+        returncode = 0,
+        stdout     = f'S Tue Dec 22 16:00:00 2026 {os.getuid()} /usr/bin/app input.in\n',
+        stderr     = ''
+        ))
     observed = recovery.observe_process(101)
     assert observed['pid'] == 101 and observed['command'] == ['/usr/bin/app', 'input.in']
     assert observed['start'] == 'Tue Dec 22 16:00:00 2026'
@@ -130,7 +145,7 @@ def test_unreadable_environment_does_not_erase_the_execution_tag(workflow_contex
 def test_legacy_pid_can_identify_an_execed_mpi_launcher(workflow_context, monkeypatch):
     sim = make_sim(workflow_context, 'A', 1)
     sim.job.app_props = {'serial', 'mpi'}
-    sim.job.serial = False
+    sim.job.serial    = False
     launcher = '/usr/bin/test-mpi'
     monkeypatch.setattr(shutil, 'which', lambda name, **kwargs: launcher if name == 'mpirun' else name)
     command = shlex.split(sim.job.run_command('mpirun', serial=False))
@@ -142,7 +157,7 @@ def test_legacy_pid_can_identify_an_execed_mpi_launcher(workflow_context, monkey
 
 def test_unknown_legacy_core_request_is_reserved_conservatively(workflow_context, monkeypatch):
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
-    sim.process_id = 101; sim.process_identity = None; sim.submitted = True
+    sim.process_id                                                   = 101; sim.process_identity                       = None; sim.submitted = True
     observed = identity(cwd=os.path.realpath(sim.job.abs_dir), command=shlex.split(sim.job.app_command))
     observed.pop('cores')
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: observed)
@@ -212,8 +227,13 @@ def test_completion_probe_cannot_restart_or_move_a_real_pwscf_attempt(workflow_c
     from nexus.pwscf import Pwscf
     from nexus.pwscf_input import PwscfInput
     input = PwscfInput(); input.control = obj(restart_mode='from_scratch')
-    sim = Pwscf(identifier='pw', path='pw', input=input, restartable=True,
-                job=job(machine=workflow_context.machine.name, cores=1, serial=True))
+    sim = Pwscf(
+                identifier  = 'pw',
+                path        = 'pw',
+                input       = input,
+                restartable = True,
+                job         = job(machine=workflow_context.machine.name, cores=1, serial=True)
+                )
     sim.create_directories(); sim.setup = sim.sent_files = sim.submitted = True
     stdout, stderr = Path(sim.locdir)/sim.outfile, Path(sim.locdir)/sim.errfile
     stdout.write_text('Maximum CPU time exceeded\nJOB DONE\n'); stderr.write_text('')
@@ -232,9 +252,13 @@ def test_dead_workstation_attempt_restarts_and_feeds_its_consumer(workflow_conte
     context = workflow_context
     old = make_sim(context, 'A', 5)
     old.create_directories(); old.get_dependencies(); old.write_inputs(); old.send_files()
-    old.submitted = True; old.process_id = 2**30; old.submission_state = 'accepted'
-    old.process_identity = identity(pid=old.process_id, execution_id='stopped-worker',
-                                    cwd=old.locdir, command=shlex.split(old.job.app_command))
+    old.submitted                                                      = True; old.process_id                               = 2**30; old.submission_state = 'accepted'
+    old.process_identity = identity(
+                                    pid          = old.process_id,
+                                    execution_id = 'stopped-worker',
+                                    cwd          = old.locdir,
+                                    command      = shlex.split(old.job.app_command)
+                                    )
     old.save_image()
     Simulation.clear_all_sims()
     a = make_sim(context, 'A', 5)

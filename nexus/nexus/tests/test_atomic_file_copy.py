@@ -185,8 +185,13 @@ def test_sigkill_and_fresh_retry_keep_only_complete_destination(stage_sim, tmp_p
     marker = tmp_path/'kill.json'
     environment = os.environ.copy(); environment['PYTHONPATH'] = str(SOURCE_ROOT)
     killed = subprocess.run([sys.executable, '-B', '-c', KILL_COPY, str(source),
-                             str(directory), str(marker), boundary], cwd=tmp_path,
-                            env=environment, capture_output=True, text=True, timeout=60)
+                             str(directory), str(marker), boundary],
+                            cwd            = tmp_path,
+                            env            = environment,
+                            capture_output = True,
+                            text           = True,
+                            timeout        = 60
+                            )
     assert killed.returncode == -signal.SIGKILL, killed.stdout + killed.stderr
     assert json.loads(marker.read_text())['boundary'] == boundary
     if boundary == 'after_publication':

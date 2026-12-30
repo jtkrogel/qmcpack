@@ -14,9 +14,17 @@ def test_registered_cpu_geometry():
 
 
 def test_partial_node_submission_and_launch():
-    request = job(machine='riker', account='MAT151', cores=4, threads=2,
-                  minutes=2, qos='normal', app_command='worker',
-                  outfile='worker.out', errfile='worker.err')
+    request = job(
+                  machine     = 'riker',
+                  account     = 'MAT151',
+                  cores       = 4,
+                  threads     = 2,
+                  minutes     = 2,
+                  qos         = 'normal',
+                  app_command = 'worker',
+                  outfile     = 'worker.out',
+                  errfile     = 'worker.err'
+                  )
     script = request.get_machine().write_job(request)
     assert '#SBATCH --partition=batch\n' in script
     assert '#SBATCH --account=MAT151\n' in script
@@ -59,8 +67,13 @@ def test_requires_account():
 
 
 def test_submission_rejects_thread_oversubscription():
-    request = job(machine='riker', account='test', nodes=1,
-                  processes_per_node=65, threads=2)
+    request = job(
+                  machine            = 'riker',
+                  account            = 'test',
+                  nodes              = 1,
+                  processes_per_node = 65,
+                  threads            = 2
+                  )
     with pytest.raises(ValueError, match='node capacity'):
         request.get_machine().write_job_header(request)
 

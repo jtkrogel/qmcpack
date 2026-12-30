@@ -38,7 +38,7 @@ def test_direct_local_chain_uses_environment_and_presub_commands(workflow_contex
 @pytest.mark.parametrize('direct', [False, True])
 def test_postsub_command_does_not_change_application_arguments(workflow_context, direct):
     a = make_sim(workflow_context, 'A', 5)
-    a.job.local = direct
+    a.job.local   = direct
     a.job.postsub = 'printf complete > postsub.marker'
     run_project(workflow_context, [a])
     assert a.completed() and not a.failed
@@ -58,9 +58,12 @@ def test_nonzero_launch_status_preserves_subclass_outcome(workflow_context, monk
             if self.finished and not accept_result:
                 self.failed = True
     context = workflow_context
-    a = OutcomeSimulation(identifier='A', path='A',
-                          job=job(machine=context.machine.name, cores=1, serial=True),
-                          input=WorkflowInput('A', 5, context.event_log))
+    a = OutcomeSimulation(
+                          identifier = 'A',
+                          path       = 'A',
+                          job        = job(machine=context.machine.name, cores=1, serial=True),
+                          input      = WorkflowInput('A', 5, context.event_log)
+                          )
     a.job.local = direct
     b = make_sim(context, 'B', 3, [(a, 'value', 'artifact')]); b.job.local = direct
     wrapper = context.root/'fails_after_valid_output.py'
@@ -165,10 +168,15 @@ def test_public_generate_only_prepares_runtime_dependency_chain(workflow_context
     from nexus import settings, run_project as public_run_project
     context = workflow_context
     monkeypatch.chdir(context.root)
-    settings(machine=context.machine.name, local_directory=str(context.root),
-             remote_directory=str(context.root), command_line=False, quiet=True,
-             stages='setup' if stage_spelling == 'string' else SimStage.setup,
-             generate_only=True)
+    settings(
+             machine          = context.machine.name,
+             local_directory  = str(context.root),
+             remote_directory = str(context.root),
+             command_line     = False,
+             quiet            = True,
+             stages           = 'setup' if stage_spelling == 'string' else SimStage.setup,
+             generate_only    = True
+             )
     a = make_sim(context, 'A', 5)
     b = make_sim(context, 'B', 3, [(a, 'value', 'artifact')])
     public_run_project()
@@ -184,10 +192,17 @@ def test_public_setup_without_generation_can_execute_in_the_same_interpreter(wor
     from nexus import settings, run_project as public_run_project
     context = workflow_context
     monkeypatch.chdir(context.root)
-    settings(machine=context.machine.name, local_directory=str(context.root),
-             remote_directory=str(context.root), command_line=False, quiet=True,
-             stages='setup' if stage_spelling == 'string' else SimStage.setup,
-             generate_only=False, sleep=0.005, timeout=5)
+    settings(
+             machine          = context.machine.name,
+             local_directory  = str(context.root),
+             remote_directory = str(context.root),
+             command_line     = False,
+             quiet            = True,
+             stages           = 'setup' if stage_spelling == 'string' else SimStage.setup,
+             generate_only    = False,
+             sleep            = 0.005,
+             timeout          = 5
+             )
     selected = nexus_config.stages
     a = make_sim(context, 'A', 5)
     b = make_sim(context, 'B', 3, [(a, 'value', 'artifact')])
@@ -221,15 +236,26 @@ def test_setup_real_pwscf_uses_available_structure_and_defers_unavailable_struct
         context = workflow_context
         fixture = Path(__file__).with_name('historical_workflow_files')/'pwscf_analyzers/pre_package'
         shutil.copytree(fixture, context.root, dirs_exist_ok=True)
-        nexus_config.runs = ''; nexus_config.results = 'results'
+        nexus_config.runs                            = ''; nexus_config.results = 'results'
         create_pseudo_files(context.root, ['C.BFD.upf'])
         initial = PwscfInput(context.root/'relax/relax.in')
         system = initial.return_system(C=4)
-        a = Pwscf(identifier='relax', path='relax', input=initial, system=system,
-                  job=job(machine=context.machine.name, cores=1, serial=True))
+        a = Pwscf(
+                  identifier = 'relax',
+                  path       = 'relax',
+                  input      = initial,
+                  system     = system,
+                  job        = job(machine=context.machine.name, cores=1, serial=True)
+                  )
         b_input = PwscfInput(context.root/'relax/relax.in'); b_input.control.calculation = 'scf'
-        b = Pwscf(identifier='scf', path='scf', input=b_input, system=system.copy(),
-                  job=job(machine=context.machine.name, cores=1, serial=True), dependencies=(a, 'structure'))
+        b = Pwscf(
+                  identifier   = 'scf',
+                  path         = 'scf',
+                  input        = b_input,
+                  system       = system.copy(),
+                  job          = job(machine=context.machine.name, cores=1, serial=True),
+                  dependencies = (a, 'structure')
+                  )
         if producer_complete:
             a.setup = a.sent_files = a.submitted = a.finished = a.got_output = a.analyzed = True
         else:
