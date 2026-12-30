@@ -30,7 +30,7 @@ pytestmark = pytest.mark.order(NexusTestOrder.PROJECT_MANAGER)
 
 
 def test_slurm_dag(batch_context, emulated_queue):
-    # Independent branches may overlap, but must respect the two available slots.
+    """Independent branches may overlap, but must respect the two available slots."""
     graph = {'A': [], 'B': [], 'C': ['A'], 'D': ['A', 'B'],
              'E': ['C', 'D'], 'F': [], 'G': ['F']}
     exercise_graph(batch_context, graph)
@@ -42,13 +42,15 @@ def test_slurm_dag(batch_context, emulated_queue):
     for record in records.values():
         overlapping = [other for other in records.values()
                        if other['started_at'] <= record['started_at'] < other['finished_at']]
-        assert len(overlapping) <= 2
+        assert len(overlapping) <= 2, \
+            'Independent branches must respect the two available execution slots'
 #end def test_slurm_dag
 
 
 def test_rejected_submission(tmp_path, emulated_queue):
-    # A rejected request has no running job to wait for. The next
-    # controller must be able to submit it.
+    """A rejected request has no running job to wait for. The next controller must be
+    able to submit it.
+    """
     manifest = tmp_path/'manifest.json'
     manifest.write_text(json.dumps({'backend': 'generic_slurm', 'nodes': [{'label': 'A', 'seed': 5}]}))
     emulated_queue('configure', {'reject_submit': True})
@@ -64,7 +66,7 @@ def test_rejected_submission(tmp_path, emulated_queue):
 
 @pytest.mark.parametrize('serial', [False, True])
 def test_bundle_results(batch_context, emulated_queue, serial):
-    # Bundling must preserve which member supplies each downstream result.
+    """Bundling must preserve which member supplies each downstream result."""
     a = make_sim(batch_context, 'A', 2)
     b = make_sim(batch_context, 'B', 11)
     left = make_sim(batch_context, 'left', 3, [(a, 'value', 'artifact')])
@@ -73,13 +75,18 @@ def test_bundle_results(batch_context, emulated_queue, serial):
     joined = make_sim(batch_context, 'joined', 13, [(left, 'value', 'artifact'), (right, 'artifact')])
     simulations = [a, b, left, right, group, joined]
     run_project(batch_context, simulations)
-    assert all(sim.completed() and not sim.failed for sim in simulations)
+    for sim in simulations:
+        assert sim.completed() and not sim.failed, \
+            f'Bundling left and right must still allow {sim.identifier} to finish'
     for sim, value in [(left, 7), (right, 16), (joined, 43)]:
-        assert json.loads(sim.result_path().read_text())['value'] == value
+        assert json.loads(sim.result_path().read_text())['value'] == value, \
+            f'Bundling changed the upstream results used by {sim.identifier}'
     assert read_starts(batch_context) == Counter(A=1, B=1, left=1, right=1, joined=1)
     records = emulated_queue('inspect')['jobs']
-    assert len(records) == 4  # two roots, one bundle, and one consumer
-    assert sum('group.sbatch.in' in r['script'] for r in records.values()) == 1
+    assert len(records) == 4, \
+        'Only the two roots, the bundle and the consumer should enter the queue'
+    assert sum('group.sbatch.in' in r['script'] for r in records.values()) == 1, \
+        'The scheduler should receive exactly one submission for the bundle'
     assert all(r['state'] == 'CD' and r['starts'] == 1 for r in records.values())
     run_project(batch_context, simulations)
     assert len(emulated_queue('inspect')['jobs']) == 4
@@ -89,7 +96,7 @@ def test_bundle_results(batch_context, emulated_queue, serial):
 
 @pytest.mark.parametrize('with_parent', [False, True])
 def test_bundle_ownership(batch_context, with_parent):
-    # Selecting a member must never submit it outside its bundle.
+    """Selecting a member must never submit it outside its bundle."""
     context = batch_context
     parent = make_sim(context, 'X', 17) if with_parent else None
     deps = [(parent, 'other')] if parent is not None else []
@@ -101,7 +108,9 @@ def test_bundle_ownership(batch_context, with_parent):
     selected = [a, b, c] + ([parent] if parent is not None else [])
     manager.add_simulations(selected)
     manager.run_project()
-    assert all(sim.completed() and not sim.failed for sim in selected + [group])
+    for sim in selected + [group]:
+        assert sim.completed() and not sim.failed, \
+            f'Selecting bundle members must still allow {sim.identifier} to finish'
     expected = Counter(A=1, B=1, C=1)
     if with_parent:
         expected['X'] = 1
@@ -113,7 +122,7 @@ def test_bundle_ownership(batch_context, with_parent):
 
 @pytest.mark.parametrize('serial,with_parent', [(False, False), (True, True)])
 def test_bundle_extension(tmp_path, emulated_queue, serial, with_parent):
-    # Advancing both bundle and members can deliver the same dependency twice.
+    """Advancing both bundle and members can deliver the same dependency twice."""
     nodes = [
         {'label': 'A', 'seed': 5},
         {'label': 'B', 'seed': 7},
@@ -146,8 +155,11 @@ def test_bundle_extension(tmp_path, emulated_queue, serial, with_parent):
     for phase in ('extended', 'unchanged'):
         run_script(tmp_path, manifest, phase)
         report = json.loads((tmp_path/'driver_result.json').read_text())
-        assert all(r['completed'] and not r['failed'] for r in report.values())
-        assert Counter(e['label'] for e in starts(tmp_path)) == expected_starts
+        for label, item in report.items():
+            assert item['completed'] and not item['failed'], \
+                f'{label} did not complete in the {phase} bundle workflow'
+        assert Counter(e['label'] for e in starts(tmp_path)) == expected_starts, \
+            'Adding a shared consumer must not rerun completed bundle members'
         records = emulated_queue('inspect')['jobs']
         assert len(records) == 4 + int(with_parent) and all(r['state'] == 'CD' for r in records.values())
         layout = json.loads((tmp_path/'layout.json').read_text())
@@ -157,7 +169,7 @@ def test_bundle_extension(tmp_path, emulated_queue, serial, with_parent):
 
 
 def test_pending_bundle(tmp_path, emulated_queue):
-    # Resume the pending bundle without repeating completed member work.
+    """Resume the pending bundle without repeating completed member work."""
     manifest = tmp_path/'manifest.json'
     spec = {'backend': 'generic_slurm', 'monitor': False, 'expect_complete': False,
             'nodes': [{'label': 'A', 'seed': 5},
@@ -170,18 +182,25 @@ def test_pending_bundle(tmp_path, emulated_queue):
     manifest.write_text(json.dumps(spec))
     layout = run_script(tmp_path, manifest, 'pending-bundle')
     identity = read_simulation_state(layout['group']['image']).process_id
-    assert identity is not None and len(emulated_queue('inspect')['jobs']) == 1
+    assert identity is not None, \
+        'Recovery needs a saved scheduler ID for the pending bundle'
+    assert len(emulated_queue('inspect')['jobs']) == 1, \
+        'Pending members must share one scheduler submission'
     emulated_queue('configure', {'hold': False})
-    wait_for(lambda: Path(layout['A']['result']).exists(), timeout=30)
+    wait_for(lambda: Path(layout['A']['result']).exists(),
+             'bundle member A to finish while B is held', timeout=30)
     assert not Path(layout['B']['result']).exists()
     (tmp_path/'release').touch()
     spec.pop('monitor'); spec.pop('expect_complete')
     manifest.write_text(json.dumps(spec))
     run_script(tmp_path, manifest, 'partial-member-resume')
-    assert read_simulation_state(layout['group']['image']).process_id == identity
-    assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1, B=1, C=1)
+    assert read_simulation_state(layout['group']['image']).process_id == identity, \
+        'Resumption must keep the original bundle job even after one member finishes'
+    assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1, B=1, C=1), \
+        'Rejoining a partially completed bundle must not restart its finished member'
     assert json.loads(Path(layout['C']['result']).read_text())['value'] == 20
-    assert len(emulated_queue('inspect')['jobs']) == 2
+    assert len(emulated_queue('inspect')['jobs']) == 2, \
+        'Only the original bundle and its downstream consumer should be submitted'
 #end def test_pending_bundle
 
 
@@ -195,7 +214,7 @@ def edit_and_submit(root, layout, phase='finished'):
     wait_for_distinct_execution_time(layout['A']['image'])
     response = subprocess.run(['sbatch', script.name],
                               cwd            = script.parent,
-                              capture_output = True,
+                              stdout         = subprocess.PIPE,
                               text           = True,
                               check          = True,
                               timeout        = 30
@@ -205,7 +224,7 @@ def edit_and_submit(root, layout, phase='finished'):
 
 
 def test_lost_response(tmp_path, emulated_queue, monkeypatch):
-    # Hold the job pending so no start record can rescue a missed queue match.
+    """Kill Nexus after acceptance but before it can save the pending job ID."""
     response_gate = tmp_path/'response-release'
     gate_variable = 'NEXUS_TEST_SUBMIT_GATE'
     monkeypatch.setenv(gate_variable, str(response_gate))
@@ -216,24 +235,32 @@ def test_lost_response(tmp_path, emulated_queue, monkeypatch):
     try:
         initial = start_driver(tmp_path, manifest, 'lost-response')
         drivers.append(initial)
-        wait_for(lambda: len(emulated_queue('inspect')['jobs']) > 0, timeout=30)
+        wait_for(lambda: len(emulated_queue('inspect')['jobs']) > 0,
+                 'the scheduler to accept A before Nexus receives its ID', timeout=30)
         layout = json.loads((tmp_path/'layout.json').read_text())
-        assert read_simulation_state(layout['A']['image']).process_id is None
+        assert read_simulation_state(layout['A']['image']).process_id is None, \
+            'The interruption must occur before Nexus saves the scheduler ID'
         initial.kill()
         assert initial.wait(timeout=10) == -signal.SIGKILL
         monkeypatch.delenv(gate_variable)
         resumed = start_driver(tmp_path, manifest, 'recovered-response')
         drivers.append(resumed)
-        wait_for(lambda: (tmp_path/'driver_reconstructed').read_text() == str(resumed.pid), timeout=30)
+        marker = tmp_path/'driver_reconstructed'
+        wait_for(lambda: marker.read_text() == str(resumed.pid),
+                 'the restarted controller to reconstruct the pending job', timeout=30)
         response_gate.touch()
-        wait_for(lambda: len(emulated_queue('inspect')['jobs']) > 0, timeout=30)
+        wait_for(lambda: len(emulated_queue('inspect')['jobs']) > 0,
+                 'the accepted job to appear in the queue after resume', timeout=30)
         jobs = emulated_queue('inspect')['jobs']
         identity = next(iter(jobs.values()))['id']
         emulated_queue('configure', {'hold': False})
         assert resumed.wait(timeout=60) == 0, (tmp_path/'recovered-response.log').read_text()
-        assert len(emulated_queue('inspect')['jobs']) == 1
-        assert json.loads((tmp_path/'driver_result.json').read_text())['A']['process_id'] == identity
-        assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=1)
+        assert len(emulated_queue('inspect')['jobs']) == 1, \
+            'Losing the scheduler reply must not trigger a second submission on resume'
+        assert json.loads((tmp_path/'driver_result.json').read_text())['A']['process_id'] == identity, \
+            'Nexus must adopt the accepted job when its submission response was lost'
+        assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=1), \
+            'Recovery must execute the application exactly once across both controllers'
     finally:
         response_gate.touch()
         stop_owned_processes(tmp_path, drivers)
@@ -241,8 +268,7 @@ def test_lost_response(tmp_path, emulated_queue, monkeypatch):
 
 
 def test_manual_bundle_retry(tmp_path, emulated_queue):
-    # The user already reran the whole bundle. Retrying its failed
-    # member separately would run it twice.
+    """After a manual bundle retry, resume from its results as a single submission."""
     manifest = tmp_path/'manifest.json'
     spec = {'backend': 'generic_slurm', 'expect_complete': False,
             'nodes': [{'label': 'A', 'seed': 1, 'fail': True}, {'label': 'B', 'seed': 7},
@@ -260,19 +286,25 @@ def test_manual_bundle_retry(tmp_path, emulated_queue):
     wait_for_distinct_execution_time(layout['group']['image'])
     response = subprocess.run(['sbatch', script.name],
                               cwd            = script.parent,
-                              capture_output = True,
+                              stdout         = subprocess.PIPE,
                               text           = True,
                               check          = True,
                               timeout        = 30
                               )
     identity = int(response.stdout.split()[-1])
-    wait_for(lambda: emulated_queue('inspect')['jobs'][str(identity)]['state'] == 'CD', timeout=30)
+    job_id = str(identity)
+    wait_for(lambda: emulated_queue('inspect')['jobs'][job_id]['state'] == 'CD',
+             f'manually resubmitted bundle {identity} to finish', timeout=30)
     spec['expect_complete'] = True; manifest.write_text(json.dumps(spec))
     run_script(tmp_path, manifest, 'adopt-manual-bundle')
     report = json.loads((tmp_path/'driver_result.json').read_text())
-    assert report['group']['process_id'] == identity
-    assert (path.read_bytes(), script.read_bytes()) == preserved
-    assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=2, B=2, C=1)
-    assert json.loads(Path(layout['C']['result']).read_text())['value'] == 36
+    assert report['group']['process_id'] == identity, \
+        'Recovery must adopt the manually resubmitted bundle as a single job'
+    assert (path.read_bytes(), script.read_bytes()) == preserved, \
+        'Adopting the manual retry must preserve the edited input and bundle script'
+    assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=2, B=2, C=1), \
+        'Resume must not rerun individual members after a manual bundle retry'
+    assert json.loads(Path(layout['C']['result']).read_text())['value'] == 36, \
+        'The consumer must use results from the manually rerun bundle'
     assert len(emulated_queue('inspect')['jobs']) == 3
 #end def test_manual_bundle_retry

@@ -38,7 +38,8 @@ def test_partial_node():
     assert '#SBATCH --mem-per-cpu=1024M\n' in script
     assert '#SBATCH --time=00:02:00\n' in script
     assert '#SBATCH --qos=normal\n' in script
-    assert '--exclusive' not in script
+    assert '--exclusive' not in script, \
+        'A partial-node Riker job must leave unused cores available to other jobs'
     command = request.run_command()
     assert command.startswith('srun ')
     assert '-N 1' in command and '-n 2' in command and '-c 2' in command
@@ -47,10 +48,11 @@ def test_partial_node():
 
 @pytest.mark.parametrize('options', [dict(memory='--mem=2G'), dict(memory='--mem-per-cpu=512M')])
 def test_explicit_memory(options):
-    # Conflicting per-node and per-CPU memory limits can cause Slurm rejection.
+    """Conflicting per-node and per-CPU memory limits can cause Slurm rejection."""
     request = job(machine='riker', account='test', cores=1, sub_options=options)
     machine = request.get_machine()
-    assert '--mem-per-cpu' not in machine.write_job_header(request)
+    assert '--mem-per-cpu' not in machine.write_job_header(request), \
+        'An explicit memory request must not conflict with the per-CPU default'
     assert options['memory'] in machine.sub_command(request)
 #end def test_explicit_memory
 

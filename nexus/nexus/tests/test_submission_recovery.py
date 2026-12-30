@@ -83,7 +83,7 @@ def test_slurm_path_spaces():
 
 
 def test_invalid_slurm_identity():
-    # Malformed rows cannot establish that a job has left the queue.
+    """Malformed rows cannot establish that a job has left the queue."""
     for output in ('malformed', '1|name|/path', '1|name|relative|user1',
                    'bad|name|/path|user1', '1||/path|user1'):
         with pytest.raises(ValueError):
@@ -92,8 +92,9 @@ def test_invalid_slurm_identity():
 
 
 def test_pbs_wrapping():
-    # A wrapped working directory must still match the run, even when
-    # execution uses node-local storage.
+    """A wrapped working directory must still match the run, even when execution uses
+    node-local storage.
+    """
     job, = parse_identity('qstat', PBS_LONG)
     assert job.system_id == 13 and job.native_id == '13.host1'
     assert job.name == 'long_simulation_name'
@@ -133,7 +134,7 @@ def test_lsf_identity():
 
 
 def test_lsf_missing_directory():
-    # The specified working directory cannot substitute for the submission directory.
+    """The specified working directory cannot substitute for the submission directory."""
     text = LSF_LONG.replace('CWD </scratch/directory with spaces>,', '')
     with pytest.raises(ValueError, match='CWD'):
         parse_identity('bjobs', text)
@@ -182,7 +183,7 @@ def test_empty_snapshot(batch_context):
 
 @pytest.mark.parametrize('mode', ['command_error', 'malformed', 'unsupported', 'partial'])
 def test_lookup_failure(batch_context, mode):
-    # A failed lookup cannot authorize a second submission.
+    """An unavailable queue observation is different from a confirmed empty queue."""
     machine = batch_context.machine
     machine.system_queue[101] = 'running'
     if mode == 'unsupported':
@@ -195,7 +196,8 @@ def test_lookup_failure(batch_context, mode):
     result = recovery.lookup_submissions(machine,
         lambda command: ('broken', 'scheduler unavailable', 1) if mode == 'command_error' else response)
     expected = recovery.LookupStatus.UNSUPPORTED if mode == 'unsupported' else recovery.LookupStatus.UNAVAILABLE
-    assert result.status is expected
+    assert result.status is expected, \
+        'A failed identity lookup cannot establish that resubmission is safe'
     assert dict(machine.system_queue) == previous
 #end def test_lookup_failure
 
@@ -207,7 +209,8 @@ def test_invalid_identity(batch_context, backend, output):
     machine.queue_querier = backend
     machine.system_queue[101] = 'running'
     result = recovery.lookup_submissions(machine, lambda command: (output, '', 0))
-    assert result.status is recovery.LookupStatus.UNAVAILABLE
+    assert result.status is recovery.LookupStatus.UNAVAILABLE, \
+        'An unreadable identity response cannot rule out a duplicate job'
     assert dict(machine.system_queue) == {101: 'running'}
 #end def test_invalid_identity
 
@@ -232,7 +235,8 @@ def test_directory_alias(batch_context, monkeypatch):
     batch_context.machine.system_queue.update({1: 'running', 2: 'running'})
     monkeypatch.setattr(batch_context.machine, 'lookup_submissions', lambda: lookup)
     reconcile(sim)
-    assert sim.process_id == 1 and not sim.job.finished
+    assert sim.process_id == 1 and not sim.job.finished, \
+        'Equivalent directory paths must identify the same active submission'
 #end def test_directory_alias
 
 
@@ -252,16 +256,18 @@ def test_receipt_creation(batch_context):
     sim = make_sim(batch_context, 'scf', 5)
     sim.create_directories()
     recovery.prepare_recorder(sim)
-    assert _run_helper(sim).returncode == 0
+    result = _run_helper(sim)
+    assert result.returncode == 0, result.stderr
     reconcile(sim)
-    assert sim.process_id == 123456
+    assert sim.process_id == 123456, \
+        'A start record must recover the job ID lost when Nexus stopped'
     assert len(list(Path(sim.imremdir).glob('*.tmp.*'))) == 0
 #end def test_receipt_creation
 
 
 @pytest.mark.parametrize('failure', ['missing_helper', 'unwritable_directory'])
 def test_recorder_failure(batch_context, failure):
-    # Optional receipt recording must not abort a script using set -e.
+    """Optional receipt recording must not abort a script using set -e."""
     sim = make_sim(batch_context, 'scf', 5)
     sim.create_directories(); sim.get_dependencies(); sim.write_inputs(); sim.send_files()
     directory = Path(sim.imremdir)
@@ -293,11 +299,13 @@ def test_template_hook(batch_context, template):
     sim.create_directories(); sim.get_dependencies(); sim.write_inputs()
     script = Path(sim.locdir, sim.job.subfile).read_text()
     if template == 'plain':
-        assert script == original
+        assert script == original, \
+            'Leave custom submission scripts without a recording hook unchanged'
     else:
         assert '@NEXUS_RECORD_JOB@' not in script
         assert '/bin/sh ' in script and '|| :' in script
-        assert script.index('/bin/sh ') < script.index('printf application')
+        assert script.index('/bin/sh ') < script.index('printf application'), \
+            'Record the job before the application can finish while Nexus is absent'
 #end def test_template_hook
 
 
@@ -314,36 +322,43 @@ def _write_receipt(sim, native, stamp):
 
 
 def test_retry_order(batch_context):
-    # Scheduler IDs can wrap, so the most recent run can have the smallest ID.
+    """A manual retry can have a smaller scheduler ID than the original job."""
     sim = make_sim(batch_context, 'scf', 5)
     sim.process_id = 900
     _write_receipt(sim, 900, '2026-12-22T12:00:00Z')
     _write_receipt(sim, 2, '2026-12-22T12:01:00Z')
     reconcile(sim)
-    assert sim.process_id == 2 and not recovery.recovery_unresolved(sim)
+    assert sim.process_id == 2, \
+        'Scheduler IDs can wrap. Adopt the latest execution by start time'
+    assert not recovery.recovery_unresolved(sim), \
+        'The newer start uniquely identifies the retry so monitoring can resume'
 #end def test_retry_order
 
 
 def test_ambiguous_history(batch_context):
-    # Leave indistinguishable retries for the user to resolve.
+    """Leave indistinguishable retries for the user to resolve."""
     sim = make_sim(batch_context, 'scf', 5)
     for pid in (10, 11):
         _write_receipt(sim, pid, '2026-12-22T12:00:00Z')
     previous = sim.process_id
     reconcile(sim)
-    assert recovery.recovery_unresolved(sim) and sim.process_id == previous
+    assert recovery.recovery_unresolved(sim), \
+        'Equally recent attempts require review before another submission'
+    assert sim.process_id == previous, \
+        'An ambiguous retry must not replace the saved job ID'
 #end def test_ambiguous_history
 
 
 def test_tied_receipts(batch_context):
-    # Equal timestamps cannot establish that a different job ran later.
+    """Equal timestamps cannot establish that a different job ran later."""
     sim = make_sim(batch_context, 'scf', 5)
     sim.process_id = 11
     for pid in (10, 11):
         _write_receipt(sim, pid, '2026-12-22T12:00:00Z')
     previous = sim.process_id
     reconcile(sim)
-    assert recovery.recovery_unresolved(sim) and sim.process_id == previous
+    assert recovery.recovery_unresolved(sim) and sim.process_id == previous, \
+        'A tied timestamp cannot prove which run produced the current files'
 #end def test_tied_receipts
 
 
@@ -352,10 +367,12 @@ def test_invalid_receipts(batch_context):
     path = _write_receipt(sim, 10, '2026-12-22T12:00:00Z')
     path.write_text(path.read_text().replace('identifier=scf', 'identifier=another'))
     reconcile(sim)
-    assert sim.process_id is None and not recovery.submission_blocked(sim)
+    assert sim.process_id is None and not recovery.submission_blocked(sim), \
+        'Ignore start records belonging to a different simulation'
     path.write_text('version=1\n')
     reconcile(sim)
-    assert sim.process_id is None and recovery.submission_blocked(sim)
+    assert sim.process_id is None and recovery.submission_blocked(sim), \
+        'An incomplete start record must not authorize either adoption or resubmission'
 #end def test_invalid_receipts
 
 
@@ -364,14 +381,16 @@ def test_reset_receipts(batch_context):
     receipt = _write_receipt(sim, 10, '2026-12-22T12:00:00Z')
     sim.timestamps.submitted = '2026-12-22T11:59:59+00:00'
     sim.reset_indicators()
-    assert not receipt.exists()
-    assert (Path(sim.imremdir) / 'job-records.archive/reset-1' / receipt.name).is_file()
+    assert not receipt.exists(), \
+        'A reset must prevent the next run from adopting a previous execution'
+    assert (Path(sim.imremdir) / 'job-records.archive/reset-1' / receipt.name).is_file(), \
+        'Keep earlier execution records available for inspection after a reset'
     assert 'submitted' not in sim.timestamps
 #end def test_reset_receipts
 
 
 def test_live_join_retry(batch_context):
-    # A manual retry should revive the join without rerunning healthy roots.
+    """A manual retry should revive the join without rerunning healthy roots."""
     from collections import Counter
 
     from .workflow_support import read_starts, run_project
@@ -391,7 +410,7 @@ def test_live_join_retry(batch_context):
             path.write_text(json.dumps(payload))
             subprocess.run(['sbatch', bad.job.subfile],
                            cwd            = bad.locdir,
-                           capture_output = True,
+                           stdout         = subprocess.PIPE,
                            check          = True,
                            timeout        = 30
                            )
@@ -400,16 +419,21 @@ def test_live_join_retry(batch_context):
             (context.root/'release').touch()
     try:
         run_project(context, [bad, healthy, independent, joined], on_progress=manual_retry)
-        assert submitted and all(sim.completed() and not sim.failed for sim in (bad, healthy, independent, joined))
-        assert json.loads(joined.result_path().read_text())['value'] == 31
-        assert read_starts(context) == Counter(bad=2, healthy=1, independent=1, joined=1)
+        assert submitted, \
+            'The test must submit a manual repair before checking join recovery'
+        assert all(sim.completed() and not sim.failed for sim in (bad, healthy, independent, joined)), \
+            'The new submission must unblock the join without disrupting independent work'
+        assert json.loads(joined.result_path().read_text())['value'] == 31, \
+            'The join must consume the repaired result rather than the failed attempt'
+        assert read_starts(context) == Counter(bad=2, healthy=1, independent=1, joined=1), \
+            'Only the failed producer should run again when a manual retry revives a join'
     finally:
         (context.root/'release').touch()
 #end def test_live_join_retry
 
 
 def test_known_job_id(batch_context, monkeypatch):
-    # Existing scheduler IDs remain usable without optional identity queries.
+    """Existing scheduler IDs remain usable without optional identity queries."""
     sim = make_sim(batch_context, 'scf', 5)
     sim.create_directories()
     sim.submitted                        = True; sim.process_id = 101
@@ -419,13 +443,14 @@ def test_known_job_id(batch_context, monkeypatch):
     monkeypatch.setattr(machine, 'lookup_submissions', lambda: pytest.fail('Known active ID needs no identity query'))
     manager = ProjectManager(); manager.add_simulations(sim)
     recovery.reconcile_submissions(manager)
-    assert machine.processes[101].job is sim.job
+    assert machine.processes[101].job is sim.job, \
+        'A saved job ID is enough to resume monitoring without optional metadata'
     assert not recovery.submission_blocked(sim)
 #end def test_known_job_id
 
 
 def test_ambiguous_jobs(batch_context, monkeypatch):
-    # Avoid duplicate submission when several active jobs match.
+    """Avoid duplicate submission when several active jobs match."""
     sim = make_sim(batch_context, 'scf', 5)
     sim.create_directories(); sim.submitted = True
     sim._submission_recovery_pending        = True
@@ -438,14 +463,20 @@ def test_ambiguous_jobs(batch_context, monkeypatch):
     joined = make_sim(batch_context, 'joined', 3, [(sim, 'artifact')])
     manager = ProjectManager(); manager.add_simulations(sim, independent, joined)
     recovery.reconcile_submissions(manager)
-    assert recovery.recovery_unresolved(sim)
-    assert not sim.failed and not sim.block and not sim.block_subcascade
-    assert len(machine.waiting) == 0 and len(machine.processes) == 0
+    assert recovery.recovery_unresolved(sim), \
+        'Multiple matching jobs require review to avoid adopting the wrong execution'
+    assert not sim.failed and not sim.block and not sim.block_subcascade, \
+        'Uncertain ownership must not become a permanent failure or user block'
+    assert len(machine.waiting) == 0, \
+        'Do not submit another job while several executions match'
+    assert len(machine.processes) == 0, 'Do not adopt an arbitrary matching job'
     manager.progress_cascades()
     assert sim.simid not in manager.progressing_cascades
     assert independent.simid in manager.progressing_cascades
-    assert independent.job.internal_id in machine.waiting
-    assert not joined.submitted
+    assert independent.job.internal_id in machine.waiting, \
+        'Ambiguity in one branch must not stall unrelated calculations'
+    assert not joined.submitted, \
+        "A consumer must wait until the producer's identity is resolved"
 #end def test_ambiguous_jobs
 
 
@@ -476,7 +507,7 @@ def test_native_job_ids(batch_context, backend, variable, native):
 
 @pytest.mark.parametrize('status', [recovery.LookupStatus.UNAVAILABLE, recovery.LookupStatus.UNSUPPORTED])
 def test_failed_attempt_lookup(batch_context, monkeypatch, status):
-    # An unresolved submission may already have reached the scheduler.
+    """An unresolved submission may already have reached the scheduler."""
     import time
     sim = make_sim(batch_context, 'scf', 5)
     sim.create_directories(); sim.submitted = True
@@ -488,13 +519,16 @@ def test_failed_attempt_lookup(batch_context, monkeypatch, status):
     monkeypatch.setattr(machine, 'lookup_submissions', lambda: recovery.LookupResult(status, message='No verified identity'))
     manager = ProjectManager(); manager.add_simulations(sim)
     recovery.reconcile_submissions(manager)
-    assert recovery.recovery_unresolved(sim)
+    assert recovery.recovery_unresolved(sim), \
+        'An inconclusive lookup must not trigger a duplicate scheduler submission'
     assert sim.process_id is None and len(machine.waiting) == 0 and len(machine.processes) == 0
-    assert not sim.failed and not sim.block and not sim.block_subcascade
+    assert not sim.failed and not sim.block and not sim.block_subcascade, \
+        'Losing scheduler contact must not permanently block a later recovery'
 #end def test_failed_attempt_lookup
 
 
 def test_flux_job_ids(flux_context, monkeypatch):
+    """The identifier in a Flux start record must match the queue representation."""
     sim = make_sim(flux_context, 'scf', 5)
     assert flux_context.machine.queue_querier == 'flux jobs'
     sim.create_directories(); recovery.prepare_recorder(sim)
@@ -506,7 +540,7 @@ def test_flux_job_ids(flux_context, monkeypatch):
                             text           = True,
                             timeout        = 15
                             )
-    assert result.returncode == 0
+    assert result.returncode == 0, result.stderr
     commands = []
     def convert(command):
         commands.append(command)
@@ -519,7 +553,7 @@ def test_flux_job_ids(flux_context, monkeypatch):
 
 
 def test_flux_retry(flux_context, monkeypatch):
-    # Ignore finished jobs when locating the current Flux retry.
+    """Ignore finished jobs when locating the current Flux retry."""
     sim = make_sim(flux_context, 'scf', 5)
     sim.create_directories()
     machine = flux_context.machine
@@ -537,7 +571,8 @@ def test_flux_retry(flux_context, monkeypatch):
     sim._submission_recovery_pending                                            = True
     manager = ProjectManager(); manager.add_simulations(sim)
     recovery.reconcile_submissions(manager)
-    assert sim.process_id == sim.job.system_id == 102
+    assert sim.process_id == sim.job.system_id == 102, \
+        'Adopt the active Flux retry even when older completed jobs still match'
     assert not sim.failed and not sim.finished and not recovery.submission_blocked(sim)
     assert machine.processes[102].job is sim.job
     assert len(commands) == 1 and commands[0].startswith('flux jobs --json')
@@ -545,12 +580,13 @@ def test_flux_retry(flux_context, monkeypatch):
 
 
 def test_flux_history(flux_context):
-    # Flux can list completed jobs even when there is no active job to adopt.
+    """Flux can list completed jobs even when there is no active job to adopt."""
     machine = flux_context.machine
     machine.query_queue(out=json.dumps({'jobs': [{'id': 101, 'state': 64}]}))
     def unexpected(command):
         pytest.fail('Completed-only queue needs no active identity lookup: ' + command)
     result = recovery.lookup_submissions(machine, unexpected)
-    assert result.status is recovery.LookupStatus.COMPLETE and result.jobs == ()
+    assert result.status is recovery.LookupStatus.COMPLETE and result.jobs == (), \
+        'Completed Flux history must not make a future submission ambiguous'
     assert dict(machine.system_queue) == {101: 'complete'}
 #end def test_flux_history

@@ -27,7 +27,7 @@ pytestmark = pytest.mark.order(NexusTestOrder.PROJECT_MANAGER)
 
 
 def test_local_environment(workflow_context):
-    # Pass the environment and pre-run commands through a local dependency chain.
+    """Pass the environment and pre-run commands through a local dependency chain."""
     a = make_sim(workflow_context, 'A', 5)
     b = make_sim(workflow_context, 'B', 3, [(a, 'value', 'artifact')])
     for sim in (a, b):
@@ -35,13 +35,16 @@ def test_local_environment(workflow_context):
         sim.job.set_environment(NEXUS_COMMAND_PAYLOAD=17)
         sim.job.presub = 'export NEXUS_COMMAND_PAYLOAD=23'
     run_project(workflow_context, [a, b])
-    assert all(sim.completed() and not sim.failed for sim in (a, b))
+    for sim in (a, b):
+        assert sim.completed() and not sim.failed, \
+            f'{sim.identifier} failed during local execution with pre-run commands'
     assert read_starts(workflow_context) == Counter(A=1, B=1)
     assert len(workflow_context.machine.processes) == 0 and len(workflow_context.machine.running) == 0
     for sim, expected in ((a, 5), (b, 13)):
         data = json.loads(sim.result_path().read_text())
         assert data['value'] == expected
-        assert data['command_value'] == '23'
+        assert data['command_value'] == '23', \
+            f'The pre-run export must reach the local application for {sim.identifier}'
     run_project(workflow_context, [a, b])
     assert read_starts(workflow_context) == Counter(A=1, B=1)
 #end def test_local_environment
@@ -49,15 +52,19 @@ def test_local_environment(workflow_context):
 
 @pytest.mark.parametrize('direct', [False, True])
 def test_postsub_arguments(workflow_context, direct):
-    # A missing newline can turn the first word of the post-run
-    # command into an application argument.
+    """A missing newline can turn the first word of the post-run command into an
+    application argument.
+    """
     a = make_sim(workflow_context, 'A', 5)
     a.job.local   = direct
     a.job.postsub = 'printf complete > postsub.marker'
     run_project(workflow_context, [a])
     assert a.completed() and not a.failed
-    assert json.loads(a.result_path().read_text())['value'] == 5
-    assert (Path(a.locdir)/'postsub.marker').read_text() == 'complete'
+    assert json.loads(a.result_path().read_text())['value'] == 5, \
+        'The post-run command must not become an argument to the application'
+    marker = Path(a.locdir)/'postsub.marker'
+    assert marker.is_file(), 'The post-run command was skipped after the local run'
+    assert marker.read_text() == 'complete'
     assert read_starts(workflow_context) == Counter(A=1)
 #end def test_postsub_arguments
 
@@ -65,7 +72,7 @@ def test_postsub_arguments(workflow_context, direct):
 @pytest.mark.parametrize('direct', [False, True])
 @pytest.mark.parametrize('accept_result', [False, True])
 def test_launch_status(workflow_context, monkeypatch, direct, accept_result):
-    # Leave the scientific outcome to the simulation after a nonzero exit.
+    """Leave the scientific outcome to the simulation after a nonzero exit."""
     from ..machines import job
     from .workflow_support import WorkflowInput, WorkflowSimulation
     class OutcomeSimulation(WorkflowSimulation):
@@ -114,10 +121,12 @@ def test_launch_status(workflow_context, monkeypatch, direct, accept_result):
     require_precondition(observed == [42], 'actual child return code was not observed')
     require_precondition(json.loads(a.result_path().read_text())['value'] == 5,
                          'controlled application must leave complete-looking valid output')
-    assert a.failed == (not accept_result)
+    assert a.failed == (not accept_result), \
+        'The simulation decides whether a nonzero exit invalidates its result'
     assert a.completed() == accept_result
     assert a.finished
-    assert read_starts(context) == (Counter(A=1, B=1) if accept_result else Counter(A=1))
+    assert read_starts(context) == (Counter(A=1, B=1) if accept_result else Counter(A=1)), \
+        'Only results accepted by the producer may release downstream work'
     if accept_result:
         assert json.loads(b.result_path().read_text())['value'] == 13
     else:
@@ -126,14 +135,14 @@ def test_launch_status(workflow_context, monkeypatch, direct, accept_result):
 
 
 def test_setup_chain(workflow_context):
-    # During setup the upstream calculation has no output yet for a
-    # consumer to read.
+    """During setup the upstream calculation has no output yet for a consumer to read."""
     a = make_sim(workflow_context, 'A', 5)
     b = make_sim(workflow_context, 'B', 3, [(a, 'value', 'artifact')])
     nexus_config.stages = SimStage.setup
     manager = run_project(workflow_context, [a, b])
     assert not a.failed and not b.failed, 'Preparation requested an unavailable runtime result'
-    assert len(manager.progressing_cascades) == 0
+    assert len(manager.progressing_cascades) == 0, \
+        'Setup must finish without waiting for calculations that have not run'
     assert all(sim.setup and not sim.submitted for sim in (a, b))
     assert not workflow_context.event_log.exists()
     assert all((Path(sim.locdir)/sim.infile).is_file() for sim in (a, b))
@@ -141,7 +150,7 @@ def test_setup_chain(workflow_context):
 
 
 def test_pending_analysis(tmp_path):
-    # Analyze the finished producer before supplying its result to a new consumer.
+    """Analyze the finished producer before supplying its result to a new consumer."""
     manifest = tmp_path/'manifest.json'
     nodes = [{'label': 'A', 'seed': 5}]
     manifest.write_text(json.dumps({'nodes': nodes, 'stages': ['setup', 'submit', 'get_output'],
@@ -156,7 +165,8 @@ def test_pending_analysis(tmp_path):
         {'producer': 'A', 'results': ['value', 'artifact']}]})
     manifest.write_text(json.dumps({'nodes': nodes}))
     run_script(tmp_path, manifest, 'with-analysis-and-extension')
-    assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1, B=1)
+    assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1, B=1), \
+        'Analyze the finished producer and launch only its new consumer'
     layout = json.loads((tmp_path/'layout.json').read_text())
     assert json.loads(Path(layout['B']['result']).read_text())['value'] == 13
     assert all(s['completed'] for s in json.loads((tmp_path/'driver_result.json').read_text()).values())
@@ -164,7 +174,7 @@ def test_pending_analysis(tmp_path):
 
 
 def test_status_only(tmp_path):
-    # Reading status must preserve the contents and timestamps of completed inputs.
+    """Reading status must preserve the contents and timestamps of completed inputs."""
     manifest = tmp_path/'manifest.json'
     specification = {'nodes': [
         {'label': 'A', 'seed': 5},
@@ -182,14 +192,15 @@ def test_status_only(tmp_path):
     specification['status_only'] = True
     manifest.write_text(json.dumps(specification))
     run_script(tmp_path, manifest, 'status-only')
-    assert inputs() == before
+    assert inputs() == before, \
+        'Status inspection must not rewrite prepared inputs or change their timestamps'
     assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1, B=1)
 #end def test_status_only
 
 
 @pytest.mark.parametrize('stage_spelling', ['string', 'flag'])
 def test_generate_only(workflow_context, monkeypatch, stage_spelling):
-    # Prepare deferred dependencies without claiming that the calculation ran.
+    """Prepare deferred dependencies without claiming that the calculation ran."""
     from .. import run_project as public_run_project
     from .. import settings
     context = workflow_context
@@ -206,7 +217,8 @@ def test_generate_only(workflow_context, monkeypatch, stage_spelling):
     a = make_sim(context, 'A', 5)
     b = make_sim(context, 'B', 3, [(a, 'value', 'artifact')])
     public_run_project()
-    assert all(sim.setup and not sim.failed and not sim.submitted for sim in (a, b))
+    assert all(sim.setup and not sim.failed and not sim.submitted for sim in (a, b)), \
+        'Generation must prepare the entire chain without submitting it'
     assert all(sim.sent_files == (stage_spelling == 'flag') for sim in (a, b))
     assert all((Path(sim.locdir)/sim.infile).is_file() for sim in (a, b))
     assert not context.event_log.exists()
@@ -216,7 +228,7 @@ def test_generate_only(workflow_context, monkeypatch, stage_spelling):
 
 @pytest.mark.parametrize('stage_spelling', ['string', 'flag'])
 def test_setup_then_run(workflow_context, monkeypatch, stage_spelling):
-    # Setup must leave the graph runnable in the same Python process.
+    """Setup must leave the graph runnable in the same Python process."""
     from .. import run_project as public_run_project
     from .. import settings
     context = workflow_context
@@ -241,21 +253,25 @@ def test_setup_then_run(workflow_context, monkeypatch, stage_spelling):
         return get_result(*args, **kwargs)
     monkeypatch.setattr(a, 'get_result', ready_result)
     public_run_project()
-    assert nexus_config.stages == selected and not nexus_config.generate_only
+    assert nexus_config.stages == selected and not nexus_config.generate_only, \
+        'A setup pass must not leave subsequent execution in generation mode'
     assert all(sim.setup and not sim.failed and not sim.submitted for sim in (a, b))
     assert not context.event_log.exists()
     assert all(sim.sent_files == (stage_spelling == 'flag') for sim in (a, b))
     nexus_config.stages = SimStage.all
     public_run_project()
-    assert all(sim.completed() and not sim.failed for sim in (a, b))
+    for sim in (a, b):
+        assert sim.completed() and not sim.failed, \
+            f'{sim.identifier} must remain runnable after a setup-only pass'
     assert read_starts(context) == Counter(A=1, B=1)
-    assert json.loads(b.result_path().read_text())['value'] == 13
+    assert json.loads(b.result_path().read_text())['value'] == 13, \
+        'The prepared input must be updated with the producer result before B runs'
 #end def test_setup_then_run
 
 
 @pytest.mark.parametrize('producer_complete', [False, True])
 def test_pwscf_setup(workflow_context, monkeypatch, producer_complete):
-    # Use available structures during setup and defer missing ones.
+    """Use available structures during setup and defer missing ones."""
     @isolate_nexus_core
     def check():
         import shutil
@@ -303,11 +319,15 @@ def test_pwscf_setup(workflow_context, monkeypatch, producer_complete):
             axes = np.asarray(expected['axes_bohr'])
             assert written.axes.shape == axes.shape
             assert np.isfinite(written.axes).all() and np.isfinite(written.pos).all()
-            assert value_eq(written.axes, axes, atol=1e-7, rtol=1e-7)
+            assert value_eq(written.axes, axes, atol=1e-7, rtol=1e-7), \
+                'SCF setup must use the relaxed cell when relaxation results are available'
             displacement = written.pos - np.asarray(expected['pos_bohr'])
             difference = displacement.dot(np.linalg.inv(written.axes))
             assert value_eq(difference - np.rint(difference),
-                            np.zeros_like(difference), atol=1e-7)
+                            np.zeros_like(difference), atol=1e-7), (
+                'Prepared SCF positions must match the relaxed structure up to '
+                'periodic images'
+                )
         assert len(context.machine.waiting) == 0 and len(context.machine.processes) == 0
 
     check()
@@ -330,7 +350,7 @@ def nodes():
     ('generic_slurm', 'serial', 'setup_only'),
 ])
 def test_preparation_flags(tmp_path, emulated_queue, backend, bundle_mode, preparation):
-    # Preparation alone must never mark a calculation complete.
+    """Preparation alone must never mark a calculation complete."""
     spec = dict(backend=backend, nodes=nodes(), expect_complete=False)
     if preparation == 'generate_all':
         spec['generate_only'] = True
@@ -341,19 +361,23 @@ def test_preparation_flags(tmp_path, emulated_queue, backend, bundle_mode, prepa
     manifest = tmp_path/'manifest.json'; manifest.write_text(json.dumps(spec))
     phase = 'generate'
     run_script(tmp_path, manifest, phase)
-    assert not starts(tmp_path) and len(emulated_queue('inspect')['jobs']) == 0
+    assert not starts(tmp_path), 'Preparing a workflow must not start applications'
+    assert len(emulated_queue('inspect')['jobs']) == 0, \
+        'Preparation must not reserve jobs in the scheduler'
     layout = json.loads((tmp_path/'layout.json').read_text())
     for name, row in layout.items():
         state = read_simulation_state(row['image'])
         assert state.setup and state.sent_files
-        assert not any([state.submitted, state.finished, state.failed, state.got_output, state.analyzed])
+        assert not any([state.submitted, state.finished, state.failed, state.got_output, state.analyzed]), \
+            f'Saved state for {name} must not make prepared work look executed on resume'
         assert state.process_id is None
     spec.pop('generate_only', None); spec.pop('stages', None); spec.pop('expect_complete')
     manifest.write_text(json.dumps(spec))
     phase = 'execute'
     run_script(tmp_path, manifest, phase)
     assert Counter(row['label'] for row in starts(tmp_path)) == Counter(A=1, B=1, C=1)
-    assert json.loads(Path(layout['C']['result']).read_text())['value'] == 18
+    assert json.loads(Path(layout['C']['result']).read_text())['value'] == 18, \
+        'Deferred inputs must reach the final consumer after preparation'
     if backend == 'generic_slurm':
         assert len(emulated_queue('inspect')['jobs']) == (3 if bundle_mode == 'none' else 2)
 #end def test_preparation_flags
@@ -361,7 +385,7 @@ def test_preparation_flags(tmp_path, emulated_queue, backend, bundle_mode, prepa
 
 @pytest.mark.parametrize('backend', ['workstation', 'generic_slurm'])
 def test_completed_work(tmp_path, emulated_queue, backend):
-    # Generating the script again must preserve earlier completed work.
+    """Generating the script again must preserve earlier completed work."""
     spec = dict(backend=backend, nodes=nodes())
     manifest = tmp_path/'manifest.json'; manifest.write_text(json.dumps(spec))
     run_script(tmp_path, manifest, 'execute')
@@ -372,19 +396,22 @@ def test_completed_work(tmp_path, emulated_queue, backend):
     old_ids = {name: read_simulation_state(row['image']).process_id for name, row in layout.items()}
     spec['generate_only'] = True; manifest.write_text(json.dumps(spec))
     run_script(tmp_path, manifest, 'generate')
-    assert [(path.read_bytes(), path.stat().st_mtime_ns) for path in paths] == before
+    assert [(path.read_bytes(), path.stat().st_mtime_ns) for path in paths] == before, \
+        'Regenerating an existing workflow must leave completed files untouched'
     assert Counter(row['label'] for row in starts(tmp_path)) == Counter(A=1, B=1, C=1)
     for name, row in layout.items():
         state = read_simulation_state(row['image'])
-        assert state.submitted and state.finished and state.analyzed and not state.failed
+        assert state.submitted and state.finished and state.analyzed and not state.failed, \
+            f'Generation must preserve the completed state of {name} on resume'
         assert state.process_id == old_ids[name]
 #end def test_completed_work
 
 
 @pytest.mark.parametrize('preparation', ['generate_all', 'setup_only'])
 def test_pending_submission(tmp_path, emulated_queue, preparation):
-    # Losing the pending ID during a preparation pass could cause a
-    # second submission on resume.
+    """Losing the pending ID during a preparation pass could cause a second submission
+    on resume.
+    """
     emulated_queue('configure', {'hold': True})
     spec = dict(
                 backend         = 'generic_slurm',
@@ -404,7 +431,10 @@ def test_pending_submission(tmp_path, emulated_queue, preparation):
     manifest.write_text(json.dumps(spec))
     run_script(tmp_path, manifest, 'generate')
     after = read_simulation_state(image)
-    assert after.process_id == before.process_id and after.timestamps == before.timestamps
+    assert after.process_id == before.process_id, \
+        'Preparation must retain the pending job ID to avoid duplicate submission'
+    assert after.timestamps == before.timestamps, \
+        'Preparation must not change the recorded history of the pending job'
     assert after.submitted and not after.finished and not after.analyzed
     assert len(emulated_queue('inspect')['jobs']) == 1 and not starts(tmp_path)
     spec.pop('generate_only', None); spec.pop('stages', None)
@@ -416,8 +446,9 @@ def test_pending_submission(tmp_path, emulated_queue, preparation):
 
 
 def test_block_prepared(tmp_path):
-    # Restoring yesterday's unblocked state could launch work the
-    # current script reserves for another machine.
+    """Restoring yesterday's unblocked state could launch work the current script
+    reserves for another machine.
+    """
     manifest = tmp_path/'manifest.json'
     node = {'label': 'A', 'seed': 5}
     manifest.write_text(json.dumps({'nodes': [node], 'stages': ['setup'],
@@ -440,7 +471,7 @@ def test_block_prepared(tmp_path):
 @pytest.mark.parametrize('saved,current', [(False, True), (True, False)])
 @pytest.mark.parametrize('image_format', ['dictionary', 'legacy_object'])
 def test_saved_controls(workflow_context, field, saved, current, image_format):
-    # The current script decides which nodes are blocked on resume.
+    """The current script decides which nodes are blocked on resume."""
     import pickle
     from types import SimpleNamespace
 
@@ -457,6 +488,7 @@ def test_saved_controls(workflow_context, field, saved, current, image_format):
     simulation[field] = current
     simulation.finished = True
     simulation.load_image()
-    assert simulation[field] is current
+    assert simulation[field] is current, \
+        f"The current script's {field} setting must override the saved value"
     assert simulation.finished is False, 'Execution state must still load normally'
 #end def test_saved_controls

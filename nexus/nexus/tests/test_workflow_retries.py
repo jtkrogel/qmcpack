@@ -35,8 +35,7 @@ pytestmark = pytest.mark.order(NexusTestOrder.PROJECT_MANAGER)
 @pytest.mark.parametrize('backend', ['workstation', 'generic_slurm'])
 @pytest.mark.parametrize('initial', ['failed', 'prepared'])
 def test_manual_input(tmp_path, emulated_queue, backend, initial):
-    # Reapplying an upstream result after a submission reset can
-    # overwrite the user's input repair.
+    """Retry from the edited input even when restoring upstream dependencies."""
     manifest = tmp_path/'manifest.json'
     nodes = [{'label': 'A', 'seed': 2},
              {'label': 'B', 'seed': 3, 'fail': True, 'dependencies': [
@@ -66,16 +65,19 @@ def test_manual_input(tmp_path, emulated_queue, backend, initial):
     spec.pop('generate_only', None); spec.pop('stages', None)
     manifest.write_text(json.dumps(spec))
     layout = run_script(tmp_path, manifest, 'retry')
-    assert path.read_bytes() == edited
+    assert path.read_bytes() == edited, \
+        "Retrying B from submission must preserve the user's corrected input"
     assert json.loads(Path(layout['B']['result']).read_text())['value'] == 34
-    assert json.loads(Path(layout['D']['result']).read_text())['value'] == 69
-    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=1, B=2 if initial == 'failed' else 1, C=1, D=1)
+    assert json.loads(Path(layout['D']['result']).read_text())['value'] == 69, \
+        'New consumer D must receive the repaired result from B'
+    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=1, B=2 if initial == 'failed' else 1, C=1, D=1), \
+        'Only the repaired calculation may repeat when the workflow is extended'
 #end def test_manual_input
 
 
 @pytest.mark.parametrize('reset', ['reset', 'remove'])
 def test_generator_reset(tmp_path, reset):
-    # After a reset, regenerate the input from the edited script.
+    """After a reset, regenerate the input from the edited script."""
     manifest = tmp_path/'manifest.json'
     spec = {'nodes': [{'label': 'A', 'seed': 2}]}
     manifest.write_text(json.dumps(spec))
@@ -88,7 +90,8 @@ def test_generator_reset(tmp_path, reset):
     spec['nodes'][0]['seed'] = 23
     manifest.write_text(json.dumps(spec))
     layout = run_script(tmp_path, manifest, 'regenerated')
-    assert json.loads(Path(layout['A']['input']).read_text())['seed'] == 23
+    assert json.loads(Path(layout['A']['input']).read_text())['seed'] == 23, \
+        'A full reset must regenerate inputs from the revised script'
     assert json.loads(Path(layout['A']['result']).read_text())['value'] == 23
     assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=2)
 #end def test_generator_reset
@@ -96,7 +99,7 @@ def test_generator_reset(tmp_path, reset):
 
 @pytest.mark.parametrize('blocked', [False, True])
 def test_pending_batch_analysis(batch_context, monkeypatch, blocked):
-    # Completed work waiting for analysis must stay out of the execution queue.
+    """Reanalysis of completed batch work must never consume a new queue slot."""
     sim = make_sim(batch_context, 'finished', 5)
     sim.create_directories()
     sim.setup = sim.sent_files = sim.submitted = sim.finished = sim.got_output = True
@@ -110,15 +113,15 @@ def test_pending_batch_analysis(batch_context, monkeypatch, blocked):
     monkeypatch.setattr(batch_context.machine, 'lookup_submissions', lambda:
                         recovery.LookupResult(recovery.LookupStatus.UNAVAILABLE))
     recovery.reconcile_submissions(manager)
-    assert sim.job.internal_id not in batch_context.machine.waiting
+    assert sim.job.internal_id not in batch_context.machine.waiting, \
+        'A finished calculation awaiting analysis must not be queued for execution'
     assert not recovery.recovery_pending(sim)
     assert sim.finished and not sim.analyzed
 #end def test_pending_batch_analysis
 
 
 def test_manual_retry(tmp_path, emulated_queue):
-    # The user already ran the edited script outside Nexus. Only its
-    # cached results are stale.
+    """Collect and analyze a hand-submitted retry before running a new consumer."""
     manifest = tmp_path/'manifest.json'
     spec = {'backend': 'generic_slurm', 'nodes': [{'label': 'A', 'seed': 2}]}
     manifest.write_text(json.dumps(spec))
@@ -131,27 +134,31 @@ def test_manual_retry(tmp_path, emulated_queue):
     preserved = path.read_bytes(), script.read_bytes()
     response = subprocess.run(['sbatch', script.name],
                               cwd            = script.parent,
-                              capture_output = True,
+                              stdout         = subprocess.PIPE,
                               text           = True,
                               check          = True,
                               timeout        = 30
                               )
     pid = response.stdout.split()[-1]
-    wait_for(lambda: emulated_queue('inspect')['jobs'][pid]['state'] == 'CD', timeout=60)
+    wait_for(lambda: emulated_queue('inspect')['jobs'][pid]['state'] == 'CD',
+             f'manually submitted retry {pid} to finish', timeout=60)
     set_flags(layout['A']['image'], 'unset', 'got_output', 'analyzed', 'failed')
     spec['nodes'].append({'label': 'B', 'seed': 3, 'dependencies': [
         {'producer': 'A', 'results': ['value', 'artifact']}]})
     manifest.write_text(json.dumps(spec))
     layout = run_script(tmp_path, manifest, 'reanalyze')
-    assert (path.read_bytes(), script.read_bytes()) == preserved
-    assert json.loads(Path(layout['B']['result']).read_text())['value'] == 65
-    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=2, B=1)
+    assert (path.read_bytes(), script.read_bytes()) == preserved, \
+        'Reanalysis must leave the hand-edited input and submission script intact'
+    assert json.loads(Path(layout['B']['result']).read_text())['value'] == 65, \
+        'B must receive the result from the manual retry even if an older cache exists'
+    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=2, B=1), \
+        'Collecting a manual retry must not run the producer a third time'
     assert len(emulated_queue('inspect')['jobs']) == 3
 #end def test_manual_retry
 
 
 def test_output_flags(workflow_context):
-    # Collecting output must not restore stale flags from the remote image.
+    """Collecting output must not restore stale flags from the remote image."""
     context = workflow_context
     nexus_config.remote_directory = str(context.root/'remote')
     nexus_config.results          = 'results'
@@ -173,7 +180,8 @@ def test_output_flags(workflow_context):
     sim.failed = sim.got_output = sim.analyzed = False
     sim.save_image()
     sim.get_output()
-    assert sim.finished and sim.got_output and not sim.failed and not sim.analyzed
+    assert sim.finished and sim.got_output and not sim.failed and not sim.analyzed, \
+        'Collecting output must not restore stale failure or analysis flags'
     sim.analyze()
     assert sim.load_analyzer_image().result['value'] == 31
 #end def test_output_flags
@@ -209,8 +217,9 @@ def final_nodes():
 
 @pytest.mark.parametrize('first_phase', ['completed', 'blocked'])
 def test_script_extension(tmp_path, first_phase):
-    # Adding work can renumber existing simulations. Reusing a
-    # numeric ID must not reuse another run's results.
+    """Adding work can renumber existing simulations. Reusing a numeric ID must not
+    reuse another run's results.
+    """
     first_manifest = {'nodes': initial_nodes(blocked=first_phase == 'blocked')}
     if first_phase != 'completed':
         first_manifest['expect_complete'] = False
@@ -221,14 +230,16 @@ def test_script_extension(tmp_path, first_phase):
     assert Counter(event['label'] for event in starts(tmp_path)) == expected_starts
     manifest.write_text(json.dumps({'nodes': final_nodes()}))
     run_script(tmp_path, manifest, 'extended')
-    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=1, B=1, C=1, D=1, E=1)
+    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=1, B=1, C=1, D=1, E=1), \
+        'Reordering and extending a script must run only the outstanding work'
     layout = json.loads((tmp_path/'layout.json').read_text())
     expected = {'A': 2, 'B': 7, 'C': 5, 'D': 30, 'E': 13}
     for label, value in expected.items():
         result = json.loads(Path(layout[label]['result']).read_text())
         assert result['value'] == value, label
     join_input = json.loads(Path(layout['D']['input']).read_text())
-    assert join_input['scalar_inputs'] == {'B': 7}
+    assert join_input['scalar_inputs'] == {'B': 7}, \
+        'An added join must receive the result of its original producer'
     assert join_input['artifact_inputs'] == {
         'B': layout['B']['result'], 'C': layout['C']['result'],
     }
@@ -238,8 +249,7 @@ def test_script_extension(tmp_path, first_phase):
 
 @pytest.mark.parametrize('results', ['', 'results'])
 def test_copied_producer(tmp_path, results):
-    # Remove the original tree so an absolute path back to the first
-    # machine cannot pass unnoticed.
+    """Resolve completed work relative to the copied tree after a machine transfer."""
     source, target = tmp_path/'original', tmp_path/'copied'
     source.mkdir()
     manifest = source/'manifest.json'
@@ -255,15 +265,17 @@ def test_copied_producer(tmp_path, results):
     layout = run_script(target, manifest, 'continued')
     result = json.loads(Path(layout['B']['result']).read_text())
     assert result['value'] == 7
-    assert result['artifact_inputs']['A']['path'] == layout['A']['result']
-    assert Counter(event['label'] for event in starts(target)) == Counter(A=1, B=1)
+    assert result['artifact_inputs']['A']['path'] == layout['A']['result'], \
+        'A copied workflow must read its producer files from the new run tree'
+    assert Counter(event['label'] for event in starts(target)) == Counter(A=1, B=1), \
+        'Moving the run tree must not repeat a completed calculation'
     assert not source.exists()
 #end def test_copied_producer
 
 
 @pytest.mark.parametrize('backend', ['workstation', 'generic_slurm'])
 def test_changed_path(tmp_path, emulated_queue, backend):
-    # A new run directory starts fresh even if the identifier is unchanged.
+    """A new run directory starts fresh even if the identifier is unchanged."""
     manifest = tmp_path/'manifest.json'
     spec = {'backend': backend, 'nodes': [{'label': 'A', 'seed': 2}, {'label': 'C', 'seed': 7}]}
     manifest.write_text(json.dumps(spec))
@@ -274,14 +286,15 @@ def test_changed_path(tmp_path, emulated_queue, backend):
     manifest.write_text(json.dumps(spec))
     layout = run_script(tmp_path, manifest, 'new-path')
     assert Path(layout['A']['result']) != old_result
-    assert json.loads(Path(layout['A']['result']).read_text())['value'] == 31
+    assert json.loads(Path(layout['A']['result']).read_text())['value'] == 31, \
+        'A new run path must not inherit a result just because the identifier matches'
     assert old_result.read_bytes() == old_bytes
     assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=2, C=1)
 #end def test_changed_path
 
 
 def test_inactive_batch(batch_context, monkeypatch):
-    # Leave jobs assigned to another machine out of local recovery.
+    """Leave jobs assigned to another machine out of local recovery."""
     sim = make_sim(batch_context, 'inactive', 5)
     sim.create_directories()
     sim.setup = sim.sent_files = sim.submitted = True
@@ -293,14 +306,15 @@ def test_inactive_batch(batch_context, monkeypatch):
     monkeypatch.setattr(batch_context.machine, 'lookup_submissions', lambda:
                         pytest.fail('Inactive stage requested per-simulation recovery'))
     recovery.reconcile_submissions(manager)
-    assert sim not in recovery.submission_owners(manager)
+    assert sim not in recovery.submission_owners(manager), \
+        'A blocked stage for another machine must stay out of local job recovery'
     assert len(batch_context.machine.waiting) == 0 and len(batch_context.machine.processes) == 0
 #end def test_inactive_batch
 
 
 @pytest.mark.parametrize('serial', [False, True])
 def test_workstation_to_cluster(tmp_path, emulated_queue, serial):
-    # Extend copied workstation results with a cluster bundle and a consumer.
+    """Extend copied workstation results with a cluster bundle and a consumer."""
     source, target = tmp_path/'desktop', tmp_path/'cluster'
     source.mkdir()
     nodes = [
@@ -329,8 +343,10 @@ def test_workstation_to_cluster(tmp_path, emulated_queue, serial):
     manifest.write_text(json.dumps({'backend': 'generic_slurm', 'nodes': nodes,
         'bundles': [{'label': 'bundle', 'members': ['Q1', 'Q2'], 'serial': serial}]}))
     layout = run_script(target, manifest, 'cluster')
-    assert json.loads(Path(layout['D']['result']).read_text())['value'] == 62
-    assert Counter(event['label'] for event in starts(target)) == Counter(A=1, B=1, R=1, S=1, Q1=1, Q2=1, D=1)
+    assert json.loads(Path(layout['D']['result']).read_text())['value'] == 62, \
+        'The new cluster consumer must receive the results of the extended bundle'
+    assert Counter(event['label'] for event in starts(target)) == Counter(A=1, B=1, R=1, S=1, Q1=1, Q2=1, D=1), \
+        'Cluster continuation must reuse completed workstation results'
     jobs = emulated_queue('inspect')['jobs']
     assert len(jobs) == 2 and {row['name'] for row in jobs.values()} == {'bundle', 'D'}
     assert len(emulated_queue('inspect')['jobs']) == 2
@@ -338,7 +354,7 @@ def test_workstation_to_cluster(tmp_path, emulated_queue, serial):
 
 
 def test_missing_file(workflow_context):
-    # Allow a missing file to be restored before submission.
+    """Allow a missing file to be restored before submission."""
     context = workflow_context
     nexus_config.local_directory  = str(context.root/'local')
     nexus_config.remote_directory = str(context.root/'remote')
@@ -364,7 +380,7 @@ def test_missing_file(workflow_context):
 
 
 def test_shared_directory(workflow_context):
-    # Sharing a directory is safe when the simulations use disjoint files.
+    """Sharing a directory is safe when the simulations use disjoint files."""
     context = workflow_context
     a = WorkflowSimulation(
         identifier = 'A',
@@ -389,7 +405,7 @@ def test_shared_directory(workflow_context):
 
 @pytest.mark.parametrize('field', ['infile', 'outfile', 'errfile'])
 def test_file_collision(workflow_context, field):
-    # Reject conflicting filenames before either application starts.
+    """Reject conflicting filenames before either application starts."""
     context = workflow_context
     sims = []
     for label in ['A', 'B']:
@@ -403,7 +419,8 @@ def test_file_collision(workflow_context, field):
     manager = ProjectManager(); manager.add_simulations(sims)
     with pytest.raises((FileExistsError, ValueError), match='overlap|collis|same file'):
         manager.run_project()
-    assert len(context.machine.processes) == 0 and not context.event_log.exists()
+    assert len(context.machine.processes) == 0 and not context.event_log.exists(), \
+        'Reject file collisions before either application can overwrite the other'
 #end def test_file_collision
 
 

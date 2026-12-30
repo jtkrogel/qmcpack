@@ -35,13 +35,15 @@ CASES = [prefix+'_'+boundary for prefix in ('pre_package', 'pre_timestamps')
 
 @pytest.mark.parametrize('case', CASES)
 def test_historical_resume(tmp_path, case, monkeypatch):
-    # Rewriting these images with current defaults would hide missing
-    # fields from older Nexus versions.
+    """Rewriting these images with current defaults would hide missing fields from
+    older Nexus versions.
+    """
     original = FIXTURES/case
     provenance = json.loads((original/'provenance.json').read_text())
     assert provenance['state_files_rewritten'] is False
     for filename, digest in provenance['files'].items():
-        assert hashlib.sha256((original/filename).read_bytes()).hexdigest() == digest
+        assert hashlib.sha256((original/filename).read_bytes()).hexdigest() == digest, \
+            f'Historical fixture {case}/{filename} changed before the resume test ran'
     shutil.copytree(original, tmp_path, dirs_exist_ok=True)
     manifest = tmp_path/'manifest.json'
     manifest.write_text(json.dumps({'nodes': [
@@ -59,20 +61,24 @@ def test_historical_resume(tmp_path, case, monkeypatch):
     run_script(tmp_path, manifest, phase)
     imported = json.loads((tmp_path/'driver_environment.json').read_text())
     assert Path(imported['nexus']).is_relative_to(SOURCE_ROOT)
-    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=1, B=1, C=1, D=1)
+    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(A=1, B=1, C=1, D=1), \
+        f'Resuming {case} must run only unfinished or newly added calculations'
     layout = json.loads((tmp_path/'layout.json').read_text())
     for label, value in {'A': 5, 'B': 13, 'C': 7, 'D': 44}.items():
-        assert json.loads(Path(layout[label]['result']).read_text())['value'] == value
+        assert json.loads(Path(layout[label]['result']).read_text())['value'] == value, \
+            f'Restoring {case} must preserve dependency values for {label}'
     join = json.loads(Path(layout['D']['input']).read_text())
     assert join['scalar_inputs'] == {'B': 13}
-    assert join['artifact_inputs'] == {'B': layout['B']['result'], 'C': layout['C']['result']}
+    assert join['artifact_inputs'] == {'B': layout['B']['result'], 'C': layout['C']['result']}, \
+        'The new join must use files from the restored run tree'
 #end def test_historical_resume
 
 
 @isolate_nexus_core
 def test_native_scf(tmp_path):
-    # A new density consumer must be able to use an old SCF run even
-    # when QE is unavailable locally.
+    """A new density consumer must be able to use an old SCF run even when QE is
+    unavailable locally.
+    """
     original = Path(__file__).with_name('historical_workflow_files')/'native_pwscf_finished'
     provenance = json.loads((original/'provenance.json').read_text())
     assert provenance['scientific_executable_invoked'] is True
@@ -105,12 +111,14 @@ def test_native_scf(tmp_path):
         before = (set(machine.waiting), set(machine.running), set(machine.processes))
         producer.reconstruct_cascade()
         assert producer.finished and producer.got_output and not producer.analyzed
-        assert not producer.failed and producer.process_id == provenance['scheduler_id']
+        assert not producer.failed and producer.process_id == provenance['scheduler_id'], \
+            'Adopt the original SCF result and scheduler identity for further analysis'
         producer.analyze()
         assert producer.analyzed
         energy = producer.load_analyzer_image().energy('Ry')
         assert np.isfinite(energy)
-        assert value_eq(energy, provenance['energy_Ry'], atol=1e-6, rtol=0)
+        assert value_eq(energy, provenance['energy_Ry'], atol=1e-6, rtol=0), \
+            'Reading old SCF output must reproduce its recorded energy in Ry'
         received_input = PwscfInput('runs/diamond/scf/scf.in')
         received_input.control.calculation = 'nscf'
         consumer = Pwscf(
@@ -134,7 +142,8 @@ def test_native_scf(tmp_path):
                 np.testing.assert_array_equal(actual[name][...], expected[name][...])
         written = PwscfInput(Path(consumer.locdir)/consumer.infile)
         assert written.control.calculation == 'nscf' and written.system.nat == 2
-        assert (set(machine.waiting), set(machine.running), set(machine.processes)) == before
+        assert (set(machine.waiting), set(machine.running), set(machine.processes)) == before, \
+            'Analyzing archived output must not trigger another calculation'
     finally:
         os.chdir(previous)
 #end def test_native_scf
@@ -149,6 +158,7 @@ ANALYZERS = Path(__file__).with_name('historical_workflow_files') / 'pwscf_analy
 ])
 @pytest.mark.parametrize('cache_only', [False, True])
 def test_relaxation_cache(tmp_path, version, cache_only):
+    """Read an older relaxed structure even when the raw output is no longer present."""
     @isolate_nexus_core
     def check(tmp_path):
         original = ANALYZERS / ('pre_package' if version == 'current' else version)
@@ -194,7 +204,8 @@ def test_relaxation_cache(tmp_path, version, cache_only):
                              job        = job(machine='ws1', cores=1)
                              )
             consumer.depends(producer, 'structure')
-            assert producer.check_result('structure', consumer)
+            assert producer.check_result('structure', consumer), \
+                'A saved relaxation must supply a new SCF input without rerunning QE'
             consumer.create_directories()
             consumer.get_dependencies()
             consumer.write_inputs()
@@ -205,20 +216,23 @@ def test_relaxation_cache(tmp_path, version, cache_only):
             axes = np.asarray(expected['axes_bohr'])
             assert received.axes.shape == axes.shape
             assert np.isfinite(received.axes).all() and np.isfinite(received.pos).all()
-            assert value_eq(received.axes, axes, atol=1e-7, rtol=1e-7)
+            assert value_eq(received.axes, axes, atol=1e-7, rtol=1e-7), \
+                f'The new SCF must use the cell from the {version} cache'
             # PWSCF input generation may wrap equivalent periodic images.
             fractional_difference = (received.pos - np.asarray(expected['pos_bohr'])).dot(
                 np.linalg.inv(axes))
             assert value_eq(fractional_difference - np.rint(fractional_difference),
-                            np.zeros_like(fractional_difference), atol=1e-7)
-        assert image.read_bytes() == original_cache
+                            np.zeros_like(fractional_difference), atol=1e-7), \
+                f'SCF positions must match the {version} relaxation up to periodic images'
+        assert image.read_bytes() == original_cache, \
+            'Reading an old analyzer must not rewrite the cache needed by the original run'
     check(tmp_path)
 #end def test_relaxation_cache
 
 
 @pytest.mark.parametrize('contents', [b'not a pickle', b'\x80\x05'])
 def test_corrupt_analyzer(tmp_path, contents):
-    # Report the original error when a cache is corrupt.
+    """Report the original error when a cache is corrupt."""
     from ..nexus_base import NexusCore
     image = tmp_path/'bad.p'; image.write_bytes(contents)
     with pytest.raises((pickle.UnpicklingError, EOFError)):
@@ -243,8 +257,9 @@ def test_removed_class(tmp_path, monkeypatch):
 
 
 def test_user_class(tmp_path, monkeypatch):
-    # A broad pickle compatibility rule could silently substitute a
-    # Nexus class for a user's class.
+    """A broad pickle compatibility rule could silently substitute a Nexus class for a
+    user's class.
+    """
     import sys
     from types import ModuleType
 
@@ -256,7 +271,8 @@ def test_user_class(tmp_path, monkeypatch):
     payload = cls(); payload.user_value = 7
     image = tmp_path/'current.p'; image.write_bytes(pickle.dumps(SimpleNamespace(payload=payload)))
     loaded = NexusCore(); loaded.load(image)
-    assert type(loaded.payload) is cls and loaded.payload.user_value == 7
+    assert type(loaded.payload) is cls and loaded.payload.user_value == 7, \
+        'Loading a historical cache must not substitute a Nexus type for a user class'
 #end def test_user_class
 
 
@@ -265,6 +281,7 @@ NUMPY_CACHES = Path(__file__).with_name('historical_workflow_files')/'numpy2_pic
 
 @pytest.mark.parametrize('protocol', [4, 5])
 def test_numpy2_cache(protocol):
+    """Preserve array layout and scalar types when reopening older NumPy caches."""
     provenance = json.loads((NUMPY_CACHES/'provenance.json').read_text())
     assert provenance['numpy'].startswith('2.')
     path = NUMPY_CACHES/f'protocol{protocol}.p'
@@ -293,7 +310,7 @@ def test_numpy2_cache(protocol):
     ('numpy._core.multiarray', 'scalar', 'numpy.core.multiarray'),
 ])
 def test_numpy_constructors(monkeypatch, module, name, target):
-    # Older NumPy versions can store the same constructors under another name.
+    """Older NumPy versions can store the same constructors under another name."""
     expected = getattr(importlib.import_module(target), name)
     original = builtins.__import__
     def without_numpy2(path, *args, **kwargs):

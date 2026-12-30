@@ -12,7 +12,9 @@ import nexus
 from ..machines import Workstation, job
 from ..nexus_base import SimStage, nexus_config
 from ..project_manager import ProjectManager
-from .workflow_support import WorkflowInput, WorkflowSimulation, generic_machine
+from .workflow_support import (
+    WorkflowInput, WorkflowSimulation, generic_machine, unfinished_work,
+)
 
 
 def main():
@@ -97,7 +99,8 @@ def run(root, manifest):
     deadline = time.monotonic() + manifest.get('driver_timeout', 120)
     def bounded_progress():
         if time.monotonic() > deadline:
-            raise TimeoutError('Workflow driver exceeded its execution deadline')
+            pending = unfinished_work(simulations.values())
+            raise TimeoutError(f'Workflow driver timed out\n{pending}')
         progress()
         (root/'driver_reconstructed').write_text(str(os.getpid()))
     manager.progress_cascades = bounded_progress
@@ -108,7 +111,8 @@ def run(root, manifest):
               for name, sim in simulations.items()}
     (root/'driver_result.json').write_text(json.dumps(report))
     if manifest.get('expect_complete', not nexus_config.generate_only) and not all(item['completed'] for item in report.values()):
-        raise SystemExit(1)
+        pending = unfinished_work(simulations.values())
+        raise SystemExit(f'Workflow ended with unfinished calculations\n{pending}')
 #end def run
 
 

@@ -18,7 +18,9 @@ from ..machines import FluxMachine, Job, Machine, Supercomputer, Workstation
 from ..nexus_base import nexus_config
 from ..project_manager import ProjectManager
 from ..simulation import Simulation
-from .workflow_support import generic_machine, wait_for
+
+# Show missing and incorrect dependency values in shared DAG checks.
+pytest.register_assert_rewrite(f'{__package__}.workflow_support')
 
 
 @pytest.fixture
@@ -69,6 +71,7 @@ def workflow_context(tmp_path, monkeypatch):
 @pytest.fixture
 def emulated_queue(tmp_path, monkeypatch):
     from . import fake_slurm
+    from .workflow_support import wait_for
     root = tmp_path / 'generic_queue'
     root.mkdir()
     (root / 'test_queue_owner').write_text('Nexus workflow test queue\n')
@@ -101,12 +104,14 @@ def emulated_queue(tmp_path, monkeypatch):
         control('shutdown')
         # Supervisors record completion only after their owned child exits.
         wait_for(lambda: all('worker_pid' not in record or 'returncode' in record
-                             for record in control('inspect')['jobs'].values()), timeout=30)
+                             for record in control('inspect')['jobs'].values()),
+                 'emulated queue workers to exit during cleanup', timeout=30)
 #end def emulated_queue
 
 
 @pytest.fixture
 def batch_context(workflow_context, emulated_queue, monkeypatch):
+    from .workflow_support import generic_machine
     machine = generic_machine()
     workflow_context.machine = machine
     monkeypatch.setattr(ProjectManager, 'machine', machine)

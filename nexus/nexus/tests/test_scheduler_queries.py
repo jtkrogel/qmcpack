@@ -47,7 +47,8 @@ def test_query_failure(queue_job, monkeypatch, returncode):
         # Either a diagnostic exception or a retry strategy is acceptable;
         # loss of the running-job record on an invalid observation is not.
         pass
-    assert not request.finished
+    assert not request.finished, \
+        'A failed queue query must not release consumers of a still-running job'
     assert request.internal_id in machine.running
     assert request.system_id in machine.processes
 #end def test_query_failure
@@ -57,10 +58,12 @@ def test_query_failure(queue_job, monkeypatch, returncode):
     ('PD', 'waiting'), ('R', 'running'), ('CG', 'exiting'), ('RQ', 'requeued'),
 ])
 def test_active_states(queue_job, state, meaning):
+    """A scheduler transition must not release a job that still has work to do."""
     machine, request = queue_job('squeue')
     machine.query_queue(out=f'101 generic task testuser {state} 0:01 1 generic001\n')
     assert machine.system_queue[101] == meaning
-    assert not request.finished
+    assert not request.finished, \
+        f'A job in state {state} still needs monitoring, even when it is not executing'
     assert request.system_id in machine.processes
 #end def test_active_states
 
@@ -75,7 +78,8 @@ def test_invalid_query(queue_job, invalid):
     previous = dict(machine.system_queue)
     with pytest.raises((ValueError, RuntimeError)):
         machine.query_queue(out=invalid)
-    assert dict(machine.system_queue) == previous
+    assert dict(machine.system_queue) == previous, \
+        'Invalid queue data must leave the last trustworthy observation intact'
     assert not request.finished and request.system_id in machine.processes
 #end def test_invalid_query
 
@@ -83,8 +87,9 @@ def test_invalid_query(queue_job, invalid):
 @pytest.mark.parametrize('state', ['F', 'CA', 'TO', 'NF', 'OOM'])
 @pytest.mark.parametrize('valid_result', [True, False])
 def test_terminal_state(queue_job, workflow_context, state, valid_result):
-    # A scheduler's final state can disappear on the next poll.
-    # Application output must decide success.
+    """A scheduler's final state can disappear on the next poll. Application output
+    must decide success.
+    """
     machine, request = queue_job('squeue')
     context = workflow_context
     sim = WorkflowSimulation(
@@ -107,9 +112,13 @@ def test_terminal_state(queue_job, workflow_context, state, valid_result):
     # Temporary presence need not retire a record immediately. A later
     # valid departure must permit the subclass to determine the outcome.
     machine.query_queue(out='')
-    assert request.finished and request.system_id not in machine.processes
+    assert request.finished and request.system_id not in machine.processes, \
+        'Once the job leaves the queue, stop tracking it so output checks can proceed'
     sim.check_status()
-    assert sim.finished and sim.failed == (not valid_result)
+    assert sim.finished, \
+        'The simulation must finish checking the output after queue departure'
+    assert sim.failed == (not valid_result), \
+        f'Output validity must decide success even when the scheduler reported {state}'
     sim.analyze()
     analyzer = sim.load_analyzer_image()
     if valid_result:
@@ -135,7 +144,8 @@ def test_adapter_failure(queue_job, backend, monkeypatch, returncode):
     except (RuntimeError, OSError):
         pass
     assert dict(machine.system_queue) == previous, backend
-    assert not job.finished
+    assert not job.finished, \
+        f'A failed {backend} query must not make running jobs look finished'
     assert job.internal_id in machine.running and job.system_id in machine.processes
 #end def test_adapter_failure
 
@@ -188,7 +198,7 @@ def test_running_rows(queue_job, backend):
 @pytest.mark.parametrize('backend', list(QUEUE_ROWS))
 @pytest.mark.parametrize('invalid', ['truncated', 'diagnostic', 'partial'])
 def test_invalid_response(queue_job, backend, invalid):
-    # A bad snapshot must preserve running jobs until a valid query succeeds.
+    """A bad snapshot must preserve running jobs until a valid query succeeds."""
     machine, job = queue_job(backend)
     machine.system_queue[101] = 'running'
     machine.system_queue[999] = 'queued'
@@ -198,10 +208,12 @@ def test_invalid_response(queue_job, backend, invalid):
               'partial': QUEUE_ROWS[backend] + '202 malformed\n'}[invalid]
     with pytest.raises((ValueError, RuntimeError)):
         machine.query_queue(out=output)
-    assert dict(machine.system_queue) == previous
+    assert dict(machine.system_queue) == previous, \
+        f'Reject the entire {backend} response so a missing row cannot retire a job'
     assert not job.finished and job.system_id in machine.processes
     machine.query_queue(out=QUEUE_ROWS[backend])
-    assert dict(machine.system_queue) == {job.system_id: 'running'}
+    assert dict(machine.system_queue) == {job.system_id: 'running'}, \
+        f'Tracking must recover on the next valid {backend} query'
     assert not job.finished
 #end def test_invalid_response
 
@@ -248,7 +260,7 @@ def test_loadleveler_command(queue_job, monkeypatch):
 
 
 def test_lsf_diagnostics(queue_job, monkeypatch):
-    # Accept harmless formatting differences only when the whole response is valid.
+    """Accept harmless formatting differences only when the whole response is valid."""
     backend = 'bjobs'
     from .. import submission_recovery as recovery
     machine, job = queue_job(backend)
@@ -273,15 +285,17 @@ def test_lsf_diagnostics(queue_job, monkeypatch):
         assert job.system_id in machine.processes and not job.finished
     # Detail absence must not contradict an ordinary queue snapshot still containing jobs.
     result = recovery.lookup_submissions(machine, lambda command: ('', variants[0], 255))
-    assert result.status is recovery.LookupStatus.UNAVAILABLE
+    assert result.status is recovery.LookupStatus.UNAVAILABLE, \
+        'Inconsistent LSF queries cannot rule out an existing submission'
     assert machine.system_queue[job.system_id] == 'running'
 #end def test_lsf_diagnostics
 
 
 @pytest.mark.parametrize('backend', ['qstat', 'qstata', 'llq', 'squeue', 'sacct', 'flux'])
 def test_zero_exit_diagnostic(queue_job, backend, monkeypatch):
-    # A site wrapper can report a connection failure on stderr while
-    # returning a successful exit code.
+    """A site wrapper can report a connection failure on stderr while returning a
+    successful exit code.
+    """
     machine, job = queue_job(backend)
     machine.system_queue[101] = 'running'
     monkeypatch.setattr('nexus.machines.execute',
@@ -289,13 +303,14 @@ def test_zero_exit_diagnostic(queue_job, backend, monkeypatch):
                                                 'scheduler connection unavailable', 0))
     with pytest.raises((RuntimeError, ValueError)):
         machine.query_queue()
-    assert machine.system_queue[job.system_id] == 'running'
+    assert machine.system_queue[job.system_id] == 'running', \
+        'A zero exit code with a scheduler error cannot establish job departure'
     assert job.system_id in machine.processes and not job.finished
 #end def test_zero_exit_diagnostic
 
 
 def test_loadleveler_summary(queue_job):
-    # A summary must not hide omitted job rows or scheduler errors.
+    """A summary must not hide omitted job rows or scheduler errors."""
     backend = 'llq'
     machine, job = queue_job(backend)
     machine.system_queue[101] = 'running'

@@ -27,8 +27,7 @@ def prepare(context):
 @pytest.mark.parametrize('kind', ['generated', 'manual', 'legacy', 'missing'])
 @pytest.mark.parametrize('edit_when_waiting', [False, True])
 def test_job_file_refresh(batch_context, monkeypatch, kind, edit_when_waiting):
-    # A user may edit the script while Nexus waits for a queue slot.
-    # An earlier checksum check can miss that edit.
+    """A user can edit a job script after setup, while Nexus waits for a queue slot."""
     sim, script = prepare(batch_context)
     source_input = Path(sim.locdir)/sim.infile
     payload = source_input.read_bytes().replace(b'"seed": 3', b'"seed": 30')
@@ -55,17 +54,24 @@ def test_job_file_refresh(batch_context, monkeypatch, kind, edit_when_waiting):
     monkeypatch.setattr(batch_context.machine, 'execute_submission', submit)
     batch_context.machine.submit_jobs()
     assert len(submitted) == 1
-    if kind in ('manual', 'legacy'):
-        assert submitted[0] == preserved
+    if kind == 'legacy':
+        assert submitted[0] == preserved, \
+            'Without a saved checksum, regenerating the script risks losing user edits'
+    elif kind == 'manual':
+        when = 'while waiting for a queue slot' if edit_when_waiting else 'before submission'
+        assert submitted[0] == preserved, \
+            f'The scheduler must receive the script the user edited {when}'
     else:
-        assert b'updated_job' in submitted[0]
-    assert source_input.read_bytes() == payload
+        assert b'updated_job' in submitted[0], \
+            f'Submit the current job settings when the script is {kind}'
+    assert source_input.read_bytes() == payload, \
+        'Refreshing scheduler settings must not overwrite the edited simulation input'
     assert sim.setup and sim.sent_files
 #end def test_job_file_refresh
 
 
 def test_job_file_failure(batch_context, monkeypatch):
-    # A publication error must leave the previous submission script intact.
+    """A publication error must leave the previous submission script intact."""
     sim, script = prepare(batch_context)
     previous = script.read_bytes()
     sim.job.postsub = 'printf new > marker'
@@ -86,18 +92,21 @@ def test_job_file_failure(batch_context, monkeypatch):
 
 
 def test_job_file_symlink(batch_context):
+    """A site may keep its batch script outside the run directory via a symlink."""
     sim, script = prepare(batch_context)
     referent = script.with_name('shared-script.in')
     script.rename(referent)
     script.symlink_to(referent.name)
     sim.job.postsub = 'printf changed > marker'
     assert sim.write_job()
-    assert script.is_symlink() and b'printf changed' in referent.read_bytes()
+    assert script.is_symlink(), "Keep the user's submission link"
+    assert b'printf changed' in referent.read_bytes(), \
+        'Write the new job settings to the link target'
 #end def test_job_file_symlink
 
 
 def test_interrupted_refresh(batch_context, monkeypatch):
-    # Kill Nexus after publishing the script and before saving its new checksum.
+    """Kill Nexus after publishing the script and before saving its new checksum."""
     sim, script = prepare(batch_context)
     program = '''import os,signal,sys
 from pathlib import Path
@@ -137,7 +146,9 @@ raise AssertionError('kill boundary was not reached')
     monkeypatch.setattr(batch_context.machine, 'execute_submission', lambda command:
                         (submitted.append(script.read_bytes()) or 'Submitted batch job 104\n'))
     batch_context.machine.submit_jobs()
-    assert len(submitted) == 1 and b'fresh_job' in submitted[0]
+    assert len(submitted) == 1, 'Resume must submit exactly once'
+    assert b'fresh_job' in submitted[0], \
+        'The recovered job must use the fully published script'
 #end def test_interrupted_refresh
 
 
@@ -167,11 +178,16 @@ def test_scheduler_scripts(workflow_context, name):
         assert script.is_file() and (sim.submission_script_hash is not None and len(sim.submission_script_hash) > 0)
         original_input = (Path(sim.locdir)/sim.infile).read_bytes()
         sim.job.postsub = 'printf adapter_refresh > marker'
-        assert sim.write_job() and b'adapter_refresh' in script.read_bytes()
+        assert sim.write_job(), \
+            f'Refresh an untouched {name} script when job settings change'
+        assert b'adapter_refresh' in script.read_bytes(), \
+            f'The new {name} script must include the updated post-run command'
         script.write_bytes(script.read_bytes()+b'\n# manual adapter override\n')
         manual = script.read_bytes()
         sim.job.postsub = 'printf another_change > marker'
-        assert not sim.write_job() and script.read_bytes() == manual
+        assert not sim.write_job(), f'Do not regenerate a manually edited {name} script'
+        assert script.read_bytes() == manual, \
+            f'The submitted {name} script must retain manual edits'
         assert (Path(sim.locdir)/sim.infile).read_bytes() == original_input
     finally:
         if name == 'flux': Machine.machines.pop(machine.name)
@@ -180,7 +196,7 @@ def test_scheduler_scripts(workflow_context, name):
 
 @pytest.mark.parametrize('object_image', [False, True])
 def test_legacy_checksum(batch_context, object_image):
-    # Keep existing scripts when older images lack a checksum.
+    """Without a saved checksum the current script may contain manual edits."""
     sim, script = prepare(batch_context)
     image = Path(sim.imlocdir)/sim.sim_image
     fields = pickle.loads(image.read_bytes())
@@ -190,13 +206,17 @@ def test_legacy_checksum(batch_context, object_image):
     assert sim.submission_script_hash is None and not sim._dependencies_deferred
     original = script.read_bytes()
     sim.job.postsub = 'printf script_change > marker'
-    assert not sim.write_job() and script.read_bytes() == original
+    assert not sim.write_job(), \
+        'Without an old checksum Nexus cannot distinguish user edits from generated text'
+    assert script.read_bytes() == original, \
+        'Keep the legacy script intact for resubmission'
 #end def test_legacy_checksum
 
 
 def test_copied_reset(batch_context):
-    # Saved paths can still point to the original tree. Resetting the
-    # copy must leave that run recoverable.
+    """Saved paths can still point to the original tree. Resetting the copy must leave
+    that run recoverable.
+    """
     sim, script = prepare(batch_context)
     original = Path(sim.imlocdir)/'job-123.started'
     original.write_text('original execution provenance\n')
@@ -205,14 +225,16 @@ def test_copied_reset(batch_context):
     image = copied/Path(sim.imlocdir).name/sim.sim_image
     copied_receipt = image.parent/original.name
     set_flags(image, 'unset', 'submitted')
-    assert original.read_text() == 'original execution provenance\n'
-    assert not copied_receipt.exists()
+    assert original.read_text() == 'original execution provenance\n', \
+        "Resetting a copied workflow must not alter the original run's job records"
+    assert not copied_receipt.exists(), \
+        'A reset must disassociate the copy from the earlier execution'
     assert (image.parent/'job-records.archive/reset-1'/original.name).read_text() == original.read_text()
 #end def test_copied_reset
 
 
 def test_template_refresh(batch_context):
-    # Refresh generated text only if the user has left the script untouched.
+    """Refresh generated templates without overriding local edits."""
     sim, script = prepare(batch_context)
     sim.job.template = '#!/bin/sh\n@NEXUS_RECORD_JOB@\nprintf template_body\n'
     assert sim.write_job()

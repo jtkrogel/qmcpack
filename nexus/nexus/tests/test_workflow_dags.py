@@ -25,6 +25,7 @@ from .workflow_support import (
     read_starts,
     run_project,
     run_script,
+    unfinished_work,
 )
 
 pytestmark = pytest.mark.order(NexusTestOrder.PROJECT_MANAGER)
@@ -44,7 +45,7 @@ SHAPES = {
 
 @pytest.mark.parametrize('shape', SHAPES)
 def test_named_result_dag(workflow_context, shape):
-    # Even in the right execution order, a join can get the wrong producer's data.
+    """Check data flow through each edge and repeat the run without new launches."""
     exercise_graph(workflow_context, SHAPES[shape])
 #end def test_named_result_dag
 
@@ -73,7 +74,7 @@ def combined_graph():
 
 
 def test_independent_failure(workflow_context):
-    # Only consumers of the failed node should stop.
+    """Only consumers of the failed node should stop."""
     context = workflow_context
     bad = make_sim(context, 'bad', 1, fail=True)
     blocked = make_sim(context, 'blocked', 2, [(bad, 'value')])
@@ -81,15 +82,17 @@ def test_independent_failure(workflow_context):
     consumer = make_sim(context, 'consumer', 4, [(good, 'artifact')])
     run_project(context, [bad, blocked, good, consumer])
     assert bad.failed and bad.finished
-    assert not blocked.submitted and not blocked.setup
-    assert good.completed() and consumer.completed()
+    assert not blocked.submitted and not blocked.setup, \
+        'A failed producer must keep its consumer from running on missing data'
+    assert good.completed() and consumer.completed(), \
+        'Healthy work in a separate graph must finish despite a failure elsewhere'
     assert json.loads(consumer.result_path().read_text())['value'] == 7
     assert read_starts(context) == Counter(bad=1, good=1, consumer=1)
 #end def test_independent_failure
 
 
 def test_graph_overlap(workflow_context):
-    # Independent components should run concurrently on available cores.
+    """Independent components should run concurrently on available cores."""
     context = workflow_context
     graph = combined_graph()
     roots = {label for label, parents in graph.items() if len(parents) == 0}
@@ -122,14 +125,15 @@ def test_graph_overlap(workflow_context):
                        root_gate     = release,
                        on_progress   = release_after_all_roots_start
                        )
-        assert observed == [sorted(roots)]
+        assert observed == [sorted(roots)], \
+            'All four roots should start before any is released, across independent graphs'
     finally:
         release.touch()
 #end def test_graph_overlap
 
 
 def test_ordering_edge(workflow_context):
-    # An other dependency imposes ordering without passing data.
+    """An 'other' dependency orders execution without passing data."""
     context = workflow_context
     a = make_sim(context, 'A', 2)
     release = context.root/'release_A'
@@ -142,7 +146,8 @@ def test_ordering_edge(workflow_context):
     def release_after_independent_finishes():
         if len(observed) == 0 and independent.completed():
             assert not a.finished
-            assert not b.setup and not b.submitted
+            assert not b.setup and not b.submitted, \
+                'An ordering-only dependency must still delay B until A finishes'
             assert read_starts(context) == Counter(A=1, independent=1)
             observed.append(True)
             release.touch()
@@ -153,7 +158,8 @@ def test_ordering_edge(workflow_context):
         assert json.loads(b.result_path().read_text())['value'] == 3
         assert json.loads(joined.result_path().read_text())['value'] == 26
         written = json.loads((Path(b.locdir)/b.infile).read_text())
-        assert written['scalar_inputs'] == written['artifact_inputs'] == {}
+        assert written['scalar_inputs'] == written['artifact_inputs'] == {}, \
+            "An 'other' edge orders execution without introducing input data"
     finally:
         release.touch()
 #end def test_ordering_edge
@@ -168,7 +174,7 @@ class CommandWorkflowSimulation(WorkflowSimulation):
 
 
 def test_command_refresh(workflow_context):
-    # Use the command generated after incorporating the dependency.
+    """Use the command generated after incorporating the dependency."""
     context = workflow_context
     producer = make_sim(context, 'A', 17)
     consumer = CommandWorkflowSimulation(
@@ -182,12 +188,14 @@ def test_command_refresh(workflow_context):
     run_project(context, [producer, consumer])
     actual = json.loads(consumer.result_path().read_text())
     assert actual['value'] == 20
-    assert actual['command_value'] == '17'
+    assert actual['command_value'] == '17', \
+        'Refresh the launch command after incorporating the producer result'
     assert read_starts(context) == Counter(A=1, B=1)
 #end def test_command_refresh
 
 
 def test_default_selection(workflow_context):
+    """Extending a completed workflow should run only the new consumer."""
     from .. import run_project as public_run_project
     context = workflow_context
     a = make_sim(context, 'A', 2)
@@ -199,7 +207,8 @@ def test_default_selection(workflow_context):
     public_run_project()
     assert c.completed()
     assert json.loads(c.result_path().read_text())['value'] == 14
-    assert read_starts(context) == Counter(A=1, B=1, C=1)
+    assert read_starts(context) == Counter(A=1, B=1, C=1), \
+        'Extending the graph must not rerun completed producers'
 #end def test_default_selection
 
 
@@ -228,8 +237,9 @@ def stress_graph(depth, width, seed):
 
 @pytest.mark.parametrize('depth,width,seed', [(7, 4, 101), (10, 5, 202), (12, 5, 303)])
 def test_reconvergent_graph(workflow_context, monkeypatch, depth, width, seed):
-    # Repeated splits and joins create many paths to the same node.
-    # Processing each path can multiply the work.
+    """Repeated splits and joins create many paths to the same node. Processing each
+    path can multiply the work.
+    """
     graph = stress_graph(depth, width, seed)
     simulations = {}
     for label, parents in graph.items():
@@ -248,10 +258,12 @@ def test_reconvergent_graph(workflow_context, monkeypatch, depth, width, seed):
     seen = set()
     def observe(sim):
         label = sim.identifier
-        assert set(graph[label]) <= seen
+        assert set(graph[label]) <= seen, \
+            f'{label} was visited before all producers {graph[label]} were ready'
         seen.add(label); calls[label] += 1
     manager.traverse_cascades(observe)
-    assert calls == Counter({label: 1 for label in graph})
+    assert calls == Counter({label: 1 for label in graph}), \
+        'Reconverging paths must not cause repeated visits to the same simulation'
     report = {'seed': seed, 'depth': depth, 'width': width, 'roots': 4, 'components': 3,
             'nodes': len(graph), 'edges': sum(map(len, graph.values())),
             'operation_calls': sum(calls.values()), 'reset_calls': reset_calls, 'graph': graph}
@@ -262,7 +274,7 @@ def test_reconvergent_graph(workflow_context, monkeypatch, depth, width, seed):
 
 @pytest.mark.parametrize('shape', ['self', 'rootless_cycle', 'reachable_cycle', 'disconnected_cycle'])
 def test_cycles(workflow_context, shape):
-    # Reject the whole graph before any independent root can start.
+    """Reject the whole graph before any independent root can start."""
     a = make_sim(workflow_context, 'A', 2)
     b = make_sim(workflow_context, 'B', 3)
     if shape == 'self':
@@ -298,8 +310,7 @@ def test_cycles(workflow_context, shape):
     'subset_list', 'subset_positional', 'all_list', 'all_positional', 'empty_list',
 ])
 def test_public_selection(workflow_context, call_style):
-    # A list containing only a consumer used to omit its producer and
-    # unrelated work.
+    """An explicit selection must include upstream and independent work too."""
     import warnings
 
     from .. import run_project as public_run_project
@@ -312,10 +323,13 @@ def test_public_selection(workflow_context, call_style):
     with warnings.catch_warnings(record=True) as recorded:
         warnings.simplefilter('always')
         public_run_project(*arguments)
-    assert all(sim.completed() and not sim.failed for sim in (a, b, independent))
+    for sim in (a, b, independent):
+        assert sim.completed() and not sim.failed, \
+            f'run_project({call_style}) must also finish {sim.identifier} in the full graph'
     assert read_starts(workflow_context) == {'A': 1, 'B': 1, 'independent': 1}
     for sim, expected in [(a, 2), (b, 7), (independent, 11)]:
-        assert json.loads(sim.result_path().read_text())['value'] == expected
+        assert json.loads(sim.result_path().read_text())['value'] == expected, \
+            f'{sim.identifier} received incorrect data when run_project used {call_style}'
     deprecated = [item for item in recorded if issubclass(item.category, DeprecationWarning)]
     assert bool(deprecated) == (call_style != 'no_arguments')
     if deprecated:
@@ -324,7 +338,7 @@ def test_public_selection(workflow_context, call_style):
 
 
 def test_input_exception(workflow_context, monkeypatch):
-    # Report the node that failed to write its input, even during upstream progress.
+    """Report the node that failed to write its input, even during upstream progress."""
     a = make_sim(workflow_context, 'A', 2)
     b = make_sim(workflow_context, 'B', 3, [(a, 'artifact')])
     independent = make_sim(workflow_context, 'independent', 11)
@@ -332,7 +346,8 @@ def test_input_exception(workflow_context, monkeypatch):
         raise RuntimeError('Injected failure while writing B input')
     monkeypatch.setattr(b.input, 'write_text', fail_input)
     run_project(workflow_context, [a, b, independent])
-    assert independent.completed() and not independent.failed
+    assert independent.completed() and not independent.failed, \
+        'An input error in B must leave the independent graph free to finish'
     assert a.finished and a.result_path().exists()
     assert b.failed, 'The failing downstream node was not marked failed'
     assert not a.failed, 'A healthy completed ancestor inherited its consumer error'
@@ -341,8 +356,9 @@ def test_input_exception(workflow_context, monkeypatch):
 
 
 def test_descendant_cycle(workflow_context):
-    # Checking only the explicitly registered nodes can miss a cycle
-    # reached during recursive traversal.
+    """Checking only the explicitly registered nodes can miss a cycle reached during
+    recursive traversal.
+    """
     a = make_sim(workflow_context, 'root', 2)
     b = make_sim(workflow_context, 'B', 3, [(a, 'artifact')])
     c = make_sim(workflow_context, 'C', 5, [(b, 'artifact')])
@@ -359,7 +375,7 @@ def test_descendant_cycle(workflow_context):
 
 @pytest.mark.parametrize('bundled', [False, True])
 def test_failed_join(workflow_context, emulated_queue, monkeypatch, bundled):
-    # Independent work must finish even when one input of a join fails.
+    """A failed input stops the join but must not strand other branches."""
     context = workflow_context
     generic = None
     if bundled:
@@ -385,9 +401,11 @@ def test_failed_join(workflow_context, emulated_queue, monkeypatch, bundled):
             if bad.failed and healthy.completed() and independent.completed() and len(context.machine.processes) == 0 and len(context.machine.waiting) == 0:
                 if idle_deadline is None: idle_deadline = time.monotonic()+5
                 if time.monotonic() > idle_deadline:
-                    assert len(manager.progressing_cascades) == 0, 'Unrecoverable join keeps a healthy completed root polling with no active jobs'
+                    assert len(manager.progressing_cascades) == 0, \
+                        'A failed join must not keep a healthy branch polling forever'
             if time.monotonic() > overall_deadline:
-                raise TimeoutError('Failure/join probe did not reach its required observable state')
+                pending = unfinished_work(simulations)
+                raise TimeoutError(f'Workflow stalled after a producer failed\n{pending}')
         manager.progress_cascades = bounded_progress
         try:
             manager.run_project()
@@ -395,9 +413,12 @@ def test_failed_join(workflow_context, emulated_queue, monkeypatch, bundled):
             if not any(word in str(error).lower() for word in ['fail', 'depend', 'join']): raise
         assert bad.failed
         assert len(manager.progressing_cascades) == 0
-        assert all(not sim.block and not sim.block_subcascade for sim in simulations)
-        assert healthy.completed() and independent.completed()
-        assert not joined.submitted
+        assert all(not sim.block and not sim.block_subcascade for sim in simulations), \
+            'A failure must not save a block that would prevent a later retry'
+        for sim in (healthy, independent):
+            assert sim.completed(), \
+                f'A failed join must still let {sim.identifier} finish'
+        assert not joined.submitted, 'The join must not run with one failed input'
         assert read_starts(context) == Counter(bad=1, healthy=1, independent=1)
     finally:
         if generic is not None: Machine.machines.pop(generic.name)
@@ -405,7 +426,7 @@ def test_failed_join(workflow_context, emulated_queue, monkeypatch, bundled):
 
 
 def test_blocked_join(workflow_context):
-    # A blocked input must not leave a healthy root polling forever.
+    """A blocked input must not leave a healthy root polling forever."""
     context = workflow_context
     blocked = make_sim(context, 'blocked', 1); blocked.block = True
     healthy = make_sim(context, 'healthy', 3)
@@ -414,15 +435,15 @@ def test_blocked_join(workflow_context):
     manager.run_project()
     assert healthy.completed()
     assert not blocked.submitted and not joined.submitted
-    assert len(manager.progressing_cascades) == 0
+    assert len(manager.progressing_cascades) == 0, \
+        'Nexus must stop polling once the remaining work is blocked'
     assert read_starts(context) == Counter(healthy=1)
 #end def test_blocked_join
 
 
 @pytest.mark.parametrize('backend', ['workstation', 'generic_slurm'])
 def test_repaired_join(tmp_path, emulated_queue, backend):
-    # A failed parent should stop the join for this run without
-    # permanently blocking it after repair.
+    """Retry a failed branch without reexecuting healthy branches of the graph."""
     import hashlib
     import sys
 
@@ -452,7 +473,8 @@ def test_repaired_join(tmp_path, emulated_queue, backend):
     layout = json.loads((tmp_path / 'layout.json').read_text())
     bad_image = Path(layout['bad']['image'])
     state = read_simulation_state(bad_image)
-    assert not state.block and not state.block_subcascade
+    assert not state.block and not state.block_subcascade, \
+        'A failed run must remain eligible for repair in the next script invocation'
     good_artifacts = {}
     for label in ('healthy', 'independent'):
         for kind in ('input', 'result'):
@@ -474,26 +496,32 @@ def test_repaired_join(tmp_path, emulated_queue, backend):
     manifest.write_text(json.dumps(spec))
     run_script(tmp_path, manifest, 'repaired-attempt')
     report = json.loads((tmp_path / 'driver_result.json').read_text())
-    assert all(item['completed'] and not item['failed'] for item in report.values())
-    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(bad=2, healthy=1, independent=1, joined=1)
+    for label, item in report.items():
+        assert item['completed'] and not item['failed'], \
+            f'{label} did not complete after the failed producer was repaired'
+    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(bad=2, healthy=1, independent=1, joined=1), \
+        'Only the repaired producer and its waiting consumer should run on resume'
     result = json.loads(Path(layout['joined']['result']).read_text())
     assert result['value'] == 15
-    assert {key: value['value'] for key, value in result['artifact_inputs'].items()} == {'bad': 1, 'healthy': 3}
+    assert {key: value['value'] for key, value in result['artifact_inputs'].items()} == {'bad': 1, 'healthy': 3}, \
+        'The join must combine the repaired result with the saved healthy result'
     for name, expected in good_artifacts.items():
         path = Path(name)
-        assert (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns) == expected
+        assert (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns) == expected, \
+            f'Repairing the failed branch must leave {path} unchanged'
     if backend == 'generic_slurm':
         records = emulated_queue('inspect')['jobs']
         assert len(records) == 5
         assert Counter(record['state'] for record in records.values()) == Counter(F=1, CD=4)
         assert all(record['starts'] == 1 for record in records.values())
     run_script(tmp_path, manifest, 'unchanged-success')
-    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(bad=2, healthy=1, independent=1, joined=1)
+    assert Counter(event['label'] for event in starts(tmp_path)) == Counter(bad=2, healthy=1, independent=1, joined=1), \
+        'Reopening the repaired graph must not launch any further work'
 #end def test_repaired_join
 
 
 def test_missing_log_directory(workflow_context, capsys):
-    # Keep the original error when the log directory does not exist yet.
+    """Keep the original error when the log directory does not exist yet."""
     context = workflow_context
     simulation = make_sim(context, 'A', 5)
     directory = Path(simulation.locdir)
@@ -506,7 +534,8 @@ def test_missing_log_directory(workflow_context, capsys):
         manager.run_project()
     except OSError as caught:
         error = caught
-    assert directory.read_text() == 'existing user file\n'
+    assert directory.read_text() == 'existing user file\n', \
+        'Reporting a directory creation error must preserve the existing user file'
     assert not context.event_log.exists()
     assert len(context.machine.processes) == 0 and len(context.machine.waiting) == 0
     if error is not None:
@@ -521,7 +550,7 @@ def test_missing_log_directory(workflow_context, capsys):
 
 @pytest.mark.parametrize('failure', ['open', 'write'])
 def test_log_failure(workflow_context, monkeypatch, capsys, failure):
-    # An error writing the log can mask the exception the user needs to fix.
+    """An error writing the log can mask the exception the user needs to fix."""
     from unittest.mock import mock_open
 
     from ..simulation import sim_err_handler

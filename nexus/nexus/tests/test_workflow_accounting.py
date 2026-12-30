@@ -40,12 +40,13 @@ def accounting_row(identifier, state, style='explicit'):
     ('explicit', 'interactive', True),
 ])
 def test_completed_step(accounting_job, style, suffix, parent_first):
-    # One step can finish while the rest of the allocation is still running.
+    """One Slurm allocation can contain several steps that end at different times."""
     machine, request = accounting_job
     parent = accounting_row('101', 'RUNNING', style)
     step = accounting_row('101.' + suffix, 'COMPLETED', style)
     machine.query_queue(out=parent + step if parent_first else step + parent)
-    assert not request.finished
+    assert not request.finished, \
+        'A finished step must not release consumers while allocation 101 is still running'
     assert machine.processes[101].job is request
     assert machine.system_queue[101] == 'running'
     assert type(request.system_id) is int
@@ -55,12 +56,13 @@ def test_completed_step(accounting_job, style, suffix, parent_first):
 @pytest.mark.parametrize('state', ['PENDING', 'RUNNING', 'COMPLETING', 'CONFIGURING',
     'SUSPENDED', 'RESIZING', 'REQUEUED', 'REQUEUE_HOLD', 'SPECIAL_EXIT'])
 def test_allocation_priority(accounting_job, state):
-    # Individual steps can fail or finish while their allocation is still active.
+    """Individual steps can fail or finish while their allocation is still active."""
     machine, request = accounting_job
     machine.query_queue(out=(accounting_row('101.0', 'FAILED') +
         accounting_row('101', state) + accounting_row('101.1', 'COMPLETED') +
         accounting_row('101.batch', 'COMPLETED')))
-    assert not request.finished
+    assert not request.finished, \
+        f'Step outcomes cannot end an allocation in state {state} or free its queue slot'
     assert request.internal_id in machine.running
     assert 101 in machine.processes
 #end def test_allocation_priority
@@ -71,18 +73,21 @@ def test_allocation_priority(accounting_job, state):
 def test_terminal_allocation(accounting_job, state):
     machine, request = accounting_job
     machine.query_queue(out=accounting_row('101', state) + accounting_row('101.0', 'RUNNING'))
-    assert request.finished and 101 not in machine.processes
+    assert request.finished, \
+        'Stop tracking a finished allocation even if a step still appears active'
+    assert 101 not in machine.processes, 'The retired allocation must release its slot'
     assert request.internal_id not in machine.running
     assert request.internal_id in machine.finished
     # Persistent accounting history must not look like an active replacement.
     result = recovery.lookup_submissions(machine, lambda command: ('', '', 0))
-    assert result.status is recovery.LookupStatus.COMPLETE and result.jobs == ()
+    assert result.status is recovery.LookupStatus.COMPLETE and result.jobs == (), \
+        'Finished jobs in accounting history must not be adopted as active retries'
 #end def test_terminal_allocation
 
 
 @pytest.mark.parametrize('valid_result', [True, False])
 def test_failed_allocation(accounting_job, workflow_context, valid_result):
-    # The simulation must check its output even when accounting reports failure.
+    """The simulation must check its output even when accounting reports failure."""
     machine, request = accounting_job
     context = workflow_context
     sim = WorkflowSimulation(
@@ -99,7 +104,9 @@ def test_failed_allocation(accounting_job, workflow_context, valid_result):
         sim.result_path().write_text(json.dumps({'value': 5}))
     machine.query_queue(out=accounting_row('101', 'FAILED'))
     sim.check_status()
-    assert sim.finished and sim.failed == (not valid_result)
+    assert sim.finished, 'The simulation must inspect output after a failed allocation'
+    assert sim.failed == (not valid_result), \
+        'A scheduler failure alone cannot determine whether the result is usable'
     sim.analyze()
     assert sim.load_analyzer_image().result == ({'value': 5} if valid_result else None)
     assert not context.event_log.exists()
@@ -108,12 +115,13 @@ def test_failed_allocation(accounting_job, workflow_context, valid_result):
 
 @pytest.mark.parametrize('output', ['', '101.batch|COMPLETED\n', '101.0|FAILED\n'])
 def test_missing_allocation(accounting_job, output):
-    # An incomplete accounting snapshot does not establish job departure.
+    """An incomplete accounting snapshot does not establish job departure."""
     machine, request = accounting_job
     machine.query_queue(out=accounting_row('101', 'RUNNING'))
     for _ in range(3):
         machine.query_queue(out=output)
-        assert not request.finished and 101 in machine.processes
+        assert not request.finished and 101 in machine.processes, \
+            'Missing accounting data does not prove departure. Keep monitoring job 101'
     machine.query_queue(out=accounting_row('101', 'COMPLETED'))
     assert request.finished
 #end def test_missing_allocation
@@ -137,20 +145,21 @@ def test_unowned_step(accounting_job):
 @pytest.mark.parametrize('output', ['101|BOGUS\n', '101|RUNNIN+\n', '101|\n',
     '101 RUNNING\n', 'not101|RUNNING\n', '0|RUNNING\n', '101|RUNNING|extra\n'])
 def test_invalid_snapshot(accounting_job, output):
-    # One malformed row invalidates the snapshot, including its valid prefix.
+    """One malformed row invalidates the snapshot, including its valid prefix."""
     machine, request = accounting_job
     machine.query_queue(out='101|RUNNING\n202|PENDING\n')
     previous = dict(machine.system_queue)
     with pytest.raises((ValueError, RuntimeError)):
         machine.query_queue(out=output)
-    assert dict(machine.system_queue) == previous
+    assert dict(machine.system_queue) == previous, \
+        'A bad row must not replace the last valid snapshot with partial job data'
     assert not request.finished and 101 in machine.processes
 #end def test_invalid_snapshot
 
 
 @pytest.mark.parametrize('reverse', [False, True])
 def test_conflicting_allocations(accounting_job, reverse):
-    # Conflicting allocation records cannot be resolved by row order.
+    """Conflicting allocation records cannot be resolved by row order."""
     machine, request = accounting_job
     machine.query_queue(out='101|RUNNING\n')
     rows = ['101|RUNNING\n', '101|COMPLETED\n']
@@ -158,7 +167,8 @@ def test_conflicting_allocations(accounting_job, reverse):
         rows.reverse()
     with pytest.raises((ValueError, RuntimeError)):
         machine.query_queue(out=''.join(rows))
-    assert dict(machine.system_queue) == {101: 'running'}
+    assert dict(machine.system_queue) == {101: 'running'}, \
+        'Conflicting records must not make job completion depend on row order'
     assert not request.finished
 #end def test_conflicting_allocations
 
@@ -172,7 +182,7 @@ def test_duplicate_allocations(accounting_job):
 
 
 def test_job_discovery(accounting_job, monkeypatch):
-    # Discover jobs accepted before Nexus saved their scheduler IDs.
+    """A controller can lose the scheduler reply before saving the job ID."""
     machine, request = accounting_job
     commands = []
     def query(command):
@@ -217,7 +227,8 @@ def test_restricted_queue(accounting_job, monkeypatch):
     result = recovery.lookup_submissions(machine, query)
     assert result.status is recovery.LookupStatus.UNSUPPORTED
     machine.query_queue()
-    assert commands == ['squeuea', 'squeuea']
+    assert commands == ['squeuea', 'squeuea'], \
+        'Site wrappers must not require extra accounting or identity commands'
     assert not request.finished
 #end def test_restricted_queue
 
@@ -265,14 +276,15 @@ def test_live_fallback(accounting_job, monkeypatch, present):
     monkeypatch.setattr('nexus.machines.execute', query)
     machine.query_queue(out='101.0|COMPLETED\n')
     assert commands == ['site-live-queue']
-    assert request.finished == (not present)
+    assert request.finished == (not present), \
+        'When accounting is incomplete, use the live queue to confirm departure'
     assert (101 in machine.processes) == present
 #end def test_live_fallback
 
 
 @pytest.mark.parametrize('error', ['exit', 'malformed'])
 def test_invalid_fallback(accounting_job, monkeypatch, error):
-    # Keep the old queue intact if the live fallback also fails.
+    """Keep the old queue intact if the live fallback also fails."""
     machine, request = accounting_job
     machine.query_queue(out='101|RUNNING\n202|PENDING\n')
     previous = dict(machine.system_queue)
@@ -281,7 +293,9 @@ def test_invalid_fallback(accounting_job, monkeypatch, error):
         ('', 'unavailable', 127) if error == 'exit' else ('broken', '', 0))
     with pytest.raises((ValueError, RuntimeError)):
         machine.query_queue(out='202|COMPLETED\n')
-    assert dict(machine.system_queue) == previous and not request.finished
+    assert dict(machine.system_queue) == previous, \
+        'A failed fallback must preserve the previous queue'
+    assert not request.finished, 'Do not retire a job on inconclusive observations'
 #end def test_invalid_fallback
 
 
@@ -297,7 +311,7 @@ def test_pbs_server_suffix(accounting_job, suffix):
 
 
 def test_step_dependency(accounting_job, workflow_context):
-    # A completed step cannot release a consumer while the allocation is running.
+    """A completed step cannot release a consumer while the allocation is running."""
     machine, request = accounting_job
     context = workflow_context
     producer = WorkflowSimulation(
@@ -315,8 +329,13 @@ def test_step_dependency(accounting_job, workflow_context):
     producer.result_path().write_text(json.dumps({'value': 5}))
     machine.query_queue(out='101|RUNNING\n101.0|COMPLETED\n101.1|RUNNING\n')
     producer.check_status()
-    assert not producer.finished and not producer.timeout_started
-    assert not consumer.submitted and consumer.wait_ids == {producer.simid}
+    assert not producer.finished, 'A finished step does not mean the producer has exited'
+    assert not producer.timeout_started, \
+        'Do not start the output timeout while the allocation is active'
+    assert not consumer.submitted, \
+        'The consumer must wait until the entire allocation ends'
+    assert consumer.wait_ids == {producer.simid}, \
+        'The unfinished producer must remain a dependency'
     assert consumer.input.scalar_inputs == consumer.input.artifact_inputs == {}
     machine.query_queue(out='101|COMPLETED\n101.0|COMPLETED\n101.1|COMPLETED\n')
     producer.check_status()
@@ -338,13 +357,14 @@ def test_resize_history(accounting_job, parent_state, resize_first):
     old = '101|RESIZING\n'
     current = accounting_row('101', parent_state)
     machine.query_queue(out=old + current if resize_first else current + old)
-    assert request.finished == (parent_state in ('COMPLETED', 'FAILED'))
+    assert request.finished == (parent_state in ('COMPLETED', 'FAILED')), \
+        f'Resize history must not override the current allocation state {parent_state}'
     assert machine.system_queue[101] == machine.job_states[parent_state]
 #end def test_resize_history
 
 
 def test_step_queue_limit(accounting_job, monkeypatch):
-    # Finishing a step must not free the allocation’s slot in the internal queue.
+    """A job step can end while the allocation still occupies the last queue slot."""
     machine, request = accounting_job
     machine.queue_size = 1
     waiting = Job(machine=machine.name, cores=1, template='#!/bin/sh\ntrue\n')
@@ -353,15 +373,20 @@ def test_step_queue_limit(accounting_job, monkeypatch):
     monkeypatch.setattr(machine, 'submit_job', submitted.append)
     machine.query_queue(out='101|RUNNING\n101.0|COMPLETED\n')
     machine.submit_jobs()
-    assert submitted == [] and waiting.internal_id in machine.waiting
+    assert submitted == [], \
+        'A completed step must not free a slot while its allocation is running'
+    assert waiting.internal_id in machine.waiting, \
+        'Keep the delayed job eligible for later submission'
     machine.query_queue(out='101|COMPLETED\n101.0|COMPLETED\n')
     machine.submit_jobs()
-    assert submitted == [waiting] and waiting.internal_id not in machine.waiting
+    assert submitted == [waiting], 'Release the queue slot once the allocation ends'
+    assert waiting.internal_id not in machine.waiting, \
+        'Do not leave the new submission eligible to run twice'
 #end def test_step_queue_limit
 
 
 def test_older_jobs(accounting_job, monkeypatch):
-    # An older job may fall outside the default accounting window.
+    """An older job may fall outside the default accounting window."""
     machine, request = accounting_job
     commands = []
     def query(command):
@@ -371,13 +396,14 @@ def test_older_jobs(accounting_job, monkeypatch):
     monkeypatch.setattr('nexus.machines.execute', query)
     machine.query_queue()
     assert request.finished
-    assert len(commands) == 2 and '--jobs=101' in commands[1]
+    assert len(commands) == 2 and '--jobs=101' in commands[1], \
+        'Look up saved IDs outside the default accounting window before assuming exit'
 #end def test_older_jobs
 
 
 @pytest.mark.parametrize('state', ['COMPLETED', 'PENDING', None])
 def test_controller_adoption(accounting_job, workflow_context, monkeypatch, state):
-    # Check a saved job against accounting before adopting it in a new controller.
+    """An old submission can fall outside the default accounting time window."""
     machine, request = accounting_job
     sim = WorkflowSimulation(
         identifier = 'restored',
@@ -410,7 +436,8 @@ def test_controller_adoption(accounting_job, workflow_context, monkeypatch, stat
     assert sum(command.startswith('sacct ') for command in commands) == 1
     assert sim.process_id == sim.job.system_id == 101
     assert sim.job.finished == (state == 'COMPLETED')
-    assert not sim.finished and not sim.failed
+    assert not sim.finished and not sim.failed, \
+        'Scheduler adoption alone must not determine scientific success or failure'
     assert not recovery.recovery_pending(sim)
 #end def test_controller_adoption
 
@@ -426,14 +453,15 @@ def test_cancellation_owner(accounting_job, state):
 def test_foreign_jobs(accounting_job):
     machine, request = accounting_job
     machine.query_queue(out='101|RUNNING\n101_7|COMPLETED\n101+1|COMPLETED\n')
-    assert dict(machine.system_queue) == {101: 'running'}
+    assert dict(machine.system_queue) == {101: 'running'}, \
+        'Unrelated array or heterogeneous jobs must not change scalar job tracking'
     assert not request.finished
 #end def test_foreign_jobs
 
 
 @pytest.mark.parametrize('problem', ['exit', 'malformed'])
 def test_targeted_query_failure(accounting_job, monkeypatch, problem):
-    # Do not publish partial results when the targeted query fails.
+    """Do not publish partial results when the targeted query fails."""
     machine, request = accounting_job
     machine.query_queue(out='101|RUNNING\n202|PENDING\n')
     previous = dict(machine.system_queue)
@@ -444,7 +472,8 @@ def test_targeted_query_failure(accounting_job, monkeypatch, problem):
     monkeypatch.setattr('nexus.machines.execute', query)
     with pytest.raises((ValueError, RuntimeError)):
         machine.query_queue()
-    assert dict(machine.system_queue) == previous
+    assert dict(machine.system_queue) == previous, \
+        'A failed lookup for older jobs must not discard the last reliable snapshot'
     assert not request.finished and 101 in machine.processes
 #end def test_targeted_query_failure
 
@@ -493,17 +522,21 @@ def test_missing_job_recovery(accounting_job, workflow_context, monkeypatch, acc
     manager.add_simulations(sim)
     recovery.reconcile_submissions(manager)
     assert len(commands) == 1
-    assert sim.process_id == sim.job.system_id == 202
+    assert sim.process_id == sim.job.system_id == 202, \
+        'Recover the accepted job from the live queue even when accounting omits it'
     assert not sim.job.finished and not sim.finished and not sim.failed
-    assert 202 in machine.processes and len(machine.waiting) == 0
+    assert 202 in machine.processes, 'Resume monitoring the accepted job'
+    assert len(machine.waiting) == 0, \
+        'Do not queue a duplicate of the recovered submission'
     # Identity metadata supplements, rather than rewrites, the accounting view.
-    assert 202 not in machine.system_queue
+    assert 202 not in machine.system_queue, \
+        'A recovery lookup must not silently change the regular accounting snapshot'
     assert not workflow_context.event_log.exists()
 #end def test_missing_job_recovery
 
 
 def test_restricted_metadata(accounting_job):
-    # A restricted site command must not trigger unsupported metadata queries.
+    """A restricted site command must not trigger unsupported metadata queries."""
     machine, request = accounting_job
     machine.queue_query_command = 'restricted-accounting'
     machine.processes.clear()

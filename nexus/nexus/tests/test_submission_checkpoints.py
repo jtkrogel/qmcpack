@@ -23,7 +23,7 @@ pytestmark = pytest.mark.order(NexusTestOrder.SIMULATION)
 @pytest.mark.parametrize('image_kind', ['current', 'legacy_dict', 'legacy_object'])
 @pytest.mark.parametrize('status', list(recovery.LookupStatus))
 def test_queue_limit(batch_context, monkeypatch, image_kind, status):
-    # Work waiting for an internal queue slot remains eligible without scheduler metadata.
+    """Resume a full queue without losing work that has yet to reach the scheduler."""
     machine = batch_context.machine
     sims = [make_sim(batch_context, label, i) for i, label in enumerate('ABCD', 1)]
     for i, sim in enumerate(sims):
@@ -44,29 +44,34 @@ def test_queue_limit(batch_context, monkeypatch, image_kind, status):
     manager = ProjectManager(); manager.add_simulations(sims); manager.init_cascades()
     recovery.reconcile_submissions(manager)
     waiting = sims[-1]
-    assert waiting.job.internal_id in machine.waiting
-    assert not recovery.submission_blocked(waiting)
+    assert waiting.job.internal_id in machine.waiting, \
+        'D was waiting inside Nexus. Resume must keep it eligible when a slot opens'
+    assert not recovery.submission_blocked(waiting), \
+        'Missing optional scheduler metadata must not strand an unsubmitted job'
     assert len(machine.running) == 3
     assert {sim.process_id for sim in sims[:3]} == {101, 102, 103}
     # This same controller must continue after capacity returns, rather than
     # requiring a second resume after the queue has emptied.
     machine.system_queue.clear(); machine.update_processes()
     recovery.reconcile_submissions(manager)
-    assert waiting.job.internal_id in machine.waiting
+    assert waiting.job.internal_id in machine.waiting, \
+        'Freeing a queue slot must not lose D or require another restart'
     assert not recovery.submission_blocked(waiting)
     submitted = []
     monkeypatch.setattr(machine, 'execute_submission', lambda command:
                         (submitted.append(command) or 'Submitted batch job 104\n'))
     machine.submit_jobs()
-    assert len(submitted) == 1 and waiting.process_id == 104
+    assert len(submitted) == 1, \
+        'Submit the delayed job exactly once when capacity returns'
+    assert waiting.process_id == 104, \
+        'Retain the new job ID so another restart cannot duplicate D'
     assert waiting.job.internal_id not in machine.waiting
     assert not batch_context.event_log.exists()
 #end def test_queue_limit
 
 
 def test_submission_states(batch_context, monkeypatch):
-    # Both images lack a job ID. Retrying both risks a duplicate,
-    # while blocking both strands queued work.
+    """A missing job ID can mean either an internal wait or a lost scheduler reply."""
     machine = batch_context.machine
     machine.system_queue[101] = 'running'
     monkeypatch.setattr(machine, 'lookup_submissions', lambda: recovery.LookupResult(
@@ -79,16 +84,20 @@ def test_submission_states(batch_context, monkeypatch):
         sim._submission_recovery_pending        = True
     manager = ProjectManager(); manager.add_simulations(waiting, attempted)
     recovery.reconcile_submissions(manager)
-    assert waiting.job.internal_id in machine.waiting
+    assert waiting.job.internal_id in machine.waiting, \
+        'A job waiting only inside Nexus must return to the internal queue'
     assert not recovery.submission_blocked(waiting)
-    assert recovery.recovery_unresolved(attempted)
-    assert attempted.job.internal_id not in machine.waiting
+    assert recovery.recovery_unresolved(attempted), \
+        'The scheduler may have accepted this attempt. Resolve it before resubmitting'
+    assert attempted.job.internal_id not in machine.waiting, \
+        'Requeuing an unconfirmed attempt could launch the same calculation twice'
 #end def test_submission_states
 
 
 @pytest.mark.parametrize('previous_id', [None, 87])
 @pytest.mark.parametrize('relative_paths', [False, True])
 def test_submission_checkpoints(batch_context, monkeypatch, previous_id, relative_paths):
+    """A restart must distinguish waiting, attempted and accepted submissions."""
     if relative_paths:
         from ..nexus_base import nexus_config
         monkeypatch.chdir(batch_context.root)
@@ -100,7 +109,11 @@ def test_submission_checkpoints(batch_context, monkeypatch, previous_id, relativ
     sim.create_directories(); sim.get_dependencies(); sim.write_inputs(); sim.send_files(); sim.submit()
     image = (Path(sim.imlocdir) / sim.sim_image).resolve()
     waiting = read_simulation_state(image)
-    assert waiting.submitted and waiting.submission_state == 'waiting' and waiting.process_id is None
+    assert waiting.submitted, 'Internal queue registration must survive a restart'
+    assert waiting.submission_state == 'waiting', \
+        'Record that the job has not yet reached the scheduler'
+    assert waiting.process_id is None, \
+        'A new attempt must not inherit the previous scheduler ID'
     seen = []
     def submit(command):
         assert Path.cwd() == Path(sim.job.abs_dir)
@@ -111,16 +124,22 @@ def test_submission_checkpoints(batch_context, monkeypatch, previous_id, relativ
     batch_context.machine.submit_jobs()
     if relative_paths:
         assert Path.cwd() == batch_context.root
-    assert seen == [('attempting', None)]
+    assert seen == [('attempting', None)], (
+        'Save the attempt before contacting the scheduler so a lost reply '
+        'cannot cause a duplicate'
+        )
     saved = read_simulation_state(image)
-    assert saved.submission_state == 'accepted' and saved.process_id == sim.job.system_id == 104
+    assert saved.submission_state == 'accepted', \
+        'Record successful submission for the next controller'
+    assert saved.process_id == sim.job.system_id == 104, \
+        'Save the accepted ID together with its state so resume can find the job'
     assert not list(Path(sim.imlocdir).glob('.nexus-image-*'))
     assert not (Path(sim.imlocdir) / 'submission-attempt').exists()
 #end def test_submission_checkpoints
 
 
 def test_checkpoint_failure(batch_context, monkeypatch):
-    # If Nexus cannot record the attempt, the scheduler must not receive it.
+    """If Nexus cannot record the attempt, the scheduler must not receive it."""
     sim = make_sim(batch_context, 'scf', 5)
     sim.create_directories(); sim.get_dependencies(); sim.write_inputs(); sim.send_files(); sim.submit()
     monkeypatch.setattr(sim, 'save_image', lambda: (_ for _ in ()).throw(OSError('checkpoint denied')))
@@ -149,7 +168,8 @@ def test_image_save_failure(workflow_context, monkeypatch, existing, failure):
     sim.submission_state = 'attempting'
     with pytest.raises(OSError):
         sim.save_image()
-    assert (image.read_bytes() if image.exists() else None) == before
+    assert (image.read_bytes() if image.exists() else None) == before, \
+        'A failed save must leave the last complete checkpoint available for restart'
     assert not list(image.parent.glob('.nexus-image-*'))
 #end def test_image_save_failure
 
@@ -167,7 +187,7 @@ def test_image_symlink(workflow_context):
 
 
 def test_interrupted_save(workflow_context):
-    # A truncated sim.p can make a restart lose track of an accepted job.
+    """A truncated sim.p can make a restart lose track of an accepted job."""
     sim = make_sim(workflow_context, 'save', 1); sim.create_directories()
     image = Path(sim.imlocdir) / sim.sim_image
     sim.submission_state = 'waiting'
@@ -194,7 +214,8 @@ save_simulation_image({'submission_state':'attempting','process_id':None},image)
                            timeout        = 30
                            )
     assert child.returncode == -signal.SIGKILL, child.stderr.decode()
-    assert image.read_bytes() == before
+    assert image.read_bytes() == before, \
+        'Killing Nexus during a save must not destroy the last usable checkpoint'
     # A fresh save ignores orphan temporary files and publishes a complete image.
     sim.submission_state = 'waiting'; sim.save_image()
     assert read_simulation_state(image).submission_state == 'waiting'
@@ -219,7 +240,7 @@ def prepare_copy(context, label='stage'):
 @pytest.mark.parametrize('existing', [False, True])
 @pytest.mark.parametrize('destination_kind', ['directory', 'filename'])
 def test_copy_visibility(workflow_context, monkeypatch, existing, destination_kind):
-    # Readers should see only complete files, with the original metadata.
+    """Concurrent readers must see either the previous file or the complete copy."""
     sim, source, directory = prepare_copy(workflow_context)
     target = directory/(source.name if destination_kind == 'directory' else 'renamed pseudo.bin')
     old = b'previous complete file'
@@ -234,7 +255,8 @@ def test_copy_visibility(workflow_context, monkeypatch, existing, destination_ki
         return original_copy(src, dst)
     monkeypatch.setattr(shutil, 'copy2', copy_with_observer)
     sim.copy_file(source, directory if destination_kind == 'directory' else target)
-    assert observations == [old if existing else None]
+    assert observations == [old if existing else None], \
+        'A partial copy must never appear at the path used as input on resume'
     assert target.read_bytes() == payload == source.read_bytes()
     assert stat.S_IMODE(target.stat().st_mode) == stat.S_IMODE(source.stat().st_mode)
     assert target.stat().st_mtime_ns == source.stat().st_mtime_ns
@@ -255,7 +277,8 @@ def test_copy_failure(workflow_context, monkeypatch, existing):
     monkeypatch.setattr(shutil, 'copy2', interrupted)
     with pytest.raises(OSError, match='copy failed'):
         sim.copy_file(source, directory)
-    assert (target.read_bytes() if target.exists() else None) == (old if existing else None)
+    assert (target.read_bytes() if target.exists() else None) == (old if existing else None), \
+        'A copy failure must not expose partial input to the next run'
     assert not list(directory.glob('.nexus-copy-*'))
 #end def test_copy_failure
 
@@ -291,7 +314,7 @@ def test_same_file(workflow_context, alias):
 
 @pytest.mark.parametrize('existing', [False, True])
 def test_destination_symlink(workflow_context, monkeypatch, existing):
-    # Publish to the referent without replacing the link.
+    """Publish to the referent without replacing the link."""
     sim, source, directory = prepare_copy(workflow_context)
     referent_directory = workflow_context.root/'referent'
     referent_directory.mkdir()
@@ -310,7 +333,8 @@ def test_destination_symlink(workflow_context, monkeypatch, existing):
         return original_copy(src, dst)
     monkeypatch.setattr(shutil, 'copy2', observed_copy)
     sim.copy_file(source, directory)
-    assert target.is_symlink() and target.readlink() == link
+    assert target.is_symlink() and target.readlink() == link, \
+        'Updating a linked input must preserve the link for future transfers'
     assert referent.read_bytes() == target.read_bytes() == payload
     assert not list(referent_directory.glob('.nexus-copy-*'))
 #end def test_destination_symlink
@@ -327,7 +351,7 @@ def test_source_symlink(workflow_context):
 
 
 def test_local_file_override(workflow_context):
-    # Prefer a local edit over the original source of a staged file.
+    """Prefer a local edit over the original source of a staged file."""
     from ..nexus_base import nexus_config
     sim, source, _ = prepare_copy(workflow_context, 'local_override')
     sim.files.add(source.name)
@@ -336,7 +360,8 @@ def test_local_file_override(workflow_context):
     local = Path(sim.locdir)/source.name
     local.write_bytes(b'intentional local pseudopotential')
     sim.send_files()
-    assert local.read_bytes() == b'intentional local pseudopotential'
+    assert local.read_bytes() == b'intentional local pseudopotential', \
+        'Staging must not overwrite a local pseudopotential with the default copy'
     assert sim.sent_files and not sim.submitted
 #end def test_local_file_override
 
@@ -362,7 +387,7 @@ sim.copy_file(source,directory)
 
 
 def test_interrupted_copy(workflow_context):
-    # A partial copy left in the run directory can become the source on retry.
+    """A partially staged file can be mistaken for a local override on resume."""
     sim, source, directory = prepare_copy(workflow_context)
     payload = source.read_bytes()
     target = directory/source.name
@@ -378,8 +403,10 @@ def test_interrupted_copy(workflow_context):
                             timeout        = 60
                             )
     assert killed.returncode == -signal.SIGKILL, killed.stdout + killed.stderr
-    assert target.read_bytes() == old
+    assert target.read_bytes() == old, \
+        'An interrupted transfer must leave the previous complete input available'
     assert source.read_bytes() == payload
     sim.copy_file(source, directory)
-    assert target.read_bytes() == payload == source.read_bytes()
+    assert target.read_bytes() == payload == source.read_bytes(), \
+        'A retry must copy the full source rather than reuse the partial transfer'
 #end def test_interrupted_copy

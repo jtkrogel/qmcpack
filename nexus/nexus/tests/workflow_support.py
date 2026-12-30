@@ -133,7 +133,7 @@ def start_driver(root, manifest, phase):
 #end def start_driver
 
 
-def wait_for(predicate, timeout=10):
+def wait_for(predicate, description, timeout=10):
     """Wait until a boolean predicate succeeds."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -144,7 +144,7 @@ def wait_for(predicate, timeout=10):
         if value:
             return value
         time.sleep(0.01)
-    raise TimeoutError('Expected driver/application state was not reached')
+    raise TimeoutError(f'Timed out after {timeout}s waiting for {description}')
 #end def wait_for
 
 
@@ -211,17 +211,21 @@ def run_script(root, manifest, phase):
         return execute(command, *args, **kwargs)
     cwd = Path.cwd()
     root = Path(root).resolve(); root.mkdir(parents=True, exist_ok=True)
+    log_path = root/(phase+'.log')
     try:
         os.chdir(root)
         Simulation.clear_all_sims(); Job.job_count = 0
         nexus_config.restore_defaults()
         for name in ('workflow_generic_slurm', 'workflow_script_ws2'):
             Machine.machines.pop(name, None)
-        with (root/(phase+'.log')).open('w') as log, redirect_stdout(log), redirect_stderr(log), \
+        with log_path.open('w') as log, redirect_stdout(log), redirect_stderr(log), \
              patch('gc.collect', lambda: 0), \
              patch.object(machines_module, 'execute', query):
             run(root, manifest)
         return json.loads((root/'layout.json').read_text())
+    except (Exception, SystemExit) as error:
+        error.add_note(f'Workflow phase {phase!r} failed. See {log_path}')
+        raise
     finally:
         for machine in list(Machine.machines.values()):
             if machine is machines.get(machine.name):
@@ -251,6 +255,21 @@ def make_sim(context, label, seed, dependencies=(), fail=False):
 #end def make_sim
 
 
+def unfinished_work(simulations):
+    names = {sim.simid: sim.identifier for sim in simulations}
+    pending = []
+    for sim in simulations:
+        if not sim.completed():
+            waiting = [names.get(i, i) for i in sorted(sim.wait_ids)]
+            pending.append(f'{sim.identifier} waiting for {waiting}, '
+                           f'setup={sim.setup}, sent_files={sim.sent_files}, '
+                           f'submitted={sim.submitted}, process_id={sim.process_id}, '
+                           f'finished={sim.finished}, failed={sim.failed}, '
+                           f'got_output={sim.got_output}, analyzed={sim.analyzed}')
+    return '\n'.join(pending) or 'All simulations report completion'
+#end def unfinished_work
+
+
 def run_project(context, simulations, on_progress=None):
     manager = ProjectManager()
     manager.add_simulations(simulations)
@@ -259,8 +278,7 @@ def run_project(context, simulations, on_progress=None):
 
     def bounded_progress():
         if time.monotonic() > deadline:
-            pending = {sim.identifier: sorted(sim.wait_ids) for sim in simulations if not sim.completed()}
-            raise AssertionError('Workflow exceeded its deadline; pending=' + repr(pending))
+            raise TimeoutError(f'Workflow timed out\n{unfinished_work(simulations)}')
         original()
         if on_progress is not None:
             on_progress()
@@ -316,8 +334,10 @@ def wait_for_distinct_execution_time(image):
                     stamp = line.split('=', 1)[1].replace('Z', '+00:00')
                     starts.append(datetime.fromisoformat(stamp).timestamp())
                     break
-        assert len(starts) == len(records)
-        wait_for(lambda: time.time() >= max(starts) + 1, timeout=5)
+        assert len(starts) == len(records), \
+            'Each launch needs a start time to distinguish a manual retry'
+        wait_for(lambda: time.time() >= max(starts) + 1,
+                 'a distinct timestamp for the manual retry', timeout=5)
 #end def wait_for_distinct_execution_time
 
 
@@ -330,7 +350,8 @@ def set_flags(image, command, *flags):
         try:
             runpy.run_path(str(tool), run_name='__main__')
         except SystemExit as error:
-            assert error.code in (None, 0)
+            assert error.code in (None, 0), \
+                f'nxs-sim failed to apply {command} {flags} to {image} before resume'
 #end def set_flags
 
 
@@ -356,20 +377,37 @@ def exercise_graph(context, graph, mixed_control=False, root_gate=None, on_progr
             simulations[label].input.gate = str(root_gate)
 
     manager = run_project(context, list(simulations.values()), on_progress=on_progress)
-    assert len(manager.progressing_cascades) == 0
+    assert len(manager.progressing_cascades) == 0, \
+        'The manager returned with active workflow branches'
     for label, sim in simulations.items():
-        assert sim.completed(), label
+        assert sim.completed(), unfinished_work(simulations.values())
         result = json.loads(sim.result_path().read_text())
         written_input = json.loads((Path(sim.locdir)/sim.infile).read_text())
-        assert result['value'] == expected[label]
-        expected_scalars = {parent: expected[parent] for parent in graph[label] if 'value' in edge_types[parent, label]}
-        assert result['scalar_inputs'] == written_input['scalar_inputs'] == expected_scalars
-        expected_artifacts = {parent: str(simulations[parent].result_path()) for parent in graph[label] if 'artifact' in edge_types[parent, label]}
-        assert written_input['artifact_inputs'] == expected_artifacts
-        assert {parent: item['value'] for parent, item in result['artifact_inputs'].items()} == {parent: expected[parent] for parent in expected_artifacts}
-        assert {parent: item['path'] for parent, item in result['artifact_inputs'].items()} == expected_artifacts
-    assert read_starts(context) == Counter({label: 1 for label in graph})
+        # Identify the broken dependency before checking the combined result.
+        expected_scalars = {p: expected[p] for p in graph[label]
+                            if 'value' in edge_types[p, label]}
+        expected_artifacts = {p: str(simulations[p].result_path()) for p in graph[label]
+                              if 'artifact' in edge_types[p, label]}
+        assert written_input['scalar_inputs'] == expected_scalars, \
+            f'{label} needs scalar results from {list(expected_scalars)} before launch'
+        assert result['scalar_inputs'] == written_input['scalar_inputs'], \
+            f'{label} ran with different scalar inputs than Nexus wrote'
+        assert written_input['artifact_inputs'] == expected_artifacts, \
+            f'{label} needs files from {list(expected_artifacts)} before launch'
+        artifacts = result['artifact_inputs']
+        paths = {p: item['path'] for p, item in artifacts.items()}
+        values = {p: item['value'] for p, item in artifacts.items()}
+        assert paths == expected_artifacts, \
+            f'{label} read different result files than Nexus supplied'
+        assert values == {p: expected[p] for p in expected_artifacts}, \
+            f'{label} read incorrect upstream values from its input files'
+        assert result['value'] == expected[label], \
+            f'Incorrect result for {label} with upstream inputs from {graph[label]}'
+    expected_starts = Counter({label: 1 for label in graph})
+    assert read_starts(context) == expected_starts, \
+        'Each calculation must run once even when several branches depend on it'
     run_project(context, list(simulations.values()))
-    assert read_starts(context) == Counter({label: 1 for label in graph})
+    assert read_starts(context) == expected_starts, \
+        'Reopening a completed graph must not repeat any calculations'
     return simulations, expected
 #end def exercise_graph

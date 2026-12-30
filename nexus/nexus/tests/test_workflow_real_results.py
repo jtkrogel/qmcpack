@@ -56,6 +56,7 @@ def pwscf(label, **kwargs):
 
 @isolate_nexus_core
 def test_vasp_structure(tmp_path):
+    """Pass the relaxed VASP structure independently to two PWscf consumers."""
     configure(tmp_path)
     create_pseudo_files(tmp_path, ['C.POTCAR', 'C.BFD.upf'], [c_potcar_text, ''])
     producer_directory = tmp_path/'relax'
@@ -80,12 +81,14 @@ def test_vasp_structure(tmp_path):
         assert written.system.nat == 16
         assert np.isfinite(structure.pos[:2]).all()
         assert value_eq(structure.pos[0], expected_first_position, atol=1e-7, rtol=1e-7)
-        assert value_eq(structure.pos[1], expected_second_position, atol=1e-7, rtol=1e-7)
+        assert value_eq(structure.pos[1], expected_second_position, atol=1e-7, rtol=1e-7), \
+            f'Preserve the relaxed geometry and units in {consumer.identifier}'
     first.system.structure.pos[0] += 0.25
     original = producer.get_result('structure', second).structure
     for structure in (second.system.structure, original):
         assert np.isfinite(structure.pos[0]).all()
-        assert value_eq(structure.pos[0], expected_first_position, atol=1e-8)
+        assert value_eq(structure.pos[0], expected_first_position, atol=1e-8), \
+            'Editing one consumer must not change the producer or another consumer'
 #end def test_vasp_structure
 
 
@@ -110,14 +113,16 @@ def charge_density_case(tmp_path, hdf5_density):
         consumer.got_dependencies = False
         consumer.get_dependencies()
         target = Path(consumer.locdir)/consumer.input.control.outdir/'pwscf.save'/name
-        assert target.is_symlink()
+        assert target.is_symlink(), \
+            f'{label} must link the SCF density even after repeated dependency processing'
         assert target.resolve() == (saved/name).resolve()
         if hdf5_density:
             with h5py.File(target, 'r') as received:
                 np.testing.assert_array_equal(received['test_density'][...], [2.0, 7.0])
         else:
             assert target.read_text() == 'controlled density 2 7\n'
-            assert target.with_name('spin-polarization.dat').read_text() == 'controlled spin 1 0\n'
+            assert target.with_name('spin-polarization.dat').read_text() == 'controlled spin 1 0\n', \
+                'A binary density transfer must include its spin polarization'
 #end def charge_density_case
 
 
@@ -135,8 +140,9 @@ def test_hdf5_density(tmp_path):
 
 @isolate_nexus_core
 def test_orbital_fanout(tmp_path):
-    # A correct in-memory dependency is insufficient if the written
-    # input still points to stale orbitals.
+    """A correct in-memory dependency is insufficient if the written input still points
+    to stale orbitals.
+    """
     configure(tmp_path)
     producer = get_pw2qmcpack_sim(identifier='converter', path='converter')
     artifact = Path(producer.locdir)/'pwscf_output'/'pwscf.pwscf.h5'
@@ -156,7 +162,8 @@ def test_orbital_fanout(tmp_path):
         relative = builder.attrib['href']
         assert relative != 'MISSING.h5'
         referenced = (destination.parent/relative).resolve()
-        assert referenced == artifact.resolve()
+        assert referenced == artifact.resolve(), \
+            f"{label} must reference the converter's orbital file from its own directory"
         with h5py.File(referenced, 'r') as received:
             np.testing.assert_array_equal(received['workflow_test_provenance'][...], [17, 23])
 #end def test_orbital_fanout
@@ -164,8 +171,9 @@ def test_orbital_fanout(tmp_path):
 
 @isolate_nexus_core
 def test_incomplete_output(tmp_path):
-    # A crashed calculation can create all expected files without
-    # ever writing a completion marker.
+    """A crashed calculation can create all expected files without ever writing a
+    completion marker.
+    """
     from datetime import datetime, timedelta
     configure(tmp_path)
     create_pseudo_files(tmp_path, ['C.BFD.upf'])
@@ -181,13 +189,14 @@ def test_incomplete_output(tmp_path):
     # A second ordinary poll must enforce the already-expired grace budget.
     sim.check_status()
     assert sim.failed and sim.finished, 'Departed application remains unfinished beyond its grace budget'
-    assert not sim.got_output and not sim.analyzed
+    assert not sim.got_output and not sim.analyzed, \
+        'Incomplete output must not advance to analysis after the timeout'
 #end def test_incomplete_output
 
 
 @isolate_nexus_core
 def test_late_output(tmp_path):
-    # Allow output to arrive after queue departure within the grace period.
+    """Allow output to arrive after queue departure within the grace period."""
     from datetime import datetime
     configure(tmp_path)
     create_pseudo_files(tmp_path, ['C.BFD.upf'])
@@ -199,16 +208,18 @@ def test_late_output(tmp_path):
     sim.job.finished            = True
     sim.timestamps.exited_queue = datetime.now().astimezone().isoformat()
     sim.check_status()
-    assert not sim.finished and not sim.failed
+    assert not sim.finished and not sim.failed, \
+        'Give delayed files time to arrive before reporting a failed calculation'
     output.write_text('Application began initialization\nJOB DONE.\n')
     sim.check_status()
-    assert sim.finished and not sim.failed
+    assert sim.finished and not sim.failed, \
+        'Complete output arriving during the grace period should allow continuation'
 #end def test_late_output
 
 
 @isolate_nexus_core
 def test_jastrow_transfer(tmp_path):
-    # Write the Jastrow chosen by the analyzer into each consumer input.
+    """Write the Jastrow chosen by the analyzer into each consumer input."""
     from ..qmcpack import Qmcpack, generate_qmcpack
     from ..qmcpack_analyzer import QmcpackAnalysisRequest
     from ..qmcpack_input import QmcpackInput
@@ -255,10 +266,12 @@ def test_jastrow_transfer(tmp_path):
         consumer.input.write(destination)
         actual = {item.attrib['id']: np.fromstring(item.text, sep=' ')
                 for item in ElementTree.parse(destination).findall('.//jastrow//coefficients')}
-        assert actual.keys() == expected.keys()
+        assert actual.keys() == expected.keys(), \
+            f'{label} must receive every Jastrow component from the selected optimum'
         for key in expected:
             assert np.isfinite(actual[key]).all()
-            assert value_eq(actual[key], expected[key], rtol=1e-8, atol=1e-10)
+            assert value_eq(actual[key], expected[key], rtol=1e-8, atol=1e-10), \
+                f'{label} must use optimized coefficients for {key} in the written input'
 #end def test_jastrow_transfer
 
 
@@ -290,7 +303,7 @@ def test_binary_path_spaces(tmp_path):
 
 @pytest.mark.parametrize('existing', ['file', 'different_link'])
 def test_density_conflict(tmp_path, existing):
-    # A file or unrelated link at the destination must survive a failed transfer.
+    """A file or unrelated link at the destination must survive a failed transfer."""
     @isolate_nexus_core
     def check(tmp_path):
         configure(tmp_path)
@@ -314,7 +327,8 @@ def test_density_conflict(tmp_path, existing):
         with pytest.raises(FileExistsError):
             consumer.get_dependencies()
         assert Path.cwd() == directory
-        assert target.read_bytes() == b'existing user density'
+        assert target.read_bytes() == b'existing user density', \
+            'A density dependency must not overwrite existing user data'
         assert target.is_symlink() == (existing == 'different_link')
     check(tmp_path)
 #end def test_density_conflict
