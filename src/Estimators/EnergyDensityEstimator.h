@@ -27,7 +27,7 @@ class EnergyDensityAccess;
 }
 
 /** CPU energy density on a single Cartesian histogram. Each dynamic species
- *  has a contiguous set of W/T/V voxels and an outside bin. Fixed-site
+ *  has contiguous weight, kinetic and potential arrays, each with an outside bin. Fixed-site
  *  potential energies retain one element per particle.
  */
 class NEEnergyDensityEstimator : public OperatorEstBase
@@ -78,14 +78,16 @@ private:
                 FullPrecReal weight,
                 std::size_t walker,
                 const RectilinearGrid::Bounds& bounds);
-  /// Each dynamic species has W, T, V per voxel and one outside triple. Individual fixed energies follow.
+  /// Fixed-site potential energies follow the dynamic species arrays.
   std::size_t ionOffset() const { return dynamic_.groups() * species_stride_; }
 
-  static constexpr int fields_per_voxel = 3;
+  static constexpr std::array<const char*, 3> field_names{"weight", "kinetic", "potential"};
+  static constexpr std::array<const char*, 3> term_fields{"dynamic_kinetic", "dynamic_potential", "fixed_potential"};
   EnergyDensityInput input_;
   const ParticleSet& dynamic_;
   const ParticleSet* fixed_;
   RectilinearGrid geometry_;
+  const std::size_t field_stride_; // Number of voxels plus the outside bin.
   const std::size_t species_stride_;
   const std::size_t ion_count_;
   std::size_t sample_cursor_  = 0;

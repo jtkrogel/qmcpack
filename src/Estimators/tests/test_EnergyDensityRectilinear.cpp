@@ -37,13 +37,12 @@ public:
   static auto grid(const NEEnergyDensityEstimator& estimator, int group)
   {
     const auto voxels = estimator.geometry_.parameters().npoints;
-    Matrix<NEEnergyDensityEstimator::FullPrecReal> snapshot(voxels, 3);
-    std::copy_n(estimator.get_data().data() + group * estimator.species_stride_, snapshot.size(), snapshot.data());
+    Matrix<NEEnergyDensityEstimator::FullPrecReal> snapshot(voxels + 1, 3);
+    const auto* values = estimator.get_data().data() + group * estimator.species_stride_;
+    for (int field = 0; field < 3; ++field)
+      for (int voxel = 0; voxel <= voxels; ++voxel)
+        snapshot(voxel, field) = values[field * (voxels + 1) + voxel];
     return snapshot;
-  }
-  static const auto* outside(const NEEnergyDensityEstimator& estimator, int group = 0)
-  {
-    return estimator.get_data().data() + (group + 1) * estimator.species_stride_ - 3;
   }
   static const auto* ions(const NEEnergyDensityEstimator& estimator)
   {
@@ -116,16 +115,18 @@ TEST_CASE("EnergyDensity conserves weighted dynamic fields and fixed-site energi
     const auto grid = Access::grid(estimator, 0);
     CHECK(grid(0, 0) == Approx(.25));
     CHECK(grid(1, 0) == Approx(1));
-    CHECK(grid(0, 1) + grid(1, 1) + Access::outside(estimator)[1] == Approx(3));
-    CHECK(grid(0, 2) + grid(1, 2) + Access::outside(estimator)[2] == Approx(7));
-    CHECK(Access::outside(estimator)[0] == Approx(.75));
+    CHECK(grid(0, 1) + grid(1, 1) + grid(2, 1) == Approx(3));
+    CHECK(grid(0, 2) + grid(1, 2) + grid(2, 2) == Approx(7));
+    CHECK(grid(2, 0) == Approx(.75));
     CHECK(Access::ions(estimator)[0] == Approx(6));
     estimator.write(file);
     CHECK(file.group_path_as_string() == "parent");
   }
   testing::checkCustomOutputAppend(estimator, file,
-                                   {"ed/species/0/value", "ed/outside/species/0/value", "ed/fixed_species/0/value",
-                                    "ed/variables/nsamples"});
+                                   {"ed/species/0/weight/value", "ed/species/0/kinetic/value",
+                                    "ed/species/0/potential/value", "ed/outside/species/0/weight/value",
+                                    "ed/outside/species/0/kinetic/value", "ed/outside/species/0/potential/value",
+                                    "ed/fixed_species/0/potential/value", "ed/variables/nsamples"});
   std::vector<int> grid_indices;
   REQUIRE(file.readEntry(grid_indices, "ed/output_metadata/fixed_species/0/grid_indices"));
   CHECK(grid_indices == std::vector<int>{1});
@@ -300,7 +301,7 @@ TEST_CASE("EnergyDensity records fixed-site grid indices across periodic and ope
     FakeRandom<double> rng;
     Access::ionPotential(estimator, 0, {5});
     estimator.accumulate({walker}, {particles}, {}, {}, rng);
-    CHECK(Access::outside(estimator)[0] == (periodic_x ? 0 : 1));
+    CHECK(Access::grid(estimator, 0)(2, 0) == (periodic_x ? 0 : 1));
     CHECK(Access::ions(estimator)[0] == 5);
     hdf_archive file;
     REQUIRE(file.create(periodic_x ? "energy_periodic.h5" : "energy_mixed.h5"));

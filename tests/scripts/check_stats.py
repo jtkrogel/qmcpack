@@ -2437,13 +2437,17 @@ def versioned_observable(qstat, options, stat):
     if quantity == "sh_coeff":
         return obj(coeff=array(qstat.value))
     if quantity == "energydensity":
-        voxels = array([channel.value for channel in qstat.species.values()]).sum(axis=0)
-        outside = array([channel.value for channel in qstat.outside.species.values()]).sum(axis=0)
-        combined = voxels.sum(axis=1) + outside
+        def sum_species(species):
+            return np.stack([array([channel[field].value for channel in species.values()]).sum(axis=0)
+                             for field in ("weight", "kinetic", "potential")], axis=-1)
+
+        voxels = sum_species(qstat.species)
+        outside = sum_species(qstat.outside.species)
+        combined = voxels.sum(axis=1) + outside[:, 0, :]
         population = sum(metadata_scalar(channel.population) for channel in metadata.species.values())
         if "fixed_species" in qstat:
             for channel in qstat.fixed_species.values():
-                combined[:, 2] += array(channel.value).sum(axis=1)
+                combined[:, 2] += array(channel.potential.value).sum(axis=1)
         options.energy_conservation = combined, population
         if options.conservation:
             return obj(W=combined[:, 0, None], T=combined[:, 1, None], V=combined[:, 2, None])
@@ -2458,7 +2462,7 @@ def versioned_observable(qstat, options, stat):
                 for site, index in enumerate(indices):
                     if index >= 0:
                         voxels[:, index, 0] += 1
-                        voxels[:, index, 2] += channel.value[:, site]
+                        voxels[:, index, 2] += channel.potential.value[:, site]
         return obj(W=voxels[..., 0], T=voxels[..., 1], V=voxels[..., 2])
     exit_fail(f"unsupported versioned observable for {quantity}")
 

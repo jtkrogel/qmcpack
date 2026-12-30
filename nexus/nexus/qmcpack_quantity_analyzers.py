@@ -495,25 +495,22 @@ class EnergyDensityAnalyzer(HDFAnalyzer):
         grid, _, _, _ = cartesian_density_geometry(self.metadata)
         self.info.grid = tuple(grid)
         lengths = set()
+
+        def load(path, field, size):
+            if field.value.ndim != 2 or field.value.shape[1] != size:
+                raise ValueError(f'Invalid EnergyDensity history at {path}')
+            lengths.add(len(field.value))
+            self.data[path] = field
+
         for key, _ in indexed_species(self.metadata.species):
-            inside = hdfg.species[key]
-            outside = hdfg.outside.species[key]
-            if inside.value.ndim != 3 or inside.value.shape[1:] != (np.prod(grid), 3):
-                raise ValueError('Invalid EnergyDensity voxel history')
-            if outside.value.shape != (len(inside.value), 3):
-                raise ValueError('Invalid EnergyDensity outside history')
-            lengths.add(len(inside.value))
-            self.data['species/' + key] = inside
-            self.data['outside/species/' + key] = outside
+            for field in ('weight', 'kinetic', 'potential'):
+                load(f'species/{key}/{field}', hdfg.species[key][field], np.prod(grid))
+                load(f'outside/species/{key}/{field}', hdfg.outside.species[key][field], 1)
         if 'fixed_species' in self.metadata:
             for key, _ in indexed_species(self.metadata.fixed_species):
                 population = int(np.asarray(self.metadata.fixed_species[key].population).item())
                 if population:
-                    sites = hdfg.fixed_species[key]
-                    if sites.value.ndim != 2 or sites.value.shape[1] != population:
-                        raise ValueError('Invalid EnergyDensity fixed-site history')
-                    lengths.add(len(sites.value))
-                    self.data['fixed_species/' + key] = sites
+                    load(f'fixed_species/{key}/potential', hdfg.fixed_species[key].potential, population)
         if len(lengths) != 1:
             raise ValueError('Inconsistent EnergyDensity history lengths')
     #end def _load_rectilinear
@@ -532,27 +529,30 @@ class EnergyDensityAnalyzer(HDFAnalyzer):
                 error = np.asarray(error).reshape(shape)
             return obj(mean=mean, variance=variance, error=error, kappa=kappa)
 
-        def fields(values, shape=None):
-            return obj(W=summarize(values[..., 0], shape), T=summarize(values[..., 1], shape),
-                       V=summarize(values[..., 2], shape), E=summarize(values[..., 1] + values[..., 2], shape))
+        def fields(weight, kinetic, potential, shape=None):
+            return obj(W=summarize(weight, shape), T=summarize(kinetic, shape),
+                       V=summarize(potential, shape), E=summarize(kinetic + potential, shape))
 
         self.species = obj()
         total_energy = None
         for key, name in indexed_species(self.metadata.species):
-            inside = self.data['species/' + key].value
-            outside = self.data['outside/species/' + key].value
-            channel = fields(inside, self.info.grid)
+            paths = [f'species/{key}/{field}' for field in ('weight', 'kinetic', 'potential')]
+            inside = [self.data[path].value for path in paths]
+            outside = [self.data['outside/' + path].value[:, 0] for path in paths]
+            integral = [values.sum(axis=1) for values in inside]
+            combined = [a + b for a, b in zip(integral, outside)]
+            channel = fields(*inside, shape=self.info.grid)
             channel.name = name
-            channel.integral = fields(inside.sum(axis=1))
-            channel.outside = fields(outside)
-            channel.including_outside = fields(inside.sum(axis=1) + outside)
-            energy = inside[..., 1:].sum(axis=(1, 2)) + outside[..., 1:].sum(axis=1)
+            channel.integral = fields(*integral)
+            channel.outside = fields(*outside)
+            channel.including_outside = fields(*combined)
+            energy = combined[1] + combined[2]
             total_energy = energy if total_energy is None else total_energy + energy
             self.species[key] = channel
         self.fixed_species = obj()
         if 'fixed_species' in self.metadata:
             for key, name in indexed_species(self.metadata.fixed_species):
-                path = 'fixed_species/' + key
+                path = f'fixed_species/{key}/potential'
                 if path in self.data:
                     values = self.data[path].value
                     integrated = values.sum(axis=1)

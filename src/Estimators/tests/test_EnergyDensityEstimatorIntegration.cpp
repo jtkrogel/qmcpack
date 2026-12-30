@@ -90,8 +90,7 @@ TEST_CASE("EnergyDensityEstimatorIntegration::multirank_reduction", "[estimators
   auto operator_ests                  = emnta.getOperatorEstimators();
   NEEnergyDensityEstimator& e_den_est = dynamic_cast<NEEnergyDensityEstimator&>(operator_ests[0].get());
 
-  const int ions = eden_test.getGoldElements().pset_ions.getTotalNum();
-  const double summed_grid = testing::sumEnergyDensity(e_den_est, ions);
+  const double summed_grid = testing::sumEnergyDensity(e_den_est, gold_elem);
 
   auto block_weight = emc.get_block_weight();
   auto accept       = num_walkers * pset_list[0].getTotalNum();
@@ -173,8 +172,7 @@ TEST_CASE("EnergyDensityEstimatorIntegration::operator_reporting", "[estimators]
 
   NEEnergyDensityEstimator& e_den_est = dynamic_cast<NEEnergyDensityEstimator&>(operator_ests[0].get());
 
-  const int ions = eden_test.getGoldElements().pset_ions.getTotalNum();
-  const double summed_grid = testing::sumEnergyDensity(e_den_est, ions);
+  const double summed_grid = testing::sumEnergyDensity(e_den_est, gold_elem);
   // We can't just do this because you do not reduce values down to the head rank per particle logger
   // auto& pph_logger = dynamic_cast<PerParticleHamiltonianLogger&>(operator_ests[1].get());
   // so we just get this ranks;
@@ -229,8 +227,8 @@ TEST_CASE("EnergyDensityEstimatorIntegration::normalization", "[estimators]")
   emc.accumulate(walker_list, pset_list, twf_list, ham_list, rng);
 
   NEEnergyDensityEstimator& e_den_est = dynamic_cast<NEEnergyDensityEstimator&>(crowd_operator_ests[0][0].get());
-  const int ions = eden_emn_integration_test.getGoldElements().pset_ions.getTotalNum();
-  double summed_grid = testing::sumEnergyDensity(e_den_est, ions);
+  const auto& particles = eden_emn_integration_test.getGoldElements();
+  double summed_grid = testing::sumEnergyDensity(e_den_est, particles);
 
   CHECK(summed_grid == Approx(expected_sum));
   auto debug_sum = testing::cannedSum();
@@ -257,7 +255,7 @@ TEST_CASE("EnergyDensityEstimatorIntegration::normalization", "[estimators]")
     app_log() << "expected sum2: " << expected_sum2 << '\n';
     emc.accumulate(walker_list, pset_list, twf_list, ham_list, rng);
 
-    summed_grid = testing::sumEnergyDensity(e_den_est, ions);
+    summed_grid = testing::sumEnergyDensity(e_den_est, particles);
 
     CHECK(summed_grid == Approx(expected_sum + expected_sum2));
   }
@@ -275,7 +273,7 @@ TEST_CASE("EnergyDensityEstimatorIntegration::normalization", "[estimators]")
 
   auto operator_ests                               = emnta.getOperatorEstimators();
   NEEnergyDensityEstimator& app_e_den_est          = dynamic_cast<NEEnergyDensityEstimator&>(operator_ests[0].get());
-  summed_grid = testing::sumEnergyDensity(app_e_den_est, ions);
+  summed_grid = testing::sumEnergyDensity(app_e_den_est, particles);
 
   app_log() << "summed grid: " << summed_grid << '\n';
   CHECK(summed_grid == Approx(expected_sum + expected_sum2));
@@ -286,7 +284,7 @@ TEST_CASE("EnergyDensityEstimatorIntegration::normalization", "[estimators]")
 
   if (comm.rank() == 0)
   {
-    summed_grid = testing::sumEnergyDensity(app_e_den_est, ions);
+    summed_grid = testing::sumEnergyDensity(app_e_den_est, particles);
     app_log() << "summed grid: " << summed_grid << '\n';
 
     // This is by 8 because expected_sum + expected_sum2 are only the local grids

@@ -142,7 +142,7 @@ TEST_CASE("NEEnergyDensityEstimator::AccumulateIntegration", "[estimators]")
   rng.init(101);
 
   e_den_est.accumulate(eden_test.getWalkerList(), pset_list, twf_list, ham_list, rng);
-  const double summed_grid = testing::sumEnergyDensity(e_den_est, eden_test.getGoldElements().pset_ions.getTotalNum());
+  const double summed_grid = testing::sumEnergyDensity(e_den_est, eden_test.getGoldElements());
 
   using namespace std::string_literals;
   auto expected_sum = pph_logger.sumOverSome({"local_potential"s, "kinetic_energy"s, "ion_potential"s});
@@ -210,7 +210,7 @@ TEST_CASE("NEEnergyDensityEstimator::Collect", "[estimators]")
   rng.init(101);
 
   e_den_est.accumulate(eden_test.getWalkerList(), pset_list, twf_list, ham_list, rng);
-  const double summed_grid = testing::sumEnergyDensity(e_den_est, eden_test.getGoldElements().pset_ions.getTotalNum());
+  const double summed_grid = testing::sumEnergyDensity(e_den_est, eden_test.getGoldElements());
 
   using namespace std::string_literals;
   auto expected_sum = pph_logger.sumOverSome({"local_potential"s, "kinetic_energy"s, "ion_potential"s});

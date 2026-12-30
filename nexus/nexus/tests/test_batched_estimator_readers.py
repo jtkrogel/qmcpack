@@ -128,6 +128,11 @@ def energy_metadata(grid, **species):
                  species=group(**species))
 
 
+def energy_fields(blocks):
+    return group(**{name: group(value=blocks[..., i].copy())
+                    for i, name in enumerate(('weight', 'kinetic', 'potential'))})
+
+
 def test_direct_energy_density_uses_plain_grid_fields_and_covariant_integrals(monkeypatch):
     blocks = np.array([[[1.,2.,3.],[1.,4.,5.]],
                        [[1.,3.,4.],[1.,5.,6.]],
@@ -135,9 +140,9 @@ def test_direct_energy_density_uses_plain_grid_fields_and_covariant_integrals(mo
     metadata = energy_metadata([2,1,1], **{'0': group(name='u', population=np.array(2))})
     metadata.fixed_species = group(**{'0': group(name='C', population=np.array(1))})
     payload = group(output_metadata=metadata,
-                    species=group(**{'0': group(value=blocks.copy())}),
-                    outside=group(species=group(**{'0': group(value=np.zeros((3,3)))})),
-                    fixed_species=group(**{'0': group(value=np.full((3,1), 10.))}))
+                    species=group(**{'0': energy_fields(blocks)}),
+                    outside=group(species=group(**{'0': energy_fields(np.zeros((3,1,3)))})),
+                    fixed_species=group(**{'0': group(potential=group(value=np.full((3,1), 10.)))}))
     source = obj(energy=payload)
     analyzer = EnergyDensityAnalyzer('energy')
     monkeypatch.setattr(QAanalyzer, 'method_info', obj(nblocks_exclude=1))
@@ -153,7 +158,7 @@ def test_direct_energy_density_uses_plain_grid_fields_and_covariant_integrals(mo
     assert analyzer.integral.mean == 30.
     assert analyzer.metadata.reference_voxel_volume == 0.5
     analyzer.data.normalize(2)
-    np.testing.assert_allclose(analyzer.data['species/0'].value,blocks/2)
+    np.testing.assert_allclose(analyzer.data['species/0/kinetic'].value, blocks[..., 1]/2)
 
 
 def test_separate_density_matrix_sizes_and_metadata():
@@ -219,8 +224,8 @@ def test_direct_energy_species_fields_remain_labeled_and_exclude_ions(monkeypatc
     u = np.array([[[2.,5.,12.]], [[2.,7.,16.]], [[2.,9.,20.]]])
     d = np.array([[[1.,0.,1.]], [[1.,0.,2.]], [[1.,0.,3.]]])
     metadata = energy_metadata([1,1,1], **{'0': group(name='u'), '1': group(name='d')})
-    payload = group(output_metadata=metadata, species=group(**{'0': group(value=u), '1': group(value=d)}),
-                    outside=group(species=group(**{i: group(value=np.zeros((3,3))) for i in ('0','1')})))
+    payload = group(output_metadata=metadata, species=group(**{'0': energy_fields(u), '1': energy_fields(d)}),
+                    outside=group(species=group(**{i: energy_fields(np.zeros((3,1,3))) for i in ('0','1')})))
     analyzer = EnergyDensityAnalyzer('energy')
     monkeypatch.setattr(QAanalyzer, 'method_info', obj(nblocks_exclude=0))
     analyzer.load_data_local(obj(energy=payload))

@@ -24,14 +24,16 @@ class EstimatorManagerCrowd;
 
 namespace testing
 {
-/// Sum W/T/V records and the fixed-site energy tail, including the outside bin.
-inline double sumEnergyDensity(const NEEnergyDensityEstimator& estimator, int ions)
+/// Sum kinetic and potential arrays including outside bins, then the fixed-site energies.
+inline double sumEnergyDensity(const NEEnergyDensityEstimator& estimator, const MockGoldWalkerElements& particles)
 {
-  const auto& values = estimator.get_data();
-  const auto dynamic_size = values.size() - ions;
+  const auto& values      = estimator.get_data();
+  const auto dynamic_size = values.size() - particles.pset_ions.getTotalNum();
+  const auto stride       = dynamic_size / particles.pset_elec.groups();
   double energy = 0;
-  for (std::size_t offset = 0; offset < dynamic_size; offset += 3)
-    energy += values[offset + 1] + values[offset + 2];
+  for (std::size_t start = 0; start < dynamic_size; start += stride)
+    for (std::size_t i = stride / 3; i < stride; ++i)
+      energy += values[start + i];
   for (std::size_t offset = dynamic_size; offset < values.size(); ++offset)
     energy += values[offset];
   return energy;

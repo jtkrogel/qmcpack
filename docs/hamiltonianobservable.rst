@@ -1537,11 +1537,17 @@ Each estimator instance uses one grid. Its input places the geometry parameters
 directly under the estimator element. A ``spacegrid``, a ``measurement_grid``
 child, and the old ``ion_points`` setting are invalid for the batched estimator.
 
-For each dynamic species ``i``, ``species/i/value[block,voxel,3]`` and
-``outside/species/i/value[block,3]`` contain weighted means of ``W`` (particle
-count), ``T`` (kinetic energy), and ``V`` (potential energy). The denominator
-includes every measured walker. The energy fields are in ``Ha``. With a fixed
-set, ``fixed_species/i/value[block,particle]`` stores the potential energy of
+For each dynamic species ``i``, the three fields ``weight``, ``kinetic`` and
+``potential`` store the weighted mean particle count, kinetic energy and
+potential energy. Each field has two histories. The voxel integrals occupy
+``species/i/<field>/value[block,voxel]`` and contributions outside the grid
+occupy ``outside/species/i/<field>/value[block,1]``. The denominator includes
+every measured walker. Under ``output_metadata/<field>``, ``value_units`` gives
+the units of the stored integrals and ``density_units`` gives the units after
+division by the voxel volume.
+
+With a fixed set, ``fixed_species/i/potential/value[block,particle]``
+stores the potential energy in ``Ha`` of
 each fixed particle. ``output_metadata/fixed_species/i`` holds its positions,
 original particle indices, and grid indices, with ``-1`` for positions outside.
 

@@ -14,6 +14,7 @@
 
 #include "EnergyDensityEstimator.h"
 #include <limits>
+#include <string_view>
 
 namespace qmcplusplus
 {
@@ -33,7 +34,8 @@ NEEnergyDensityEstimator::NEEnergyDensityEstimator(const EnergyDensityInput& inp
       dynamic_(getParticleSet(pool, input.get_dynamic())),
       fixed_(input.get_static().empty() ? nullptr : &getParticleSet(pool, input.get_static())),
       geometry_(input.get_geometry(), dynamic_.getLattice()),
-      species_stride_(fields_per_voxel * (geometry_.parameters().npoints + 1)),
+      field_stride_(static_cast<std::size_t>(geometry_.parameters().npoints) + 1),
+      species_stride_(field_names.size() * field_stride_),
       ion_count_(fixed_ ? fixed_->getTotalNum() : 0)
 {
   if (locality != DataLocality::crowd)
@@ -63,7 +65,7 @@ NEEnergyDensityEstimator::NEEnergyDensityEstimator(const EnergyDensityInput& inp
     ion_report_names_.push_back(component.getClassName() == "NonLocalECPotential" ? component.getName() + "Ion"
                                                                                   : component.getName());
   }
-  term_presence_.resize(fields_per_voxel * term_names_.size());
+  term_presence_.resize(term_fields.size() * term_names_.size());
 }
 
 NEEnergyDensityEstimator::NEEnergyDensityEstimator(const NEEnergyDensityEstimator& other, DataLocality locality)
@@ -72,6 +74,7 @@ NEEnergyDensityEstimator::NEEnergyDensityEstimator(const NEEnergyDensityEstimato
       dynamic_(other.dynamic_),
       fixed_(other.fixed_),
       geometry_(other.geometry_),
+      field_stride_(other.field_stride_),
       species_stride_(other.species_stride_),
       ion_count_(other.ion_count_),
       term_names_(other.term_names_),
@@ -160,7 +163,7 @@ void NEEnergyDensityEstimator::recordActiveTerms(const CrowdEnergyValues<Real>& 
       const auto& rows = found->second;
       if (std::any_of(rows.begin(), rows.begin() + std::min(active, rows.size()),
                       [](const auto& row) { return row.size() != 0; }))
-        term_presence_[i * fields_per_voxel + field] = 1;
+        term_presence_[i * term_fields.size() + field] = 1;
     }
   }
 }
@@ -240,10 +243,12 @@ void NEEnergyDensityEstimator::evaluate(const ParticleSet& particles,
   for (int p = 0; p < particles.getTotalNum(); ++p)
   {
     const auto voxel = geometry_.index(RectilinearGrid::Position(particles.R[p]), bounds).value_or(outside);
-    auto* fields     = data_.data() + particles.GroupID[p] * species_stride_ + fields_per_voxel * voxel;
-    fields[0] += weight;
-    fields[1] += weight * reduced_kinetic_[walker][p];
-    fields[2] += weight * reduced_potential_[walker][p];
+    auto* weights   = data_.data() + particles.GroupID[p] * species_stride_;
+    auto* kinetic   = weights + field_stride_;
+    auto* potential = kinetic + field_stride_;
+    weights[voxel] += weight;
+    kinetic[voxel] += weight * reduced_kinetic_[walker][p];
+    potential[voxel] += weight * reduced_potential_[walker][p];
   }
   auto* ions = data_.data() + ionOffset();
   for (std::size_t i = 0; i < ion_count_; ++i)
@@ -318,16 +323,20 @@ void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
   for (int group = 0; group < dynamic_.groups(); ++group)
   {
     const auto species = hdf_path("species") / std::to_string(group);
-    h5desc_.emplace_back(hdf_path(my_name_) / species);
-    h5desc_.back().set_dimensions({voxels, fields_per_voxel}, group * species_stride_);
-    h5desc_.emplace_back(hdf_path(my_name_) / "outside" / species);
-    h5desc_.back().set_dimensions({fields_per_voxel}, (group + 1) * species_stride_ - fields_per_voxel);
+    for (std::size_t field = 0; field < field_names.size(); ++field)
+    {
+      const auto offset = group * species_stride_ + field * field_stride_;
+      h5desc_.emplace_back(hdf_path(my_name_) / species / field_names[field]);
+      h5desc_.back().set_dimensions({voxels}, offset);
+      h5desc_.emplace_back(hdf_path(my_name_) / "outside" / species / field_names[field]);
+      h5desc_.back().set_dimensions({1}, offset + voxels);
+    }
   }
   if (fixed_)
     for (int group = 0; group < fixed_->groups(); ++group)
       if (fixed_->groupsize(group) > 0)
       {
-        h5desc_.emplace_back(hdf_path(my_name_) / "fixed_species" / std::to_string(group));
+        h5desc_.emplace_back(hdf_path(my_name_) / "fixed_species" / std::to_string(group) / "potential");
         h5desc_.back().set_dimensions({fixed_->groupsize(group)}, ionOffset() + fixed_->first(group));
       }
   sample_cursor_ = 0;
@@ -351,9 +360,14 @@ void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
 void NEEnergyDensityEstimator::writeEnergyMetadata(hdf_archive& file, bool continuing)
 {
   geometry_.writeMetadata(file);
-  file.write(std::vector<std::string>{"W", "T", "V"}, "fields");
-  file.write(std::vector<std::string>{"1", "Ha", "Ha"}, "value_units");
-  file.write(std::vector<std::string>{"1/Bohr^3", "Ha/Bohr^3", "Ha/Bohr^3"}, "density_units");
+  for (const auto* field : field_names)
+  {
+    file.push(field, true);
+    const bool weight = std::string_view(field) == "weight";
+    file.write(std::string(weight ? "1" : "Ha"), "value_units");
+    file.write(std::string(weight ? "1/Bohr^3" : "Ha/Bohr^3"), "density_units");
+    file.pop();
+  }
   file.write(std::string("voxel_integral"), "normalization");
   file.write(std::string("hamiltonian_per_particle_listeners"), "allocation");
   file.write(static_cast<int>(term_names_.size()), "hamiltonian_term_count");
@@ -363,7 +377,7 @@ void NEEnergyDensityEstimator::writeEnergyMetadata(hdf_archive& file, bool conti
     file.push(hdf_path("hamiltonian_terms") / std::to_string(i), true);
     file.write(term_names_[i], "name");
     if (!continuing)
-      for (const auto* field : {"dynamic_kinetic", "dynamic_potential", "fixed_potential"})
+      for (const auto* field : term_fields)
         writeInputBoolean(file, field, false);
     file.pop();
   }
@@ -402,13 +416,11 @@ void NEEnergyDensityEstimator::write(hdf_archive& file)
   sample_cursor_ = file.append(count, "nsamples", sample_cursor_);
   file.pop();
 
-  static constexpr std::array<const char*, fields_per_voxel> fields{"dynamic_kinetic", "dynamic_potential",
-                                                                    "fixed_potential"};
   for (std::size_t i = 0; i < term_presence_.size(); ++i)
     if (term_presence_[i] && !written_terms_[i])
     {
-      file.push(hdf_path(my_name_) / "output_metadata" / "hamiltonian_terms" / std::to_string(i / fields_per_voxel));
-      writeInputBoolean(file, fields[i % fields_per_voxel], true);
+      file.push(hdf_path(my_name_) / "output_metadata" / "hamiltonian_terms" / std::to_string(i / term_fields.size()));
+      writeInputBoolean(file, term_fields[i % term_fields.size()], true);
       file.pop();
       written_terms_[i] = true;
     }
