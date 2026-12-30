@@ -11,6 +11,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "Utilities/for_testing/Catch2Approx.h"
 
+#include <array>
 #include <cstdio>
 #include <string>
 #include <limits>
@@ -1101,3 +1102,207 @@ TEST_CASE("MultiSlaterDet high-excitation pbyp, buffer, and mw_evaluateRatios", 
   SECTION("adjoint") { test_high_excitation_msd("adjoint"); }
 }
 } // namespace qmcplusplus
+
+#ifdef QMC_COMPLEX
+namespace qmcplusplus
+{
+namespace
+{
+ParticleSet& makeSpinorElectrons(ParticleSetPool& pool, int count)
+{
+  auto ions = std::make_unique<ParticleSet>(pool.getSimulationCell());
+  ions->setName("ion");
+  ions->create({1});
+  ions->getSpeciesSet().addSpecies("H");
+  ions->R[0] = {0, 0, 0};
+  ions->update();
+  pool.addParticleSet(std::move(ions));
+  auto owner      = std::make_unique<ParticleSet>(pool.getSimulationCell());
+  auto& particles = *owner;
+  particles.setName("e");
+  particles.create({count});
+  particles.setSpinor(true);
+  auto& species = particles.getSpeciesSet();
+  species.addSpecies("u");
+  species(species.addAttribute("mass"), 0)   = 1;
+  species(species.addAttribute("charge"), 0) = -1;
+  particles.resetGroups();
+  pool.addParticleSet(std::move(owner));
+  return particles;
+}
+} // namespace
+
+TEST_CASE("Spinor CI derivatives remain finite at a zero reference-gradient pivot",
+          "[wavefunction][multislater][spin_contract]")
+{
+  using Complex             = std::complex<double>;
+  const double inv_sqrt_two = 1 / std::sqrt(2.0);
+  const std::array<Complex, 4> up{{inv_sqrt_two, inv_sqrt_two, inv_sqrt_two, inv_sqrt_two}};
+  const std::array<Complex, 4> down{
+      {Complex(0, inv_sqrt_two), Complex(0, -inv_sqrt_two), inv_sqrt_two, Complex(0, -inv_sqrt_two)}};
+  const std::array<int, 4> axis{{0, 1, 2, 0}};
+  const std::array<Complex, 2> coefficients{{Complex(.8, .1), Complex(-.25, .35)}};
+  const std::array<ParticleSet::PosType, 2> positions{{{.5, .25, .25}, {-.25, .5, .375}}};
+  const std::array<double, 2> spins{{.37, 1.8}};
+  auto orbital = [&](int j, const ParticleSet::PosType& position, double spin) {
+    return double(position[axis[j]]) * (up[j] * std::polar(1.0, spin) + down[j] * std::polar(1.0, -spin));
+  };
+  auto determinants = [&](const ParticleSet::PosType& position, double spin) {
+    std::array<Complex, 2> values;
+    for (int det = 0; det < 2; ++det)
+      values[det] = orbital(2 * det, position, spin) * orbital(2 * det + 1, positions[1], spins[1]) -
+          orbital(2 * det + 1, position, spin) * orbital(2 * det, positions[1], spins[1]);
+    return values;
+  };
+  auto polynomial = [&](const std::array<Complex, 2>& dets) {
+    return coefficients[0] * dets[0] + coefficients[1] * dets[1];
+  };
+  for (const auto proposed : {ParticleSet::PosType(.5, .25, 0), ParticleSet::PosType(1, 0, 0)})
+  {
+    CAPTURE(proposed);
+    const double proposed_spin = spins[0] + .13;
+    const auto dets            = determinants(proposed, proposed_spin);
+    const auto phi             = polynomial(dets);
+    std::array<Complex, 3> expected_gradient{};
+    Complex expected_spin_gradient = 0;
+    for (int det = 0; det < 2; ++det)
+      for (int term = 0; term < 2; ++term)
+      {
+        const int j = 2 * det + term, other = 2 * det + 1 - term;
+        const auto partner = orbital(other, positions[1], spins[1]);
+        const auto sign    = term == 0 ? 1.0 : -1.0;
+        expected_gradient[axis[j]] += coefficients[det] * sign * partner *
+            (up[j] * std::polar(1.0, proposed_spin) + down[j] * std::polar(1.0, -proposed_spin));
+        expected_spin_gradient += coefficients[det] * sign * partner * double(proposed[axis[j]]) * Complex(0, 1) *
+            (up[j] * std::polar(1.0, proposed_spin) - down[j] * std::polar(1.0, -proposed_spin));
+      }
+    for (int d = 0; d < 3; ++d)
+      expected_gradient[d] = expected_gradient[d] / phi - 5.0 * proposed[d];
+    expected_spin_gradient /= phi;
+    REQUIRE(std::abs(expected_gradient[2]) > 1e-3);
+    const auto expected_ratio = std::exp(-2.5 * (dot(proposed, proposed) - dot(positions[0], positions[0]))) * phi /
+        polynomial(determinants(positions[0], spins[0]));
+    const double tolerance = std::is_same_v<QMCTraits::RealType, float> ? 5e-4 : 2e-9;
+    for (const std::string algorithm : {"table_method", "precomputed_table_method", "adjoint"})
+    {
+      CAPTURE(algorithm);
+      ParticleSetPool pool(*OHMMS::Controller);
+      auto& particles = makeSpinorElectrons(pool, 2);
+      for (int i = 0; i < 2; ++i)
+      {
+        particles.R[i]     = positions[i];
+        particles.spins[i] = spins[i];
+      }
+      Libxml2Document doc;
+      REQUIRE(doc.parseFromString(
+          "<wavefunction name='psi0' target='e'><sposet_builder name='spinorb' type='molecularorbital' source='ion' "
+          "href='lcao_spinor_p_shell.h5' precision='double'><basisset transform='yes'/><sposet name='spinors' "
+          "size='4'/></sposet_builder><determinantset><multideterminant optimize='no' spo_0='spinors' algorithm='" +
+          algorithm +
+          "'><detlist size='2' type='DETS' nc0='0' ne0='2' nstates='4' cutoff='1e-20'><ci coeff_real='.8' "
+          "coeff_imag='.1' occ0='1100'/><ci coeff_real='-.25' coeff_imag='.35' "
+          "occ0='0011'/></detlist></multideterminant></determinantset></wavefunction>"));
+      WaveFunctionFactory factory(particles, pool.getPool(), *OHMMS::Controller);
+      RuntimeOptions runtime;
+      auto psi = factory.buildTWF(doc.getRoot(), runtime);
+      particles.update();
+      psi->evaluateLog(particles);
+      psi->prepareGroup(particles, 0);
+      particles.makeMoveWithSpin(0, proposed - positions[0], .13);
+      TrialWaveFunction::GradType gradient;
+      TrialWaveFunction::ComplexType spin_gradient;
+      const Complex ratio = psi->calcRatioGradWithSpin(particles, 0, gradient, spin_gradient);
+      CHECK(ratio.real() == Approx(expected_ratio.real()).margin(tolerance));
+      CHECK(ratio.imag() == Approx(expected_ratio.imag()).margin(tolerance));
+      auto check_gradient = [&](const auto& grad, const auto& sg) {
+        for (int d = 0; d < 3; ++d)
+        {
+          CHECK(grad[d].real() == Approx(expected_gradient[d].real()).margin(tolerance));
+          CHECK(grad[d].imag() == Approx(expected_gradient[d].imag()).margin(tolerance));
+        }
+        CHECK(sg.real() == Approx(expected_spin_gradient.real()).margin(tolerance));
+        CHECK(sg.imag() == Approx(expected_spin_gradient.imag()).margin(tolerance));
+      };
+      check_gradient(gradient, spin_gradient);
+      psi->acceptMove(particles, 0);
+      particles.acceptMove(0);
+      psi->completeUpdates();
+      gradient = psi->evalGradWithSpin(particles, 0, spin_gradient);
+      check_gradient(gradient, spin_gradient);
+      psi->evaluateLog(particles);
+      Complex expected_laplacian = -25.0 + 25.0 * double(dot(proposed, proposed));
+      for (const auto value : expected_gradient)
+        expected_laplacian -= value * value;
+      CHECK(particles.L[0].real() == Approx(expected_laplacian.real()).margin(tolerance));
+      CHECK(particles.L[0].imag() == Approx(expected_laplacian.imag()).margin(tolerance));
+      gradient = psi->evalGradWithSpin(particles, 0, spin_gradient);
+      check_gradient(gradient, spin_gradient);
+    }
+  }
+}
+
+TEST_CASE("Spinor CI preserves finite spin derivatives at s zero", "[wavefunction][multislater][spin_contract]")
+{
+  using Complex = std::complex<double>;
+  const std::array<Complex, 2> coefficients{{Complex(.8, .1), Complex(-.25, .35)}};
+  const auto initial = ParticleSet::PosType(.5, .25, .25), proposed = ParticleSet::PosType(.5, .375, .25);
+  const Complex chi_x = std::sqrt(2.0), chi_minus = Complex(1, -1) / std::sqrt(2.0);
+  const std::array<Complex, 2> orbitals{{double(initial[2]) * chi_x, double(initial[0]) * chi_minus}};
+  const Complex phi                    = coefficients[0] * orbitals[0] + coefficients[1] * orbitals[1];
+  const Complex expected_spin_gradient = -coefficients[1] * orbitals[1] / phi;
+  REQUIRE(std::abs(expected_spin_gradient) > 1e-3);
+  const double tolerance = std::is_same_v<QMCTraits::RealType, float> ? 5e-4 : 2e-9;
+  for (const std::string algorithm : {"table_method", "precomputed_table_method", "adjoint"})
+  {
+    CAPTURE(algorithm);
+    ParticleSetPool pool(*OHMMS::Controller);
+    auto& particles = makeSpinorElectrons(pool, 1);
+    particles.R[0]     = initial;
+    particles.spins[0] = 0;
+    Libxml2Document doc;
+    REQUIRE(doc.parseFromString(
+        "<wavefunction name='psi0' target='e'><sposet_builder name='spinorb' type='molecularorbital' source='ion' "
+        "href='lcao_spinor_p_shell.h5' precision='double'><basisset transform='yes'/><sposet name='spinors' "
+        "size='4'/></sposet_builder><determinantset><multideterminant optimize='no' spo_0='spinors' algorithm='" +
+        algorithm +
+        "'><detlist size='2' type='DETS' nc0='0' ne0='1' nstates='4' cutoff='1e-20'><ci coeff_real='.8' "
+        "coeff_imag='.1' occ0='0010'/><ci coeff_real='-.25' coeff_imag='.35' "
+        "occ0='0001'/></detlist></multideterminant></determinantset></wavefunction>"));
+    WaveFunctionFactory factory(particles, pool.getPool(), *OHMMS::Controller);
+    RuntimeOptions runtime;
+    auto psi         = factory.buildTWF(doc.getRoot(), runtime);
+    auto check_state = [&](const ParticleSet::PosType& position, const auto& gradient, const auto& spin_gradient) {
+      std::array<Complex, 3> expected{{coefficients[1] * chi_minus / phi, Complex(0), coefficients[0] * chi_x / phi}};
+      for (int d = 0; d < 3; ++d)
+      {
+        expected[d] -= 5.0 * double(position[d]);
+        CHECK(gradient[d].real() == Approx(expected[d].real()).margin(tolerance));
+        CHECK(gradient[d].imag() == Approx(expected[d].imag()).margin(tolerance));
+      }
+      CHECK(spin_gradient.real() == Approx(expected_spin_gradient.real()).margin(tolerance));
+      CHECK(spin_gradient.imag() == Approx(expected_spin_gradient.imag()).margin(tolerance));
+    };
+    particles.update();
+    psi->evaluateLog(particles);
+    TrialWaveFunction::ComplexType spin_gradient;
+    auto gradient = psi->evalGradWithSpin(particles, 0, spin_gradient);
+    check_state(initial, gradient, spin_gradient);
+    psi->prepareGroup(particles, 0);
+    particles.makeMoveWithSpin(0, proposed - initial, 0.0);
+    const Complex ratio       = psi->calcRatioGradWithSpin(particles, 0, gradient, spin_gradient);
+    const auto expected_ratio = std::exp(-2.5 * double(dot(proposed, proposed) - dot(initial, initial)));
+    CHECK(ratio.real() == Approx(expected_ratio).margin(tolerance));
+    CHECK(ratio.imag() == Approx(0).margin(tolerance));
+    check_state(proposed, gradient, spin_gradient);
+    psi->acceptMove(particles, 0);
+    particles.acceptMove(0);
+    psi->completeUpdates();
+    gradient = psi->evalGradWithSpin(particles, 0, spin_gradient);
+    check_state(proposed, gradient, spin_gradient);
+    psi->evaluateLog(particles);
+    gradient = psi->evalGradWithSpin(particles, 0, spin_gradient);
+    check_state(proposed, gradient, spin_gradient);
+  }
+}
+} // namespace qmcplusplus
+#endif
