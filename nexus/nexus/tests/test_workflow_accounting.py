@@ -4,6 +4,7 @@ Fixtures model Slurm's distinct allocation/step records, including its documente
 running-parent/completed-step example: https://slurm.schedmd.com/sacct.html.
 No real scheduler or scientific executable is called.
 """
+import getpass
 import json
 from pathlib import Path
 
@@ -113,7 +114,7 @@ def test_unowned_step_only_identity_remains_available_for_recovery(tracked_gener
     commands = []
     def query(command):
         commands.append(command)
-        user = recovery.recovery_user(machine)
+        user = getpass.getuser()
         return f'202|uncheckpointed|/scratch/accepted|{user}\n', '', 0
     lookup = recovery.lookup_submissions(machine, query)
     assert lookup.status is recovery.LookupStatus.COMPLETE
@@ -218,7 +219,7 @@ def test_site_can_supply_optional_identity_query(tracked_generic_job, monkeypatc
     machine, request = tracked_generic_job
     machine.queue_query_command = 'site-status'
     machine.query_queue(out='101|RUNNING\n')
-    user = recovery.recovery_user(machine)
+    user = getpass.getuser()
     monkeypatch.setattr(machine, 'submission_query', lambda: (
         'site-details', lambda output: (recovery.QueueJob(101, '101', 'observed', '/scratch/task', user),)))
     def query(command):
@@ -453,7 +454,7 @@ def test_live_identity_recovers_accepted_unsaved_id_missing_from_accounting(
     def query(command):
         commands.append(command)
         assert command.startswith('squeue '), 'No new submission is permitted'
-        user = recovery.recovery_user(machine)
+        user = getpass.getuser()
         return f'202|accepted|{sim.job.abs_dir}|{user}\n', '', 0
     monkeypatch.setattr('nexus.machines.execute', query)
     monkeypatch.setattr(ProjectManager, 'machine', machine)

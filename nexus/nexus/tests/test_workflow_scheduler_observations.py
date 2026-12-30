@@ -161,6 +161,7 @@ def test_loadleveler_queries_its_own_command(observed_job, monkeypatch):
 def test_lsf_empty_responses_tolerate_presentation_and_require_complete_success(observed_job, monkeypatch):
     from nexus import submission_recovery as recovery
     backend, machine, job = observed_job
+    _, parse = machine.submission_query()
     variants = ('No unfinished job found.\n', '  NO  UNFINISHED\tJOBS FOUND \n')
     for text in variants:
         for returncode in (0, 255):
@@ -169,7 +170,7 @@ def test_lsf_empty_responses_tolerate_presentation_and_require_complete_success(
                 monkeypatch.setattr('nexus.machines.execute',
                                     lambda command, response=(output, error, returncode): response)
                 assert machine._run_queue_query('bjobs') == ''
-                assert recovery.parse_lsf_identity(text) == ()
+                assert parse(text) == ()
     for response in (('', 'Job <101> is not found', 255),
                      ('No unfinished job found', 'scheduler unavailable', 0),
                      ('', 'scheduler unavailable', 0)):
@@ -200,8 +201,8 @@ def test_status_zero_diagnostics_do_not_retire_owned_jobs(observed_job, monkeypa
 
 @pytest.mark.parametrize('observed_job', ['llq'], indirect=True)
 def test_loadleveler_summary_cannot_hide_missing_rows_or_diagnostics(observed_job):
-    from nexus import submission_recovery as recovery
     backend, machine, job = observed_job
+    _, parse = machine.submission_query()
     for output in ('2 job step(s) in queue, 1 waiting, 0 pending, 1 running',
                    '0 job step(s) in queue\nscheduler connection unavailable'):
         with pytest.raises((RuntimeError, ValueError)):
@@ -209,8 +210,8 @@ def test_loadleveler_summary_cannot_hide_missing_rows_or_diagnostics(observed_jo
         assert machine.system_queue[job.system_id] == 'running'
         assert not job.finished and job.system_id in machine.processes
     with pytest.raises(ValueError):
-        recovery.parse_loadleveler_identity('0 job step(s) in queue\nscheduler connection unavailable')
-    assert recovery.parse_loadleveler_identity(' 0 JOB STEPS IN QUEUE, 0 waiting, 0 running.\n') == ()
+        parse('0 job step(s) in queue\nscheduler connection unavailable')
+    assert parse(' 0 JOB STEPS IN QUEUE, 0 waiting, 0 running.\n') == ()
 
 
 @pytest.mark.parametrize('observed_job', ['squeue'], indirect=True)

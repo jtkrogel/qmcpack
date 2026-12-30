@@ -9,6 +9,7 @@ import getpass
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import pickle
 import shlex
 import subprocess
@@ -80,8 +81,14 @@ State: Running
 # https://www.cenapad.unicamp.br/parque/manuais/LoadLeveler/lllv2mst21.html
 
 
+def parse_identity(backend, output):
+    machine = SimpleNamespace(queue_querier=backend, user='user1')
+    _, parse = recovery.default_submission_query(machine)
+    return parse(output)
+
+
 def test_slurm_full_identity_with_space_paths():
-    rows = recovery.parse_slurm_identity('101|long_simulation_name|/scratch/directory with spaces|user1\n')
+    rows = parse_identity('squeue', '101|long_simulation_name|/scratch/directory with spaces|user1\n')
     assert rows == (recovery.QueueJob(101, '101', 'long_simulation_name',
                                       '/scratch/directory with spaces', 'user1'),)
 
@@ -90,13 +97,13 @@ def test_slurm_full_identity_with_space_paths():
                                   'bad|name|/path|user1', '1||/path|user1'])
 def test_slurm_malformed_identity_is_not_absence(output):
     with pytest.raises(ValueError):
-        recovery.parse_slurm_identity(output)
+        parse_identity('squeue', output)
 
 
 def test_pbs_wrapped_attributes_and_submit_directory():
     # A wrapped working directory must still match the run, even when
     # execution uses node-local storage.
-    job, = recovery.parse_pbs_identity(PBS_LONG)
+    job, = parse_identity('qstat', PBS_LONG)
     assert job.system_id == 13 and job.native_id == '13.host1'
     assert job.name == 'long_simulation_name'
     assert job.directory == '/scratch/long_directory with spaces'
@@ -106,7 +113,7 @@ def test_pbs_wrapped_attributes_and_submit_directory():
 def test_pbs_environment_variable_at_start_of_wrapped_line():
     output = PBS_LONG.replace('PBS_O_HOST=host2,PBS_O_WORKDIR=',
                               'PBS_O_HOST=host2,\n\tPBS_O_WORKDIR=')
-    job, = recovery.parse_pbs_identity(output)
+    job, = parse_identity('qstat', output)
     assert job.directory == '/scratch/long_directory with spaces'
 
 
@@ -114,17 +121,17 @@ def test_pbs_json_environment_dictionary():
     output = json.dumps({'Jobs': {'13.host1': {
         'Job_Name': 'scf', 'Job_Owner': 'user1@host2', 'job_state': 'Q',
         'Variable_List': {'PBS_O_WORKDIR': '/scratch/source'}, 'jobdir': '/node/local'}}})
-    job, = recovery.parse_pbs_identity(output)
+    job, = parse_identity('qstat', output)
     assert job.directory == '/scratch/source'
 
 
 def test_pbs_missing_submit_directory_is_not_empty():
     with pytest.raises((ValueError, KeyError)):
-        recovery.parse_pbs_identity(PBS_LONG.replace('PBS_O_WORKDIR=', 'EXECUTION_DIR='))
+        parse_identity('qstat', PBS_LONG.replace('PBS_O_WORKDIR=', 'EXECUTION_DIR='))
 
 
 def test_lsf_full_name_and_submission_cwd():
-    job, = recovery.parse_lsf_identity(LSF_LONG)
+    job, = parse_identity('bjobs', LSF_LONG)
     assert job.system_id == 135 and job.name == 'long_simulation_name'
     assert job.directory == '/scratch/directory with spaces'
 
@@ -132,11 +139,11 @@ def test_lsf_full_name_and_submission_cwd():
 def test_lsf_specified_cwd_cannot_replace_missing_submission_cwd():
     text = LSF_LONG.replace('CWD </scratch/directory with spaces>,', '')
     with pytest.raises(ValueError, match='CWD'):
-        recovery.parse_lsf_identity(text)
+        parse_identity('bjobs', text)
 
 
 def test_loadleveler_complete_host_step_id():
-    job, = recovery.parse_loadleveler_identity(LL_LONG)
+    job, = parse_identity('llq', LL_LONG)
     assert job.native_id == 'll6.pok.ibm.com.2.0' and job.system_id == 2
     assert job.directory == '/scratch/directory with spaces'
 
@@ -144,7 +151,7 @@ def test_loadleveler_complete_host_step_id():
 def test_flux_identity_json_uses_documented_cwd():
     output = json.dumps({'jobs': [{'id': 101, 'name': 'scf', 'cwd': '/scratch/source',
                                  'userid': os.getuid()}]})
-    job, = recovery.parse_flux_identity(output)
+    job, = parse_identity('flux jobs', output)
     assert job.system_id == 101 and job.directory == '/scratch/source'
     assert job.user == getpass.getuser()
 
@@ -201,7 +208,15 @@ def test_malformed_structured_identity_is_unavailable(batch_context, backend, ou
     assert dict(machine.system_queue) == {101: 'running'}
 
 
-def test_identity_matching_accounts_for_directory_override_and_alias(batch_context):
+def reconcile(sim):
+    sim.create_directories()
+    sim._submission_recovery_pending = True
+    manager = ProjectManager()
+    manager.add_simulations(sim)
+    recovery.reconcile_submissions(manager)
+
+
+def test_identity_matching_accounts_for_directory_override_and_alias(batch_context, monkeypatch):
     sim = make_sim(batch_context, 'scf', 5)
     actual = batch_context.root / 'actual'; actual.mkdir()
     alias = batch_context.root / 'alias'; alias.symlink_to(actual, target_is_directory=True)
@@ -209,7 +224,10 @@ def test_identity_matching_accounts_for_directory_override_and_alias(batch_conte
     jobs = (recovery.QueueJob(1, '1', 'scf', str(actual), getpass.getuser()),
             recovery.QueueJob(2, '2', 'scf', '/different/directory', getpass.getuser()))
     lookup = recovery.LookupResult(recovery.LookupStatus.COMPLETE, jobs)
-    assert [job.system_id for job in recovery.matching_jobs(sim, lookup)] == [1]
+    batch_context.machine.system_queue.update({1: 'running', 2: 'running'})
+    monkeypatch.setattr(batch_context.machine, 'lookup_submissions', lambda: lookup)
+    reconcile(sim)
+    assert sim.process_id == 1 and not sim.job.finished
 
 
 def _run_helper(sim, native='123456'):
@@ -228,10 +246,9 @@ def test_generated_helper_writes_atomic_identity_record(batch_context):
     sim.create_directories()
     recovery.prepare_recorder(sim)
     assert _run_helper(sim).returncode == 0
-    records = recovery.scan_receipts(sim)
-    assert len(records.problem)==0 and len(records.records) == 1
-    assert records.records[0].system_id == 123456
-    assert not list(Path(sim.imremdir).glob('*.tmp.*'))
+    reconcile(sim)
+    assert sim.process_id == 123456
+    assert len(list(Path(sim.imremdir).glob('*.tmp.*')))==0
 
 
 @pytest.mark.parametrize('failure', ['missing_helper', 'unwritable_directory'])
@@ -290,16 +307,17 @@ def test_manual_retry_selection_uses_history_not_numeric_job_order(batch_context
     sim.process_id = 900
     _write_receipt(sim, 900, '2026-12-22T12:00:00Z')
     _write_receipt(sim, 2, '2026-12-22T12:01:00Z')
-    record, problem = recovery.newest_receipt(sim, recovery.scan_receipts(sim))
-    assert len(problem)==0 and record.system_id == 2
+    reconcile(sim)
+    assert sim.process_id == 2 and not recovery.recovery_unresolved(sim)
 
 
 def test_indistinguishable_execution_history_requires_review(batch_context):
     sim = make_sim(batch_context, 'scf', 5)
     for pid in (10, 11):
         _write_receipt(sim, pid, '2026-12-22T12:00:00Z')
-    record, problem = recovery.newest_receipt(sim, recovery.scan_receipts(sim))
-    assert record is None and 'indistinguishable' in problem
+    previous = sim.process_id
+    reconcile(sim)
+    assert recovery.recovery_unresolved(sim) and sim.process_id == previous
 
 
 def test_receipt_tied_with_saved_job_cannot_reverse_execution_history(batch_context):
@@ -307,17 +325,20 @@ def test_receipt_tied_with_saved_job_cannot_reverse_execution_history(batch_cont
     sim.process_id = 11
     for pid in (10, 11):
         _write_receipt(sim, pid, '2026-12-22T12:00:00Z')
-    record, problem = recovery.newest_receipt(sim, recovery.scan_receipts(sim))
-    assert record is None and 'indistinguishable' in problem
+    previous = sim.process_id
+    reconcile(sim)
+    assert recovery.recovery_unresolved(sim) and sim.process_id == previous
 
 
 def test_partial_or_wrong_identity_receipts_are_not_reused(batch_context):
     sim = make_sim(batch_context, 'scf', 5)
     path = _write_receipt(sim, 10, '2026-12-22T12:00:00Z')
     path.write_text(path.read_text().replace('identifier=scf', 'identifier=another'))
-    assert recovery.scan_receipts(sim).records == ()
+    reconcile(sim)
+    assert sim.process_id is None and not recovery.submission_blocked(sim)
     path.write_text('version=1\n')
-    assert len(recovery.scan_receipts(sim).problem)>0
+    reconcile(sim)
+    assert sim.process_id is None and recovery.submission_blocked(sim)
 
 
 def test_explicit_reset_archives_receipts_and_clears_execution_times(batch_context):
@@ -422,9 +443,9 @@ def test_recorders_preserve_scheduler_native_job_ids(batch_context, backend, var
                             timeout        = 15
                             )
     assert result.returncode == 0, result.stderr
-    scan = recovery.scan_receipts(sim)
-    assert len(scan.problem)==0 and len(scan.records) == 1
-    assert scan.records[0].native_id == native and scan.records[0].system_id == 123
+    assert f'job_id={native}' in (Path(sim.imremdir)/f'job-{native}.started').read_text().splitlines()
+    reconcile(sim)
+    assert sim.process_id == 123
 
 
 @pytest.mark.parametrize('status', [recovery.LookupStatus.UNAVAILABLE, recovery.LookupStatus.UNSUPPORTED])
@@ -445,7 +466,7 @@ def test_recorded_attempt_cannot_be_resubmitted_after_failed_lookup(batch_contex
     assert not sim.failed and not sim.block and not sim.block_subcascade
 
 
-def test_actual_flux_adapter_records_and_normalizes_native_ids(flux_context):
+def test_actual_flux_adapter_records_and_normalizes_native_ids(flux_context, monkeypatch):
     sim = make_sim(flux_context, 'scf', 5)
     assert flux_context.machine.queue_querier == 'flux jobs'
     sim.create_directories(); recovery.prepare_recorder(sim)
@@ -462,9 +483,9 @@ def test_actual_flux_adapter_records_and_normalizes_native_ids(flux_context):
     def convert(command):
         commands.append(command)
         return '123\n', '', 0
-    scan = recovery.scan_receipts(sim, convert)
-    assert len(scan.problem)==0 and scan.records[0].system_id == 123
-    assert scan.records[0].native_id == 'f123'
+    monkeypatch.setattr('nexus.machines.execute', convert)
+    reconcile(sim)
+    assert sim.process_id == 123
     assert commands == ['flux job id --to=dec f123']
 
 

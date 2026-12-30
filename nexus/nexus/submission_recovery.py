@@ -27,19 +27,6 @@ EXECUTION_EVENTS = ('submitted', 'exited_queue', 'timed_out', 'failed',
                     'finished', 'got_output', 'analyzed')
 
 
-def _queue_message_lines(backend, text):
-    lines = []
-    for line in text.splitlines():
-        words = line.casefold().split()
-        if len(words)==0 or set(''.join(words))<={'-', '='}:
-            continue
-        header = (words[0] in ('jobid', 'job_id', 'job') and {'user', 'stat'}<=set(words)
-                  if backend=='bjobs' else words[0]=='id' and {'owner', 'st'}<=set(words))
-        if not header:
-            lines.append(line)
-    return lines
-
-
 def loadleveler_summary_count(text):
     """Read a complete count summary, allowing whitespace and state-label changes."""
     normalized = ' '.join(text.split()).rstrip('.').casefold()
@@ -55,7 +42,15 @@ def loadleveler_summary_count(text):
 
 def empty_queue_message(backend, text):
     """Recognize whole empty responses; unrelated diagnostics must remain visible."""
-    lines = _queue_message_lines(backend, text)
+    lines = []
+    for line in text.splitlines():
+        words = line.casefold().split()
+        if len(words)==0 or set(''.join(words))<={'-', '='}:
+            continue
+        header = (words[0] in ('jobid', 'job_id', 'job') and {'user', 'stat'}<=set(words)
+                  if backend=='bjobs' else words[0]=='id' and {'owner', 'st'}<=set(words))
+        if not header:
+            lines.append(line)
     if len(lines)==0:
         return False
     def empty(message):
@@ -148,23 +143,6 @@ class ReceiptScan:
     problem: str                 = ''
 
 
-def recovery_user(machine):
-    return machine.user if isinstance(machine.user, str) else getpass.getuser()
-
-
-def identity_backend(machine):
-    # FluxMachine's configured command is "flux jobs", not "flux".
-    return 'flux' if machine.queue_querier == 'flux jobs' else machine.queue_querier
-
-
-def canonical_directory(path):
-    if not isinstance(path, str) or len(path)==0 or '\n' in path or '\x00' in path:
-        raise ValueError('Missing or invalid submission directory')
-    if not os.path.isabs(path):
-        raise ValueError(f'Submission directory is not absolute: {path}')
-    return os.path.realpath(path)
-
-
 def scalar_job_id(backend, native_id):
     """Normalize scalar IDs to the existing core representation, retaining native IDs."""
     native = str(native_id).strip()
@@ -180,163 +158,158 @@ def scalar_job_id(backend, native_id):
     return int(value)
 
 
-def _expanded_directory(value, user):
-    # Some LSF installations abbreviate the known owner's home directory.
-    if value.startswith(('$HOME/', '~/')):
-        home = pwd.getpwnam(user).pw_dir
-        value = str(Path(home) / value.split('/', 1)[1])
-    if '$' in value or value.startswith('~'):
-        raise ValueError('Unresolved variable in scheduler working directory')
-    return canonical_directory(value)
+def default_submission_query(machine):
+    """Default native identity query; sites may replace it on Supercomputer."""
+    def canonical_directory(path):
+        if not isinstance(path, str) or len(path)==0 or '\n' in path or '\x00' in path:
+            raise ValueError('Missing or invalid submission directory')
+        if not os.path.isabs(path):
+            raise ValueError(f'Submission directory is not absolute: {path}')
+        return os.path.realpath(path)
 
-
-def parse_slurm_identity(output):
-    """Unbounded squeue fields: ID|name|working-directory|user."""
-    jobs = []
-    for line in output.splitlines():
-        if len(line.strip())==0:
-            continue
-        fields = line.split('|')
-        if len(fields) != 4:
-            raise ValueError('Malformed Slurm identity response')
-        native, name, directory, user = (field.strip() for field in fields)
-        if not native.isdigit():
-            # Nexus does not submit arrays or heterogeneous job components.
-            if re.fullmatch(r'\d+(?:_.*|\+\d+)', native) is not None:
-                continue
-            raise ValueError('Unrecognized Slurm job ID')
-        if len(name)==0 or len(user)==0:
-            raise ValueError('Missing Slurm identity field')
-        jobs.append(QueueJob(int(native), native, name,
-                             canonical_directory(directory), user))
-    return tuple(jobs)
-
-
-def _pbs_job(native, fields):
-    owner = fields['Job_Owner'].split('@', 1)[0]
-    variables = fields['Variable_List']
-    if isinstance(variables, dict):
-        directory = variables.get('PBS_O_WORKDIR')
-    else:
-        match = re.search(r'(?:^|,)PBS_O_WORKDIR=(.*?)(?=,[A-Za-z_]\w*=|$)', variables)
-        directory = match.group(1) if match is not None else None
-    return QueueJob(scalar_job_id('qstat', native), native, fields['Job_Name'],
-                    canonical_directory(directory), owner)
-
-
-def parse_pbs_identity(output):
-    if output.lstrip().startswith('{'):
-        data = json.loads(output)
-        if not isinstance(data.get('Jobs'), dict):
-            raise ValueError('Missing PBS Jobs mapping')
-        rows = data['Jobs'].items()
-    else:
-        rows = []
-        current = None
-        field = None
+    def parse_slurm_identity(output):
+        """Unbounded squeue fields: ID|name|working-directory|user."""
+        jobs = []
         for line in output.splitlines():
             if len(line.strip())==0:
                 continue
-            match = re.match(r'^Job Id:\s*(\S+)\s*$', line)
-            if match is not None:
-                current = {}; rows.append((match.group(1), current)); field = None
+            fields = line.split('|')
+            if len(fields) != 4:
+                raise ValueError('Malformed Slurm identity response')
+            native, name, directory, user = (field.strip() for field in fields)
+            if not native.isdigit():
+                # Nexus does not submit arrays or heterogeneous job components.
+                if re.fullmatch(r'\d+(?:_.*|\+\d+)', native) is not None:
+                    continue
+                raise ValueError('Unrecognized Slurm job ID')
+            if len(name)==0 or len(user)==0:
+                raise ValueError('Missing Slurm identity field')
+            jobs.append(QueueJob(int(native), native, name,
+                                 canonical_directory(directory), user))
+        return tuple(jobs)
+
+    def parse_pbs_identity(output):
+        if output.lstrip().startswith('{'):
+            data = json.loads(output)
+            if not isinstance(data.get('Jobs'), dict):
+                raise ValueError('Missing PBS Jobs mapping')
+            rows = data['Jobs'].items()
+        else:
+            rows = []
+            current = None
+            field = None
+            for line in output.splitlines():
+                if len(line.strip())==0:
+                    continue
+                match = re.match(r'^Job Id:\s*(\S+)\s*$', line)
+                if match is not None:
+                    current = {}; rows.append((match.group(1), current)); field = None
+                    continue
+                # qstat attributes use "name = value". A wrapped Variable_List
+                # line can begin with "PBS_O_WORKDIR=value" and is continuation.
+                match = re.match(r'^\s+([A-Za-z_]\w*(?:\.\w+)?)[ \t]+=[ \t]*(.*)$', line)
+                if match is not None and current is not None:
+                    field, value = match.groups(); current[field] = value
+                elif line[:1].isspace() and current is not None and field is not None:
+                    current[field] += line.lstrip()
+                else:
+                    raise ValueError('Unrecognized PBS long-format response')
+        jobs = []
+        for native, fields in rows:
+            if '[' in native:  # Array ownership is not a scalar Simulation.
                 continue
-            # qstat attributes use "name = value". A wrapped Variable_List
-            # line can begin with "PBS_O_WORKDIR=value" and is continuation.
-            match = re.match(r'^\s+([A-Za-z_]\w*(?:\.\w+)?)[ \t]+=[ \t]*(.*)$', line)
-            if match is not None and current is not None:
-                field, value = match.groups(); current[field] = value
-            elif line[:1].isspace() and current is not None and field is not None:
-                current[field] += line.lstrip()
+            owner = fields['Job_Owner'].split('@', 1)[0]
+            variables = fields['Variable_List']
+            if isinstance(variables, dict):
+                directory = variables.get('PBS_O_WORKDIR')
             else:
-                raise ValueError('Unrecognized PBS long-format response')
-    jobs = []
-    for native, fields in rows:
-        if '[' in native:  # Array ownership is not a scalar Simulation.
-            continue
-        jobs.append(_pbs_job(native, fields))
-    return tuple(jobs)
+                match = re.search(r'(?:^|,)PBS_O_WORKDIR=(.*?)(?=,[A-Za-z_]\w*=|$)', variables)
+                directory = match.group(1) if match is not None else None
+            jobs.append(QueueJob(scalar_job_id('qstat', native), native, fields['Job_Name'],
+                                 canonical_directory(directory), owner))
+        return tuple(jobs)
 
+    def parse_lsf_identity(output):
+        if len(output.strip())==0 or empty_queue_message('bjobs', output):
+            return ()
+        blocks = re.split(r'(?m)(?=^Job\s+<)', output)
+        jobs = []
+        for block in blocks:
+            if len(block.strip())==0 or set(block.strip()) <= {'-'}:
+                continue
+            native = re.match(r'Job\s+<(\d+)>', block)
+            if native is None:
+                raise ValueError('Unrecognized LSF long-format response')
+            def field(label):
+                match = re.search(r'(?:^|[,;]\s*|\n\s*)' + re.escape(label) + r'\s*<([^>]+)>', block)
+                if match is None:
+                    raise ValueError(f'Missing LSF {label}')
+                return re.sub(r'\n[ \t]*', '', match.group(1))
+            user = field('User')
+            directory = field('CWD')
+            # LSF may abbreviate the submission directory under the owner's home.
+            if directory.startswith(('$HOME/', '~/')):
+                home = pwd.getpwnam(user).pw_dir
+                directory = str(Path(home) / directory.split('/', 1)[1])
+            if '$' in directory or directory.startswith('~'):
+                raise ValueError('Unresolved variable in scheduler working directory')
+            jobs.append(QueueJob(int(native.group(1)), native.group(1), field('Job Name'),
+                                 canonical_directory(directory), user))
+        return tuple(jobs)
 
-def parse_lsf_identity(output):
-    if len(output.strip())==0 or empty_queue_message('bjobs', output):
-        return ()
-    blocks = re.split(r'(?m)(?=^Job\s+<)', output)
-    jobs = []
-    for block in blocks:
-        if len(block.strip())==0 or set(block.strip()) <= {'-'}:
-            continue
-        native = re.match(r'Job\s+<(\d+)>', block)
-        if native is None:
-            raise ValueError('Unrecognized LSF long-format response')
-        def field(label):
-            match = re.search(r'(?:^|[,;]\s*|\n\s*)' + re.escape(label) + r'\s*<([^>]+)>', block)
-            if match is None:
-                raise ValueError(f'Missing LSF {label}')
-            return re.sub(r'\n[ \t]*', '', match.group(1))
-        user = field('User')
-        jobs.append(QueueJob(int(native.group(1)), native.group(1), field('Job Name'),
-                             _expanded_directory(field('CWD'), user), user))
-    return tuple(jobs)
+    def parse_loadleveler_identity(output):
+        if len(output.strip())==0:
+            return ()
+        if empty_queue_message('llq', output):
+            return ()
+        blocks = re.split(r'(?im)(?=^\s*Job Step Id\s*:)', output)
+        jobs = []
+        for block in blocks:
+            if len(block.strip())==0 or set(block.strip()) <= {'-'}:
+                continue
+            fields = {key.strip(): value.strip() for key, value in
+                      re.findall(r'(?m)^\s*([^:\n]+):\s*([^\n]*)$', block)}
+            native = fields.get('Job Step Id', fields.get('Job Step ID'))
+            if native is None:
+                raise ValueError('Missing LoadLeveler step identity')
+            jobs.append(QueueJob(scalar_job_id('llq', native), native, fields['Job Name'],
+                                 canonical_directory(fields['Initial Working Dir']), fields['Owner']))
+        return tuple(jobs)
 
+    def parse_flux_identity(output):
+        data = json.loads(output)
+        rows = data.get('jobs')
+        if not isinstance(rows, list):
+            raise ValueError('Missing Flux jobs list')
+        jobs = []
+        for row in rows:
+            pid = row['id']
+            if not isinstance(pid, int) or isinstance(pid, bool):
+                raise ValueError('Invalid Flux job ID')
+            user = row.get('username')
+            if user is None:
+                user = pwd.getpwuid(row['userid']).pw_name
+            jobs.append(QueueJob(pid, str(pid), row['name'],
+                                 canonical_directory(row['cwd']), user))
+        return tuple(jobs)
 
-def parse_loadleveler_identity(output):
-    if len(output.strip())==0:
-        return ()
-    if empty_queue_message('llq', output):
-        return ()
-    blocks = re.split(r'(?im)(?=^\s*Job Step Id\s*:)', output)
-    jobs = []
-    for block in blocks:
-        if len(block.strip())==0 or set(block.strip()) <= {'-'}:
-            continue
-        fields = {key.strip(): value.strip() for key, value in
-                  re.findall(r'(?m)^\s*([^:\n]+):\s*([^\n]*)$', block)}
-        native = fields.get('Job Step Id', fields.get('Job Step ID'))
-        if native is None:
-            raise ValueError('Missing LoadLeveler step identity')
-        jobs.append(QueueJob(scalar_job_id('llq', native), native, fields['Job Name'],
-                             canonical_directory(fields['Initial Working Dir']), fields['Owner']))
-    return tuple(jobs)
-
-
-def parse_flux_identity(output):
-    data = json.loads(output)
-    rows = data.get('jobs')
-    if not isinstance(rows, list):
-        raise ValueError('Missing Flux jobs list')
-    jobs = []
-    for row in rows:
-        pid = row['id']
-        if not isinstance(pid, int) or isinstance(pid, bool):
-            raise ValueError('Invalid Flux job ID')
-        user = row.get('username')
-        if user is None:
-            user = pwd.getpwuid(row['userid']).pw_name
-        jobs.append(QueueJob(pid, str(pid), row['name'],
-                             canonical_directory(row['cwd']), user))
-    return tuple(jobs)
-
-
-def default_submission_query(machine):
-    """Default native identity query; sites may replace it on Supercomputer."""
-    backend = identity_backend(machine)
-    user = recovery_user(machine)
+    backend = machine.queue_querier
+    user = machine.user if isinstance(machine.user, str) else getpass.getuser()
     readers = {
         'squeue': (f"squeue --noheader --user={quote(user)} --format='%i|%j|%Z|%u'", parse_slurm_identity),
         'sacct': (f"squeue --noheader --user={quote(user)} --format='%i|%j|%Z|%u'", parse_slurm_identity),
         'qstat': ('qstat -f', parse_pbs_identity),
         'bjobs': ('bjobs -l', parse_lsf_identity),
         'llq': ('llq -l', parse_loadleveler_identity),
-        'flux': (f'flux jobs --json -a -c 0 -u {quote(user)}', parse_flux_identity),
+        'flux jobs': (f'flux jobs --json -a -c 0 -u {quote(user)}', parse_flux_identity),
     }
-    return readers.get(backend)
+    return readers.get('flux jobs' if backend=='flux' else backend)
 
 
 def lookup_submissions(machine, execute):
     """Read optional full identity metadata without modifying the ordinary queue."""
-    backend = identity_backend(machine)
-    user = recovery_user(machine)
+    backend = machine.queue_querier
+    user = machine.user if isinstance(machine.user, str) else getpass.getuser()
     active_ids = {pid for pid in machine.system_queue if machine.queue_job_active(pid)}
     # Empty accounting is not proof of an empty live queue. In particular, held
     # or recently accepted jobs can be absent until their allocation is recorded.
@@ -366,44 +339,28 @@ def lookup_submissions(machine, execute):
         return LookupResult(LookupStatus.UNAVAILABLE, message=f'{backend} identity metadata unavailable: {error}')
 
 
-def matching_jobs(sim, lookup):
-    directory = canonical_directory(sim.job.abs_dir)
-    return tuple(job for job in lookup.jobs
-                 if job.name == sim.identifier and job.directory == directory)
-
-
-def active_in_queue(machine, system_id):
-    return machine.queue_job_active(system_id)
-
-
-def native_system_id(machine, native, execute=None):
-    backend = identity_backend(machine)
-    if backend == 'flux' and not str(native).isdigit():
-        if execute is None:
-            raise ValueError('Flux native ID conversion requires a configured command')
-        output, error, rc = execute('flux job id --to=dec ' + quote(native))
-        if rc!=0 or not output.strip().isdigit():
-            raise ValueError('Could not normalize Flux native job ID')
-        return int(output.strip())
-    return scalar_job_id(backend, native)
-
-
-def render_recorder(sim):
+def prepare_recorder(sim):
+    if (not sim.job.batch_mode or sim.job.local or sim.bundled):
+        return
     machine = sim.job.get_machine()
     variables = {'squeue': 'SLURM_JOB_ID', 'sacct': 'SLURM_JOB_ID',
                  'qstat': 'PBS_JOBID', 'qstata': 'COBALT_JOBID',
-                 'bjobs': 'LSB_JOBID', 'llq': 'LOADL_STEP_ID', 'flux': 'FLUX_JOB_ID'}
-    variable = variables.get(identity_backend(machine))
+                 'bjobs': 'LSB_JOBID', 'llq': 'LOADL_STEP_ID', 'flux': 'FLUX_JOB_ID',
+                 'flux jobs': 'FLUX_JOB_ID'}
+    variable = variables.get(machine.queue_querier)
     if variable is None:
-        return None
+        return
     # A job may start and leave the queue while Nexus is down. Its start
     # record lets us identify that run even if Nexus never saved the job ID.
+    for path in (os.path.abspath(sim.locdir), sim.job.abs_dir):
+        if not isinstance(path, str) or not os.path.isabs(path) or '\n' in path or '\x00' in path:
+            raise ValueError('Missing or invalid submission directory')
     fields = ['version=1', 'machine=' + machine.name, 'identifier=' + sim.identifier,
-              'simulation_directory=' + canonical_directory(os.path.abspath(sim.locdir)),
-              'submission_directory=' + canonical_directory(sim.job.abs_dir)]
+              'simulation_directory=' + os.path.realpath(os.path.abspath(sim.locdir)),
+              'submission_directory=' + os.path.realpath(sim.job.abs_dir)]
     lines = ' '.join(quote(field) for field in fields)
     directory = quote(os.path.abspath(sim.imremdir))
-    return f'''#!/bin/sh
+    text = f'''#!/bin/sh
 nexus_native_id=${{{variable}-}}
 case "$nexus_native_id" in ''|*/*) exit 0 ;; esac
 nexus_started=$(date -u '+%Y-%m-%dT%H:%M:%SZ') || exit 0
@@ -417,14 +374,6 @@ printf '%s\\n' \\
     'record_complete=1' > "$nexus_tmp" &&
     mv -f "$nexus_tmp" "$nexus_record"
 '''
-
-
-def prepare_recorder(sim):
-    if (not sim.job.batch_mode or sim.job.local or sim.bundled):
-        return
-    text = render_recorder(sim)
-    if text is None:
-        return
     target = Path(sim.imremdir) / RECORDER
     sim.job.recording_script = str(target.absolute())
     temporary = None
@@ -447,64 +396,6 @@ def prepare_recorder(sim):
 def recording_command(job):
     script = job.recording_script
     return '' if script is None else '/bin/sh ' + quote(script) + ' >/dev/null 2>&1 || :\n'
-
-
-def _read_fields(path):
-    fields = {}
-    for line in path.read_text().splitlines():
-        key, separator, value = line.partition('=')
-        if len(separator)==0 or key in fields:
-            raise ValueError('Incomplete or duplicate receipt field')
-        fields[key] = value
-    if fields.get('version') != '1' or fields.get('record_complete') != '1':
-        raise ValueError('Incomplete submission receipt')
-    return fields
-
-
-def scan_receipts(sim, execute=None):
-    machine = sim.job.get_machine()
-    records = []
-    try:
-        for path in Path(sim.imremdir).glob('job-*.started'):
-            fields = _read_fields(path)
-            if (fields['machine'] != machine.name or fields['identifier'] != sim.identifier
-                    or canonical_directory(fields['simulation_directory']) != canonical_directory(os.path.abspath(sim.locdir))
-                    or canonical_directory(fields['submission_directory']) != canonical_directory(sim.job.abs_dir)):
-                continue
-            native = fields['job_id']
-            pid = native_system_id(machine, native, execute)
-            started = datetime.fromisoformat(fields['started_at'].replace('Z', '+00:00'))
-            if started.tzinfo is None:
-                raise ValueError('Receipt start time lacks timezone')
-            records.append(Receipt(pid, native, started.timestamp(), path))
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        return ReceiptScan(tuple(records), f'Could not validate submission receipts: {error}')
-    return ReceiptScan(tuple(records))
-
-
-def newest_receipt(sim, scan):
-    """Choose a strictly ordered execution; ambiguous same-time records require review."""
-    records = list(scan.records)
-    known = [record for record in records if record.system_id == sim.process_id]
-    cutoff = None
-    if len(known)>0:
-        cutoff = max(record.started for record in known)
-    elif 'submitted' in sim.timestamps:
-        try:
-            cutoff = int(datetime.fromisoformat(sim.timestamps.submitted).timestamp())
-        except (ValueError, TypeError):
-            pass
-    candidates = [record for record in records if record.system_id != sim.process_id
-                  and (cutoff is None or record.started >= cutoff)]
-    if len(candidates)==0:
-        return None, ''
-    newest = max(record.started for record in candidates)
-    if len(known)>0 and newest == cutoff:
-        return None, 'Execution receipt ordering relative to the saved job is indistinguishable'
-    choices = [record for record in candidates if record.started == newest]
-    if len({record.system_id for record in choices}) != 1:
-        return None, 'Multiple execution receipts have indistinguishable start times'
-    return choices[0], ''
 
 
 def archive_receipts(image_directory):
@@ -547,121 +438,6 @@ def recovery_unresolved(sim):
     return owner._submission_recovery_unresolved
 
 
-def attach_existing_job(machine, job, system_id, *, active):
-    """Update machine bookkeeping without external submission or script generation."""
-    from .developer import obj
-    iid = job.internal_id
-    for pid, process in list(machine.processes.items()):
-        if process.job is job:
-            del machine.processes[pid]
-    machine.waiting.discard(iid)
-    machine.running.discard(iid)
-    machine.finished.discard(iid)
-    machine.jobs[iid] = job
-    job.system_id = system_id
-    job.submitted = True
-    job.finished  = not active
-    if active:
-        machine.running.add(iid)
-        machine.processes[system_id] = obj(job=job)
-        job.status = job.states.running
-    else:
-        machine.finished.add(iid)
-        job.status = job.states.finished
-
-
-def _publish_image(sim):
-    sim.save_image()
-    if os.path.abspath(sim.imlocdir) != os.path.abspath(sim.imremdir):
-        Path(sim.imremdir).mkdir(parents=True, exist_ok=True)
-        sim.copy_file(str(Path(sim.imlocdir) / sim.sim_image), sim.imremdir)
-
-
-def _replace_execution_state(sim, *, active, member=False, publish=True):
-    # An external retry is already using the user's prepared files.
-    sim.created_directories = True
-    sim.got_dependencies    = True
-    sim.setup               = True
-    sim.sent_files          = True
-    sim.submitted           = True
-    sim.finished            = False
-    sim.failed              = False
-    sim.got_output          = False
-    sim.analyzed            = False
-    sim.timeout_started     = False
-    sim.subcascade_finished = False
-    clear_execution_times(sim.timestamps)
-    sim.record_timestamp('submitted')
-    if member:
-        sim.submission_state = None
-        sim.process_id       = None
-        sim.job.system_id    = None
-        sim.job.submitted    = True
-        sim.job.finished     = not active
-    if publish:
-        _publish_image(sim)
-
-
-def adopt_submission(sim, system_id, *, active, replacement):
-    """Adopt an accepted job; its outputs still determine simulation outcome."""
-    machine = sim.job.get_machine()
-    sim.process_id       = system_id
-    sim.submission_state = 'accepted'
-    if replacement:
-        # Publish the owner's new ID only after all member resets are saved.
-        # A kill during those writes then leaves the old owner ID available
-        # to rediscover/reapply the replacement on the next invocation.
-        _replace_execution_state(sim, active=active, publish=False)
-        if sim.is_bundle:
-            for member in sim.sims:
-                _replace_execution_state(member, active=active, member=True)
-    sim.job.system_id = system_id
-    attach_existing_job(machine, sim.job, system_id, active=active)
-    sim._submission_recovery_pending    = False
-    sim._submission_recovery_unresolved = False
-    _publish_image(sim)
-
-
-def _resolved(sim):
-    sim._submission_recovery_pending    = False
-    sim._submission_recovery_unresolved = False
-
-
-def _unresolved(sim, message):
-    sim._submission_recovery_pending    = False
-    sim._submission_recovery_unresolved = True
-    sim.logger.error('Submission recovery for %s at %s requires review: %s',
-                     sim.identifier, sim.locdir, message)
-
-
-def _forward_ids(root):
-    pending = [root]
-    seen = set()
-    while len(pending)>0:
-        sim = pending.pop()
-        if sim.simid in seen:
-            continue
-        seen.add(sim.simid)
-        pending.extend(sim.dependents.values())
-        if sim.is_bundle:
-            pending.extend(sim.sims)
-    return seen
-
-
-def _reactivate(manager, sim):
-    affected = _forward_ids(sim)
-    for cid, root in manager.cascades.items():
-        if not root.bundled and len(_forward_ids(root) & affected)>0:
-            manager.progressing_cascades[cid] = root
-
-
-def _receipt_directory_stamp(sim):
-    try:
-        return Path(sim.imremdir).stat().st_mtime_ns
-    except OSError:
-        return None
-
-
 def submission_owners(manager):
     """Include submission owners already reached by normal cascade traversal."""
     pending = list(manager.simulations.values()) + list(manager.cascades.values())
@@ -686,6 +462,13 @@ def reconcile_submissions(manager):
     if (nexus_config.dynamic or nexus_config.generate_only
             or SimStage.submit not in nexus_config.stages):
         return
+
+    def _receipt_directory_stamp(sim):
+        try:
+            return Path(sim.imremdir).stat().st_mtime_ns
+        except OSError:
+            return None
+
     now = time.monotonic()
     owners = submission_owners(manager)
     pending = [sim for sim in owners if sim._submission_recovery_pending]
@@ -728,7 +511,81 @@ def reconcile_submissions(manager):
             accounting.setdefault(machine.name,(machine,set()))[1].add(sim.process_id)
     for machine,ids in accounting.values():
         machine.observe_accounting_jobs(ids)
+    from .developer import obj
     from .machines import execute
+
+    def scan_receipts(sim, machine, submission_directory):
+        records = []
+        try:
+            for path in Path(sim.imremdir).glob('job-*.started'):
+                fields = {}
+                for line in path.read_text().splitlines():
+                    key, separator, value = line.partition('=')
+                    if len(separator)==0 or key in fields:
+                        raise ValueError('Incomplete or duplicate receipt field')
+                    fields[key] = value
+                if fields.get('version') != '1' or fields.get('record_complete') != '1':
+                    raise ValueError('Incomplete submission receipt')
+                if fields['machine'] != machine.name or fields['identifier'] != sim.identifier:
+                    continue
+                local = os.path.abspath(sim.locdir)
+                locations = (local, fields['simulation_directory'], fields['submission_directory'])
+                if any(not os.path.isabs(value) or '\n' in value or '\x00' in value for value in locations):
+                    raise ValueError('Invalid receipt directory')
+                if (os.path.realpath(fields['simulation_directory']) != os.path.realpath(local)
+                        or os.path.realpath(fields['submission_directory']) != submission_directory):
+                    continue
+                native = fields['job_id']
+                backend = machine.queue_querier
+                if backend in ('flux', 'flux jobs') and not native.isdigit():
+                    output, error, rc = execute('flux job id --to=dec ' + quote(native))
+                    if rc!=0 or not output.strip().isdigit():
+                        raise ValueError('Could not normalize Flux native job ID')
+                    pid = int(output.strip())
+                else:
+                    pid = scalar_job_id(backend, native)
+                started = datetime.fromisoformat(fields['started_at'].replace('Z', '+00:00'))
+                if started.tzinfo is None:
+                    raise ValueError('Receipt start time lacks timezone')
+                records.append(Receipt(pid, native, started.timestamp(), path))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            return ReceiptScan(tuple(records), f'Could not validate submission receipts: {error}')
+        return ReceiptScan(tuple(records))
+
+    def newest_receipt(sim, scan):
+        """Choose a strictly ordered execution; ambiguous same-time records require review."""
+        records = list(scan.records)
+        known = [record for record in records if record.system_id == sim.process_id]
+        cutoff = None
+        if len(known)>0:
+            cutoff = max(record.started for record in known)
+        elif 'submitted' in sim.timestamps:
+            try:
+                cutoff = int(datetime.fromisoformat(sim.timestamps.submitted).timestamp())
+            except (ValueError, TypeError):
+                pass
+        candidates = [record for record in records if record.system_id != sim.process_id
+                      and (cutoff is None or record.started >= cutoff)]
+        if len(candidates)==0:
+            return None, ''
+        newest = max(record.started for record in candidates)
+        if len(known)>0 and newest == cutoff:
+            return None, 'Execution receipt ordering relative to the saved job is indistinguishable'
+        choices = [record for record in candidates if record.started == newest]
+        if len({record.system_id for record in choices}) != 1:
+            return None, 'Multiple execution receipts have indistinguishable start times'
+        return choices[0], ''
+
+    def _resolved(sim):
+        sim._submission_recovery_pending    = False
+        sim._submission_recovery_unresolved = False
+
+    def _unresolved(sim, message):
+        sim._submission_recovery_pending    = False
+        sim._submission_recovery_unresolved = True
+        sim.logger.error('Submission recovery for %s at %s requires review: %s',
+                         sim.identifier, sim.locdir, message)
+
     lookups = {}
     proposals = []
     watch_ids = {sim.simid for sim in watches}
@@ -738,7 +595,7 @@ def reconcile_submissions(manager):
         if not passive and now < sim._submission_retry_at:
             continue
         known = sim.process_id
-        if known is not None and active_in_queue(machine, known):
+        if known is not None and machine.queue_job_active(known):
             proposals.append((sim, known, True, False))
             continue
         unowned = frozenset(set(machine.system_queue) - known_by_machine[machine.name])
@@ -754,7 +611,13 @@ def reconcile_submissions(manager):
             else:
                 sim._submission_seen_unowned  = unowned
                 sim._submission_receipt_stamp = _receipt_directory_stamp(sim)
-        matches = matching_jobs(sim, lookup)
+        directory = sim.job.abs_dir
+        if (not isinstance(directory, str) or not os.path.isabs(directory)
+                or '\n' in directory or '\x00' in directory):
+            raise ValueError('Missing or invalid submission directory')
+        directory = os.path.realpath(directory)
+        matches = [job for job in lookup.jobs
+                   if job.name == sim.identifier and job.directory == directory]
         if len(matches) > 1:
             _unresolved(sim, 'Multiple queue jobs match the simulation identity: '
                         + ', '.join(job.native_id for job in matches))
@@ -766,9 +629,9 @@ def reconcile_submissions(manager):
             proposals.append((sim, job.system_id, True,
                               job.system_id != known or sim.failed or not sim.submitted))
             continue
-        scan = scan_receipts(sim, execute)
+        scan = scan_receipts(sim, machine, directory)
         # A receipt's native ID remains useful on backends without cwd queries.
-        receipt_active = [record for record in scan.records if active_in_queue(machine, record.system_id)]
+        receipt_active = [record for record in scan.records if machine.queue_job_active(record.system_id)]
         if len({record.system_id for record in receipt_active}) > 1:
             _unresolved(sim, 'Multiple receipted jobs remain active')
             continue
@@ -834,6 +697,88 @@ def reconcile_submissions(manager):
             if len(message)==0:
                 message = 'Identity metadata unavailable'
             _unresolved(sim, message)
+
+    def adopt_submission(sim, system_id, *, active, replacement):
+        """Adopt an accepted job; its outputs still determine simulation outcome."""
+        def _publish_image(sim):
+            sim.save_image()
+            if os.path.abspath(sim.imlocdir) != os.path.abspath(sim.imremdir):
+                Path(sim.imremdir).mkdir(parents=True, exist_ok=True)
+                sim.copy_file(str(Path(sim.imlocdir) / sim.sim_image), sim.imremdir)
+
+        def _replace_execution_state(sim, *, active, member=False, publish=True):
+            # An external retry is already using the user's prepared files.
+            sim.created_directories = True
+            sim.got_dependencies    = True
+            sim.setup               = True
+            sim.sent_files          = True
+            sim.submitted           = True
+            sim.finished            = False
+            sim.failed              = False
+            sim.got_output          = False
+            sim.analyzed            = False
+            sim.timeout_started     = False
+            sim.subcascade_finished = False
+            clear_execution_times(sim.timestamps)
+            sim.record_timestamp('submitted')
+            if member:
+                sim.submission_state = None
+                sim.process_id       = None
+                sim.job.system_id    = None
+                sim.job.submitted    = True
+                sim.job.finished     = not active
+            if publish:
+                _publish_image(sim)
+
+
+        machine = sim.job.get_machine()
+        sim.process_id       = system_id
+        sim.submission_state = 'accepted'
+        if replacement:
+            # Publish the owner's new ID only after all member resets are saved.
+            # A kill during those writes then leaves the old owner ID available
+            # to rediscover/reapply the replacement on the next invocation.
+            _replace_execution_state(sim, active=active, publish=False)
+            if sim.is_bundle:
+                for member in sim.sims:
+                    _replace_execution_state(member, active=active, member=True)
+
+        # Restore tracking without submitting the accepted job again.
+        job = sim.job
+        iid = job.internal_id
+        for pid, process in list(machine.processes.items()):
+            if process.job is job:
+                del machine.processes[pid]
+        machine.waiting.discard(iid)
+        machine.running.discard(iid)
+        machine.finished.discard(iid)
+        machine.jobs[iid] = job
+        job.system_id = system_id
+        job.submitted = True
+        job.finished  = not active
+        if active:
+            machine.running.add(iid)
+            machine.processes[system_id] = obj(job=job)
+            job.status = job.states.running
+        else:
+            machine.finished.add(iid)
+            job.status = job.states.finished
+        _resolved(sim)
+        _publish_image(sim)
+
+    def _forward_ids(root):
+        pending = [root]
+        seen = set()
+        while len(pending)>0:
+            sim = pending.pop()
+            if sim.simid in seen:
+                continue
+            seen.add(sim.simid)
+            pending.extend(sim.dependents.values())
+            if sim.is_bundle:
+                pending.extend(sim.sims)
+        return seen
+
     # Never attach one scheduler job to two independently submitted simulations.
     claims = {}
     for sim, pid, active, replacement in proposals:
@@ -845,4 +790,7 @@ def reconcile_submissions(manager):
         adopt_submission(sim, pid, active=active, replacement=replacement)
         if replacement:
             # A failed branch may have quiesced while independent work ran.
-            _reactivate(manager, sim)
+            affected = _forward_ids(sim)
+            for cid, root in manager.cascades.items():
+                if not root.bundled and len(_forward_ids(root) & affected)>0:
+                    manager.progressing_cascades[cid] = root
