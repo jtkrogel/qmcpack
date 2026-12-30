@@ -319,20 +319,6 @@ For example:
 If a machine has defaults for ``queue`` or similar fields, leave them unset
 unless you need something specific.
 
-Riker CPU Jobs
----------------
-
-The ``riker`` definition supports CPU jobs in the ``batch`` partition. Supply
-your allocation account, for example:
-
-.. code-block:: python
-
-   job(machine='riker', account='YOUR_ACCOUNT', cores=4, hours=1, app='pw.x')
-
-The default memory request is 1 GiB per requested CPU. To override it, use
-``sub_options=dict(memory='--mem=4G')``, for example. GPU requests are not
-supported by this definition.
-
 Local Execution and Skip-Submit
 -------------------------------
 

@@ -159,7 +159,8 @@ Now, we can safely re-run ``nexus_script.py`` without fear of touching the previ
 See the sections below for usage examples. These are provided with verbosity enabled (``--verbose/-v``) to show more information about the operations being performed.
 
 Below is an overview of the status flags that are modifiable through use of ``nxs-sim``.
-They are organized in the same order as the output from running a Nexus script with the ``--status-only`` option enabled.
+They are organized in the roughly the same order as the output from running a Nexus script with the ``--status-only`` option enabled.
+Note that the flags ``created_directories``, ``got_dependencies``, ``exited_queue``, and ``timed_out`` are not part of the ``--status-only`` output, but are still available to modify.
 
 .. dropdown:: Output of ``--status-only``
     :color: info
@@ -221,6 +222,27 @@ They are organized in the same order as the output from running a Nexus script w
         .. important::
             Due to ambiguity surrounding failure status for the various programs that Nexus supports, this flag may or may not be accurate.
 
+    .. tab-item:: created_directories
+
+        The ``created_directories`` flag indicates that simulation's run directory and image directory has been created.
+
+    .. tab-item:: got_dependencies
+
+        The ``got_dependencies`` flag indicates that any dependencies that the simulation has have been collected.
+
+    .. tab-item:: exited_queue
+
+        The ``exited_queue`` flag indicates that simulation has finished running or is no longer present in the scheduler queue.
+
+    .. tab-item:: timed_out
+
+        The ``timed_out`` flag indicates that the simulation has finished running or is no longer present in the scheduler queue, but none of the post-run checks for success/failure have not been able to run. This is often due to missing output and error files, which can occur due to bugs from the running program or could be delayed due to a very slow file system.
+
+
+.. _nxs-sim-commands:
+
+Subcommands
+^^^^^^^^^^^
 
 All examples here assume the following directory structure:
 
@@ -335,10 +357,13 @@ Show all simulation properties.
           app_props:           ['mpi', 'serial']
           block:               False
           block_subcascade:    False
+          created_directories: True
           errfile:             'water_scf.err'
+          exited_queue:        True
           failed:              False
           files:               {...}
           finished:            True
+          got_dependencies:    True
           got_output:          True
           identifier:          'water_scf'
           image_dir:           'sim_water_scf'
@@ -351,7 +376,7 @@ Show all simulation properties.
           outfile:             'water_scf.out'
           outputs:             None
           path:                'water_scf'
-          process_id:          99764
+          process_id:          3080365
           remdir:              './runs/water_scf'
           resdir:              './runs/water_scf'
           sent_files:          True
@@ -359,6 +384,7 @@ Show all simulation properties.
           sim_image:           'sim.p'
           subcascade_finished: False
           submitted:           True
+          timed_out:           False
           timestamps:          {...}
 
 .. _nxs-sim-complete:
@@ -380,12 +406,16 @@ Set simulation status flags to indicate it is completed.
         Done!
 
         ./runs/water_relax/sim_water_relax/sim.p
-          setup:      False -> True
-          sent_files: False -> True
-          analyzed:   False -> True
-          submitted:  False -> True
-          finished:   False -> True
-          got_output: False -> True
+          created_directories: False -> True (and adding timestamp)
+          got_dependencies:    False -> True (and adding timestamp)
+          setup:               False -> True (and adding timestamp)
+          sent_files:          False -> True (and adding timestamp)
+          submitted:           False -> True (and adding timestamp)
+          finished:            False -> True (and adding timestamp)
+          got_output:          False -> True (and adding timestamp)
+          analyzed:            False -> True (and adding timestamp)
+          exited_queue:        False -> True (and adding timestamp)
+        Changes completed.
 
 .. _nxs-sim-reset:
 
@@ -406,13 +436,18 @@ Reset all simulation status flags.
         Done!
 
         ./runs/water_relax/sim_water_relax/sim.p
-          setup:      True -> False
-          sent_files: True -> False
-          submitted:  True -> False (and setting sim.process_id to None)
-          finished:   True -> False
-          failed:     True -> False
-          got_output: True -> False
-          analyzed:   True -> False
+          created_directories: True -> False (and removing timestamp)
+          got_dependencies:    True -> False (and removing timestamp)
+          setup:               True -> False (and removing timestamp)
+          sent_files:          True -> False (and removing timestamp)
+          submitted:           True -> False (also setting sim.process_id to None and removing timestamp)
+          finished:            True -> False (and removing timestamp)
+          failed:              True -> False (and removing timestamp)
+          got_output:          True -> False (and removing timestamp)
+          analyzed:            True -> False (and removing timestamp)
+          exited_queue:        True -> False (and removing timestamp)
+          timed_out:           False -> False
+        Changes completed.
 
 .. _nxs-sim-set:
 
@@ -434,13 +469,14 @@ Set the specified simulation status flags to ``True``.
         Done!
 
         ./runs/water_relax/sim_water_relax/sim.p
-          setup:      False -> True
-          sent_files: False -> True
-          submitted:  False -> True
+          setup:      False -> True (and adding timestamp)
+          sent_files: False -> True (and adding timestamp)
+          submitted:  False -> True (and adding timestamp)
         ./runs/water_scf/sim_water_scf/sim.p
-          setup:      False -> True
-          sent_files: False -> True
-          submitted:  False -> True
+          setup:      False -> True (and adding timestamp)
+          sent_files: False -> True (and adding timestamp)
+          submitted:  False -> True (and adding timestamp)
+        Changes completed.
 
 .. _nxs-sim-unset:
 
@@ -462,13 +498,14 @@ Set the specified simulation status flags to ``False``. The opposite of ``set``
         Done!
 
         ./runs/water_relax/sim_water_relax/sim.p
-          setup:      True -> False
-          sent_files: True -> False
-          submitted:  True -> False (and setting sim.process_id to None)
+          setup:      True -> False (and removing timestamp)
+          sent_files: True -> False (and removing timestamp)
+          submitted:  True -> False (also setting sim.process_id to None and removing timestamp)
         ./runs/water_scf/sim_water_scf/sim.p
-          setup:      True -> False
-          sent_files: True -> False
-          submitted:  True -> False (and setting sim.process_id to None)
+          setup:      True -> False (and removing timestamp)
+          sent_files: True -> False (and removing timestamp)
+          submitted:  True -> False (also setting sim.process_id to None and removing timestamp)
+        Changes completed.
 
 .. _nxs-sim-backup:
 
