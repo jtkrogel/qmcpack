@@ -31,18 +31,8 @@ public:
   using FullPrecReal = QMCT::FullPrecRealType;
   using PSPool       = typename ParticleSetPool::PoolType;
 
-  /** This is the Constructor called by the application
-   *  the Pair correlation estimator can specify arbitrary source and
-   *  target particle set names.
-   *
-   *  The target particle set must be non const since this constructor
-   *  could add new distance tables and/or update the mode of an
-   *  existing distance table of the target particle set.
-   *  I don't like this design at all I do not think estimators should
-   *  update golden elements of the job but for now there is not
-   *  another straightforward way to make sure the target particle set
-   *  can meet the distance table requirements of the estimator.
-   *
+  /** Set up unique target pairs and optional fixed-target pairs.
+   * The mutable target may need a new distance table or an updated table mode.
    */
   PairCorrelationEstimator(const PairCorrelationInput& pci,
                            const PSPool& pset_pool,

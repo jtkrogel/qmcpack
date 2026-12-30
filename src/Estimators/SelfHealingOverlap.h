@@ -46,55 +46,28 @@ public:
 
 
 public:
-  /** Constructor for SelfHealingOverlapInput 
-   */
+  /// Select the single CI expansion and retain its determinant ordering for output.
   SelfHealingOverlap(SelfHealingOverlapInput&& inp,
                      const TrialWaveFunction& wfn,
                      DataLocality dl = DataLocality::crowd);
 
-  /** Constructor used when spawing crowd clones
-   *  needs to be public so std::make_unique can call it.
-   *  Do not use directly unless you've really thought it through.
-   */
   SelfHealingOverlap(const SelfHealingOverlap& sh, DataLocality dl);
 
-  /** This allows us to allocate the necessary data for the DataLocality::queue 
-   */
   void startBlock(int steps) override;
 
-  /** standard interface
-   */
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override;
 
-  /** accumulate 1 or more walkers of SelfHealingOverlap samples
-   */
+  /// Accumulate weighted overlaps in CI order using the walker wavefunction components.
   void accumulate(const RefVector<MCPWalker>& walkers,
                   const RefVector<ParticleSet>& psets,
                   const RefVector<TrialWaveFunction>& wfns,
                   const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecRealType>& rng) override;
 
-  /** this allows the EstimatorManagerNew to reduce without needing to know the details
-   *  of SelfHealingOverlap's data.
-   *
-   *  can use base class default until crowd level SelfHealingOverlap
-   *  estimators don't have a copy of the density grid.
-   */
   void collect(const RefVector<OperatorEstBase>& operator_estimators) override;
 
-  /** this allows the EstimatorManagerNew to reduce without needing to know the details
-   *  of SelfHealingOverlap's data.
-   *
-   *  can use base class default until crowd level SelfHealingOverlap estimators don't have a copy of the density grid.
-   */
-  //void collect(const OperatorEstBase&  oeb);
 
-  /** this gets us into the hdf5 file
-   *
-   *  Just parroting for now don't fully understand.
-   *, needs to be unraveled and simplified the hdf5 output is another 
-   *  big state big coupling design.
-   */
+  /// Record source indices alongside the coefficient history when available.
   void registerOperatorEstimator(hdf_archive& file) override;
 
 private:

@@ -34,17 +34,20 @@ public:
   using FullPrecReal = QMCTraits::FullPrecRealType;
   using PSPool = ParticleSetPool::PoolType;
 
+  /// Borrow dynamic and fixed particle sets from the pool for the lifetime of all clones.
   NEEnergyDensityEstimator(const EnergyDensityInput& input, const PSPool& pool,
                            DataLocality locality = DataLocality::crowd);
   NEEnergyDensityEstimator(const EnergyDensityInput& input, const PSPool& pool, const QMCHamiltonian& hamiltonian);
   NEEnergyDensityEstimator(const NEEnergyDensityEstimator& other, DataLocality locality);
 
   void registerListeners(QMCHamiltonian& leader) override;
+  /// Bind reports to crowd-local storage indexed by Hamiltonian term and walker.
   ListenerVector<Real>::ReportingFunction getListener(CrowdEnergyValues<Real>& values);
   void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
                   const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecReal>& rng) override;
   void collect(const RefVector<OperatorEstBase>& estimators) override;
+  /// Reduce sample count and term presence independently of weighted observables.
   std::size_t getCounterDataSize() const override { return 1 + term_presence_.size(); }
   void packCounters(Counters& values) const override;
   void unpackCounters(const Counters& values) override;
@@ -65,6 +68,7 @@ private:
   void recordActiveTerms(const CrowdEnergyValues<Real>& reports, std::size_t active, std::size_t field);
   void evaluate(const ParticleSet& particles, FullPrecReal weight, std::size_t walker,
                 const RectilinearGrid::Bounds& bounds);
+  /// Each dynamic species has W, T, V per voxel and one outside triple. Individual fixed energies follow.
   std::size_t ionOffset() const { return dynamic_.groups() * species_stride_; }
 
   static constexpr int fields_per_voxel = 3;

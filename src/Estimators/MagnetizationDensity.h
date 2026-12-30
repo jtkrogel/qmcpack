@@ -36,6 +36,7 @@ public:
   using Integrator = MagnetizationDensityInput::Integrator;
   static constexpr int DIM = QMCTraits::DIM;
 
+  /// Measure the three Pauli components of a spinor particle set as voxel integrals.
   MagnetizationDensity(MagnetizationDensityInput&& input, const ParticleSet& particles);
   // Geometry-only construction cannot check spinor context until accumulation.
   MagnetizationDensity(MagnetizationDensityInput&& input, const Lattice& lattice);
@@ -49,6 +50,7 @@ public:
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override;
   void registerOperatorEstimator(hdf_archive& file) override;
 
+  /// Apply the quadrature weights for the current spin nodes, including the spin measure.
   template<class T>
   FullPrecValue integrateMagnetizationDensity(const std::vector<T>& values) const
   {
@@ -62,6 +64,7 @@ public:
 
 private:
   MagnetizationDensity(const MagnetizationDensity& other);
+  /// Integrate virtual spin moves at a fixed spatial position for one particle.
   TinyVector<FullPrecReal, 3> spinIntegral(ParticleSet& particles, TrialWaveFunction& psi,
                                         VirtualParticleSet& virtuals, int particle, RandomBase<FullPrecReal>& rng);
   void prepareNodes(RandomBase<FullPrecReal>* rng = nullptr);

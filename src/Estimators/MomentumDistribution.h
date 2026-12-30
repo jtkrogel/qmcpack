@@ -41,11 +41,13 @@ public:
   const Lattice lattice;
   const Real norm_nofK;
 
+  /// Build the occupation grid at G + twist and record the species layout for all crowds.
   MomentumDistribution(MomentumDistributionInput&& input, const ParticleSet& particles,
                        DataLocality locality = DataLocality::crowd);
   // Compatibility constructor for single-channel tests without a configured ParticleSet.
   MomentumDistribution(MomentumDistributionInput&& input, size_t np, const PosType& twist,
                        const Lattice& lattice, DataLocality locality = DataLocality::crowd);
+  /// Share the immutable k grid and allocate independent phase and contraction buffers.
   MomentumDistribution(const MomentumDistribution& other, DataLocality locality);
   void startBlock(int) override {}
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override;
@@ -61,8 +63,10 @@ private:
                        const Lattice& lattice, const ParticleSet* particles, DataLocality locality);
   MomentumDistribution(const MomentumDistribution& other);
   void allocate();
+  /// Fill the active columns of one k tile for particle or integration positions.
   void computePhases(const PosType* positions, size_t count, size_t kbegin, size_t nk,
                      Matrix<Real>& cosine, Matrix<Real>& sine);
+  /// Contract ratios and phases for particles in [first, last) belonging to one species.
   void contract(size_t first, size_t last, size_t nk, Real* result);
   void evaluateMomentum(const ParticleSet& particles, Real weight);
   void validateParticles(const ParticleSet& particles) const;

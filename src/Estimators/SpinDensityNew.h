@@ -25,16 +25,20 @@ class SpinDensityNew : public OperatorEstBase
 public:
   using QMCT = QMCTraits;
   using FullPrecRealType = QMCT::FullPrecRealType;
+  /// Measure collinear species. The particle set supplies the output context and must outlive all clones.
   SpinDensityNew(SpinDensityInput&& input, const ParticleSet& particles,
                  DataLocality locality = DataLocality::crowd);
+  /// Borrow the lattice and species. RectilinearGrid controls image selection and folding.
   SpinDensityNew(SpinDensityInput&& input, const Lattice& simulation_lattice,
                  const SpeciesSet& species, DataLocality locality = DataLocality::crowd);
   SpinDensityNew(const SpinDensityNew& other, DataLocality locality);
+  /// Reserve bounded storage for sparse crowds. Dense crowds accumulate directly into the histogram.
   void startBlock(int steps) override;
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override;
   void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
                   const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecRealType>& rng) override;
+  /// Merge both queued contributions and dense histograms into the rank histogram.
   void collect(const RefVector<OperatorEstBase>& estimators) override;
   void registerOperatorEstimator(hdf_archive& file) override;
   using OperatorEstBase::zero;
@@ -52,6 +56,7 @@ private:
   const std::vector<int> species_size_;
   RectilinearGrid grid_;
   const std::size_t full_data_size_;
+  /// Maximum queued entries before a dense histogram costs less memory.
   const std::size_t sparse_limit_;
   std::vector<Entry> queue_;
   bool dense_queue_ = false;

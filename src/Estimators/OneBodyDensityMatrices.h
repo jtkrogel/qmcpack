@@ -46,22 +46,27 @@ public:
   using SPOMap = SPOSet::SPOMap;
   enum class Sampling { VOLUME_BASED, METROPOLIS, NO_SAMPLING };
 
+  /// Clone the selected SPOs. With a communicator, all ranks must participate in basis setup.
   OneBodyDensityMatrices(OneBodyDensityMatricesInput&& input, const Lattice& lattice,
                         const SpeciesSet& species, const SPOMap& spomap, const ParticleSet& particles, Communicate* comm = nullptr);
+  /// Share immutable transformations and block layouts. Each crowd owns its SPOs and scratch.
   OneBodyDensityMatrices(const OneBodyDensityMatrices& other, DataLocality locality);
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override;
   void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
                   const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecReal>& rng) override;
   void startBlock(int) override {}
+  /// Register dense or k-resolved matrices and describe the orbital ordering for each output axis.
   void registerOperatorEstimator(hdf_archive& file) override;
 
 private:
+  /// One selected orbital basis, potentially shared by several species within a crowd.
   struct Basis
   {
     CompositeSPOSet<Value> functions;
     std::vector<std::string> names;
     int representative;
+    /// Scale factors on measurement axes. Proposal weights have their own normalization.
     Vector<Real> norms;
     Vector<Real> proposal_norms;
     Vector<Real> effective_all_space_squared_norms;
@@ -91,6 +96,7 @@ private:
       AuxiliaryComponent(AuxiliaryComponent&&) = default;
       AuxiliaryComponent& operator=(AuxiliaryComponent&&) = default;
     };
+    /// Recover missing complex contributions without changing the trial wavefunction.
     std::vector<AuxiliaryComponent> imaginary_components;
     std::vector<AuxiliaryComponent> primary_measurement_components;
     std::vector<std::size_t> component_evaluation_sizes, selected_native_axes;
@@ -127,6 +133,7 @@ private:
   void evaluateMatrix(ParticleSet& particles, TrialWaveFunction& psi, const MCPWalker& walker,
                       RandomBase<FullPrecReal>& rng);
   void validateParticles(const ParticleSet& particles) const;
+  /// Reusable contraction storage. Real trial functions may require complex measurement arithmetic.
   template<class T> struct MeasurementBuffers
   {
     std::vector<Matrix<T>> samples, particle_basis, ratios, integrated_basis, projected_ratios, number_matrix;
@@ -143,7 +150,9 @@ private:
   void generateSampleRatios(ParticleSet& particles, TrialWaveFunction& psi, size_t begin, size_t count,
                             bool individual_ratios, std::vector<Matrix<T>>& ratios);
   bool preferBasisFirst(int particles) const;
+  /// Resolve native contributors, measurement axes and normalization before allocating tiles.
   void prepareSourceBasis(Basis& basis);
+  /// Coordinate setup failures and measurement arithmetic across ranks.
   void applySourceNormalization(Communicate* comm);
   void setupKpointLayouts(Communicate* comm);
   void normalizeBasis(ParticleSet& particles, Communicate* comm = nullptr);
