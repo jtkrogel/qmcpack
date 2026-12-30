@@ -94,7 +94,8 @@ public:
   void recordBorrowed(const InputSection& source, const std::string& key, std::any value)
   {
     recordEffective(key, std::move(value));
-    if (source.wasSupplied(key)) supplied_.insert(key);
+    if (source.wasSupplied(key))
+      supplied_.insert(key);
   }
 
   // Query if a variable has been set

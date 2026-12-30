@@ -86,7 +86,8 @@ std::unique_ptr<SPOSet> FreeOrbitalBuilder::createSPOSetFromXML(xmlNodePtr cur)
 #endif
 #ifndef QMC_COMPLEX
   if (ik < npw)
-    throw std::runtime_error("FreeOrbital: reciprocal cutoff contains too few real plane-wave pairs for requested size");
+    throw std::runtime_error(
+        "FreeOrbital: reciprocal cutoff contains too few real plane-wave pairs for requested size");
 #endif
   auto sposet = std::make_unique<FreeOrbital>(spo_object_name, kpts);
   orbital_provenance::Cell cell;
@@ -95,20 +96,21 @@ std::unique_ptr<SPOSet> FreeOrbitalBuilder::createSPOSetFromXML(xmlNodePtr cur)
   for (int d = 0; d < 3; ++d)
   {
     reduced_twist[d] = twist[d];
-    fully_periodic = fully_periodic && lattice.BoxBConds[d];
-    for (int j = 0; j < 3; ++j) cell[3*d+j] = lattice.R(d,j);
+    fully_periodic   = fully_periodic && lattice.BoxBConds[d];
+    for (int j = 0; j < 3; ++j)
+      cell[3 * d + j] = lattice.R(d, j);
   }
   std::vector<orbital_provenance::Position> vectors(kpts.size());
   for (std::size_t i = 0; i < kpts.size(); ++i)
-    for (int d = 0; d < 3; ++d) vectors[i][d] = kpts[i][d];
+    for (int d = 0; d < 3; ++d)
+      vectors[i][d] = kpts[i][d];
 #ifdef QMC_COMPLEX
   constexpr bool complex_orbitals = true;
 #else
   constexpr bool complex_orbitals = false;
 #endif
-  sposet->setOrbitalProvenance(makePlaneWaveProvenance(spo_object_name, vectors, cell, reduced_twist,
-                                                     complex_orbitals, fully_periodic,
-                                                     8 * std::numeric_limits<RealType>::epsilon()));
+  sposet->setOrbitalProvenance(makePlaneWaveProvenance(spo_object_name, vectors, cell, reduced_twist, complex_orbitals,
+                                                       fully_periodic, 8 * std::numeric_limits<RealType>::epsilon()));
   sposet->report("  ");
   return sposet;
 }

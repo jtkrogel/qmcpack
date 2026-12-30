@@ -151,8 +151,7 @@ public:
 
   // Private CPU measurement clones may expose every already-stored pair.
   // Return the old native packing before enabling the wider scalar output.
-  std::size_t enableAllPairsForMeasurement(std::size_t requested_native,
-                                          std::vector<std::size_t>& native_selection)
+  std::size_t enableAllPairsForMeasurement(std::size_t requested_native, std::vector<std::size_t>& native_selection)
   {
     if (offload_mapper_ || kPoints.size() > std::numeric_limits<int>::max() / 2)
       throw std::runtime_error("C2R complete measurement packing requires a bounded CPU set");

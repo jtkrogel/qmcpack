@@ -25,10 +25,12 @@ const ParticleSet& NEEnergyDensityEstimator::getParticleSet(const PSPool& pool, 
   return *found->second;
 }
 
-NEEnergyDensityEstimator::NEEnergyDensityEstimator(const EnergyDensityInput& input, const PSPool& pool,
+NEEnergyDensityEstimator::NEEnergyDensityEstimator(const EnergyDensityInput& input,
+                                                   const PSPool& pool,
                                                    DataLocality locality)
     : OperatorEstBase(locality, input.get_name(), std::string(EnergyDensityInput::type_tag)),
-      input_(input), dynamic_(getParticleSet(pool, input.get_dynamic())),
+      input_(input),
+      dynamic_(getParticleSet(pool, input.get_dynamic())),
       fixed_(input.get_static().empty() ? nullptr : &getParticleSet(pool, input.get_static())),
       geometry_(input.get_geometry(), dynamic_.getLattice()),
       species_stride_(fields_per_voxel * (geometry_.parameters().npoints + 1)),
@@ -49,7 +51,8 @@ NEEnergyDensityEstimator::NEEnergyDensityEstimator(const EnergyDensityInput& inp
   requires_listener_ = true;
 }
 
-NEEnergyDensityEstimator::NEEnergyDensityEstimator(const EnergyDensityInput& input, const PSPool& pool,
+NEEnergyDensityEstimator::NEEnergyDensityEstimator(const EnergyDensityInput& input,
+                                                   const PSPool& pool,
                                                    const QMCHamiltonian& hamiltonian)
     : NEEnergyDensityEstimator(input, pool)
 {
@@ -57,19 +60,25 @@ NEEnergyDensityEstimator::NEEnergyDensityEstimator(const EnergyDensityInput& inp
   {
     const auto& component = *hamiltonian.getComponent(i);
     term_names_.push_back(component.getName());
-    ion_report_names_.push_back(component.getClassName() == "NonLocalECPotential" ?
-                                component.getName() + "Ion" : component.getName());
+    ion_report_names_.push_back(component.getClassName() == "NonLocalECPotential" ? component.getName() + "Ion"
+                                                                                  : component.getName());
   }
   term_presence_.resize(fields_per_voxel * term_names_.size());
 }
 
 NEEnergyDensityEstimator::NEEnergyDensityEstimator(const NEEnergyDensityEstimator& other, DataLocality locality)
-    : OperatorEstBase(other), input_(other.input_), dynamic_(other.dynamic_), fixed_(other.fixed_),
-      geometry_(other.geometry_), species_stride_(other.species_stride_), ion_count_(other.ion_count_),
-      term_names_(other.term_names_), ion_report_names_(other.ion_report_names_),
+    : OperatorEstBase(other),
+      input_(other.input_),
+      dynamic_(other.dynamic_),
+      fixed_(other.fixed_),
+      geometry_(other.geometry_),
+      species_stride_(other.species_stride_),
+      ion_count_(other.ion_count_),
+      term_names_(other.term_names_),
+      ion_report_names_(other.ion_report_names_),
       term_presence_(other.term_presence_.size())
 {
-  data_locality_ = locality;
+  data_locality_     = locality;
   requires_listener_ = true;
   data_.resize(other.data_.size());
 }
@@ -86,6 +95,7 @@ void NEEnergyDensityEstimator::registerListeners(QMCHamiltonian& leader)
     QMCHamiltonian::mw_registerLocalIonPotentialListener(leader, ions);
   }
 }
+
 ListenerVector<NEEnergyDensityEstimator::Real>::ReportingFunction NEEnergyDensityEstimator::getListener(
     CrowdEnergyValues<Real>& values)
 {
@@ -98,8 +108,11 @@ ListenerVector<NEEnergyDensityEstimator::Real>::ReportingFunction NEEnergyDensit
     rows[walker] = report;
   };
 }
+
 void NEEnergyDensityEstimator::combineActiveReports(const CrowdEnergyValues<Real>& reports,
-    std::vector<Vector<FullPrecReal>>& result, const RefVector<MCPWalker>& walkers, std::size_t particles)
+                                                    std::vector<Vector<FullPrecReal>>& result,
+                                                    const RefVector<MCPWalker>& walkers,
+                                                    std::size_t particles)
 {
   const std::size_t active = walkers.size();
   if (result.size() < active)
@@ -112,7 +125,7 @@ void NEEnergyDensityEstimator::combineActiveReports(const CrowdEnergyValues<Real
   for (const auto& [name, rows] : reports)
   {
     const bool present = std::any_of(rows.begin(), rows.begin() + std::min(active, rows.size()),
-                                  [](const auto& row) { return row.size() != 0; });
+                                     [](const auto& row) { return row.size() != 0; });
     if (present)
     {
       if (rows.size() < active)
@@ -133,8 +146,10 @@ void NEEnergyDensityEstimator::combineActiveReports(const CrowdEnergyValues<Real
     }
   }
 }
+
 void NEEnergyDensityEstimator::recordActiveTerms(const CrowdEnergyValues<Real>& reports,
-                                                 std::size_t active, std::size_t field)
+                                                 std::size_t active,
+                                                 std::size_t field)
 {
   const auto& report_names = field == 2 ? ion_report_names_ : term_names_;
   for (std::size_t i = 0; i < report_names.size(); ++i)
@@ -150,8 +165,11 @@ void NEEnergyDensityEstimator::recordActiveTerms(const CrowdEnergyValues<Real>& 
   }
 }
 
-void NEEnergyDensityEstimator::accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
-    const RefVector<TrialWaveFunction>&, const RefVector<QMCHamiltonian>&, RandomBase<FullPrecReal>&)
+void NEEnergyDensityEstimator::accumulate(const RefVector<MCPWalker>& walkers,
+                                          const RefVector<ParticleSet>& psets,
+                                          const RefVector<TrialWaveFunction>&,
+                                          const RefVector<QMCHamiltonian>&,
+                                          RandomBase<FullPrecReal>&)
 {
   validateWeights(walkers);
   if (walkers.size() != psets.size())
@@ -182,8 +200,14 @@ void NEEnergyDensityEstimator::accumulate(const RefVector<MCPWalker>& walkers, c
           throw std::runtime_error("EnergyDensity: walker simulation cell differs from configured dynamic set");
   }
   const auto bounds = [&]() {
-    try { return geometry_.makeBounds(); }
-    catch (const UniformCommunicateError& error) { throw std::runtime_error(error.what()); }
+    try
+    {
+      return geometry_.makeBounds();
+    }
+    catch (const UniformCommunicateError& error)
+    {
+      throw std::runtime_error(error.what());
+    }
   }();
   combineActiveReports(kinetic_values_, reduced_kinetic_, walkers, dynamic_.getTotalNum());
   combineActiveReports(local_pot_values_, reduced_potential_, walkers, dynamic_.getTotalNum());
@@ -204,8 +228,11 @@ void NEEnergyDensityEstimator::accumulate(const RefVector<MCPWalker>& walkers, c
       for (auto& row : rows)
         row.resize(0);
 }
-void NEEnergyDensityEstimator::evaluate(const ParticleSet& particles, FullPrecReal weight, std::size_t walker,
-                                       const RectilinearGrid::Bounds& bounds)
+
+void NEEnergyDensityEstimator::evaluate(const ParticleSet& particles,
+                                        FullPrecReal weight,
+                                        std::size_t walker,
+                                        const RectilinearGrid::Bounds& bounds)
 {
   if (weight == 0)
     return;
@@ -213,7 +240,7 @@ void NEEnergyDensityEstimator::evaluate(const ParticleSet& particles, FullPrecRe
   for (int p = 0; p < particles.getTotalNum(); ++p)
   {
     const auto voxel = geometry_.index(RectilinearGrid::Position(particles.R[p]), bounds).value_or(outside);
-    auto* fields = data_.data() + particles.GroupID[p] * species_stride_ + fields_per_voxel * voxel;
+    auto* fields     = data_.data() + particles.GroupID[p] * species_stride_ + fields_per_voxel * voxel;
     fields[0] += weight;
     fields[1] += weight * reduced_kinetic_[walker][p];
     fields[2] += weight * reduced_potential_[walker][p];
@@ -309,8 +336,8 @@ void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
   {
     std::vector<int> count_shape;
     const std::string path = my_name_ + "/variables/nsamples";
-    const hsize_t blocks = h5desc_.front().validateLayout(file);
-    const bool has_count = file.getShape<std::uint64_t>(path, count_shape);
+    const hsize_t blocks   = h5desc_.front().validateLayout(file);
+    const bool has_count   = file.getShape<std::uint64_t>(path, count_shape);
     if ((has_count && (count_shape.size() != 2 || count_shape[1] != 1 || count_shape[0] != blocks)) ||
         (!has_count && blocks != 0))
       throw std::runtime_error("EnergyDensity: sample counts and measurement histories are out of sync");
@@ -376,7 +403,8 @@ void NEEnergyDensityEstimator::write(hdf_archive& file)
   sample_cursor_ = file.append(count, "nsamples", sample_cursor_);
   file.pop();
 
-  static constexpr std::array<const char*, fields_per_voxel> fields{"dynamic_kinetic", "dynamic_potential", "fixed_potential"};
+  static constexpr std::array<const char*, fields_per_voxel> fields{"dynamic_kinetic", "dynamic_potential",
+                                                                    "fixed_potential"};
   for (std::size_t i = 0; i < term_presence_.size(); ++i)
     if (term_presence_[i] && !written_terms_[i])
     {

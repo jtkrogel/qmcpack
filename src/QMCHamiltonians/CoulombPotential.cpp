@@ -406,7 +406,7 @@ void CoulombPotential::mw_evaluatePerParticle(const RefVectorWithLeader<Operator
     if (is_AA)
     {
       const auto& measured = is_active ? pset : pset_ions;
-      value = evaluate_spAA(measured.getDistTableAA(myTableIndex), measured.Z.first_address(), va_sample,
+      value                = evaluate_spAA(measured.getDistTableAA(myTableIndex), measured.Z.first_address(), va_sample,
                             is_active ? listeners : ion_listeners);
     }
     else
@@ -444,7 +444,8 @@ void CoulombPotential::createResource(ResourceCollection& collection) const
 {
   auto resource = std::make_unique<CoulombPotentialMultiWalkerResource>();
   resource->va_samples.resize(Pa.getTotalNum());
-  if (!is_AA) resource->vb_samples.resize(Pb.getTotalNum());
+  if (!is_AA)
+    resource->vb_samples.resize(Pb.getTotalNum());
   collection.addResource(std::move(resource));
 }
 

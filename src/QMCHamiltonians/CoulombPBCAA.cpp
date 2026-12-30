@@ -322,7 +322,7 @@ void CoulombPBCAA::mw_evaluatePerParticle(const RefVectorWithLeader<OperatorBase
       RefVectorWithLeader<OperatorBase> source_operator(o_leader, {o_leader});
       RefVectorWithLeader<ParticleSet> source_particles(o_leader.Ps, {o_leader.Ps});
       const auto short_range = o_leader.mw_evalSRPerParticle(source_operator, source_particles);
-      auto& values = o_leader.static_particle_values_;
+      auto& values           = o_leader.static_particle_values_;
       values.resize(num_centers);
       for (int ion = 0; ion < num_centers; ++ion)
         values[ion] = short_range(ion, 0) + pp_consts[ion];

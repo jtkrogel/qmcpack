@@ -48,7 +48,7 @@ void SpinDensityInput::readGeometry(const InputSection& input)
   input_section_.recordEffective("report", write_report_);
   input_section_.recordEffective("save_memory", save_memory_);
   input_section_.recordEffective("folding", folding_);
-  have_dr_ = set(dr_, "dr");
+  have_dr_     = set(dr_, "dr");
   have_corner_ = set(corner_, "corner");
   have_center_ = set(center_, "center");
   PosType counts;
@@ -56,7 +56,8 @@ void SpinDensityInput::readGeometry(const InputSection& input)
   if (have_grid_)
     for (int d = 0; d < DIM; ++d)
       grid_[d] = static_cast<int>(counts[d]);
-  if (have_grid_) input_section_.recordEffective("grid", grid_);
+  if (have_grid_)
+    input_section_.recordEffective("grid", grid_);
   have_cell_ = input.has("cell");
   if (have_cell_)
   {
@@ -83,7 +84,8 @@ void SpinDensityInput::validateParameters(const InputSection& input, const std::
     throw UniformCommunicateError(context + "provide exactly one of dr or grid");
   if (input.has("grid"))
     for (Real count : input.get<PosType>("grid"))
-      if (!qmcplusplus::isfinite(count) || count < 1 || count > std::numeric_limits<int>::max() || count != std::trunc(count))
+      if (!qmcplusplus::isfinite(count) || count < 1 || count > std::numeric_limits<int>::max() ||
+          count != std::trunc(count))
         throw UniformCommunicateError(context + "grid dimensions must be positive representable integers");
   for (const auto& tag : {"corner", "center", "dr"})
     if (input.has(tag))

@@ -17,26 +17,32 @@
 namespace qmcplusplus
 {
 class SpeciesSet;
-namespace testing { class SpinDensityNewTests; }
+namespace testing
+{
+class SpinDensityNewTests;
+}
 
 /** Per-species unconditional occupancy with dense or bounded sparse crowd storage. */
 class SpinDensityNew : public OperatorEstBase
 {
 public:
-  using QMCT = QMCTraits;
+  using QMCT             = QMCTraits;
   using FullPrecRealType = QMCT::FullPrecRealType;
   /// Measure collinear species. The particle set supplies the output context and must outlive all clones.
-  SpinDensityNew(SpinDensityInput&& input, const ParticleSet& particles,
-                 DataLocality locality = DataLocality::crowd);
+  SpinDensityNew(SpinDensityInput&& input, const ParticleSet& particles, DataLocality locality = DataLocality::crowd);
   /// Borrow the lattice and species. RectilinearGrid controls image selection and folding.
-  SpinDensityNew(SpinDensityInput&& input, const Lattice& simulation_lattice,
-                 const SpeciesSet& species, DataLocality locality = DataLocality::crowd);
+  SpinDensityNew(SpinDensityInput&& input,
+                 const Lattice& simulation_lattice,
+                 const SpeciesSet& species,
+                 DataLocality locality = DataLocality::crowd);
   SpinDensityNew(const SpinDensityNew& other, DataLocality locality);
   /// Reserve bounded storage for sparse crowds. Dense crowds accumulate directly into the histogram.
   void startBlock(int steps) override;
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override;
-  void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
-                  const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>& hams,
+  void accumulate(const RefVector<MCPWalker>& walkers,
+                  const RefVector<ParticleSet>& psets,
+                  const RefVector<TrialWaveFunction>& wfns,
+                  const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecRealType>& rng) override;
   /// Merge both queued contributions and dense histograms into the rank histogram.
   void collect(const RefVector<OperatorEstBase>& estimators) override;
@@ -50,7 +56,11 @@ private:
   std::size_t getFullDataSize() const override { return full_data_size_; }
   static std::size_t checkedDataSize(const SpeciesSet& species, const RectilinearGrid& grid);
   void accumulateToData(std::size_t point, FullPrecRealType weight);
-  struct Entry { std::size_t point; FullPrecRealType weight; };
+  struct Entry
+  {
+    std::size_t point;
+    FullPrecRealType weight;
+  };
   const SpinDensityInput input_;
   const SpeciesSet& species_;
   const std::vector<int> species_size_;

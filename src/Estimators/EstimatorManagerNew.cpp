@@ -110,33 +110,34 @@ bool ordinaryGroupName(const std::string& name)
 static_assert(std::numeric_limits<int>::max() <= std::numeric_limits<std::uint32_t>::max());
 void validateScalarStorage(const ScalarEstimatorBase& estimator, std::size_t available)
 {
-  if (estimator.FirstIndex < 0 || estimator.size() < 0 ||
-      static_cast<std::size_t>(estimator.FirstIndex) > available ||
+  if (estimator.FirstIndex < 0 || estimator.size() < 0 || static_cast<std::size_t>(estimator.FirstIndex) > available ||
       static_cast<std::size_t>(estimator.size()) > available - estimator.FirstIndex)
     throw std::runtime_error("EstimatorManagerNew: crowd scalar payload lies outside the rank record");
 }
+
 void encodeCounters(const std::uint64_t* values, std::size_t count, std::uint64_t* limbs)
 {
   constexpr std::uint64_t mask = std::numeric_limits<std::uint32_t>::max();
   for (std::size_t i = 0; i < count; ++i)
   {
-    limbs[2 * i] = values[i] & mask;
+    limbs[2 * i]     = values[i] & mask;
     limbs[2 * i + 1] = values[i] >> 32;
   }
 }
+
 bool decodeCounterSums(const std::uint64_t* limbs, std::size_t count, std::uint64_t* values)
 {
   constexpr std::uint64_t mask = std::numeric_limits<std::uint32_t>::max();
-  bool valid = true;
+  bool valid                   = true;
   for (std::size_t i = 0; i < count; ++i)
   {
     const auto high = limbs[2 * i + 1] + (limbs[2 * i] >> 32);
-    valid = valid && high <= mask;
-    values[i] = (high << 32) | (limbs[2 * i] & mask);
+    valid           = valid && high <= mask;
+    values[i]       = (high << 32) | (limbs[2 * i] & mask);
   }
   return valid;
 }
-}
+} // namespace
 
 using SPOMap = SPOSet::SPOMap;
 
@@ -158,6 +159,7 @@ int EstimatorManagerNew::addEstOperator(std::unique_ptr<OperatorEstBase> estimat
   operator_ests_.push_back(std::move(estimator));
   return operator_ests_.size() - 1;
 }
+
 void EstimatorManagerNew::validateOperatorNames() const
 {
   std::set<std::string> names;
@@ -182,7 +184,7 @@ bool EstimatorManagerNew::createEstimator(EstimatorInput& input, Args&&... args)
   if (has<EstInputType>(input))
   {
     addEstOperator(std::make_unique<typename EstInputType::Consumer>(std::move(std::get<EstInputType>(input)),
-                                                                    std::forward<Args>(args)...));
+                                                                     std::forward<Args>(args)...));
     return true;
   }
   else
@@ -234,7 +236,7 @@ std::optional<Tensor<int, 3>> getTiling(const Tensor<OperatorEstBase::Real, 3>& 
   for (int i = 0; i < 3; ++i)
     for (int j = 0; j < 3; ++j)
     {
-      const auto value = transform(i, j);
+      const auto value   = transform(i, j);
       const auto rounded = std::round(value);
       if (!qmcplusplus::isfinite(value) || std::abs(value - rounded) > 1e-6 ||
           std::abs(rounded) > std::numeric_limits<int>::max())
@@ -244,7 +246,9 @@ std::optional<Tensor<int, 3>> getTiling(const Tensor<OperatorEstBase::Real, 3>& 
   return tiling;
 }
 
-void validateTarget(const std::string& name, const std::string& target, const ParticleSet& pset,
+void validateTarget(const std::string& name,
+                    const std::string& target,
+                    const ParticleSet& pset,
                     const ParticleSetPool::PoolType& pset_pool)
 {
   if (target != pset.getName())
@@ -272,12 +276,14 @@ void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
     names.insert(estimator->getMyName());
   for (const auto& input : emi.get_estimator_inputs())
   {
-    const auto name = std::visit([](const auto& value) -> std::string {
-      if constexpr (std::is_same_v<std::decay_t<decltype(value)>, std::monostate>)
-        throw UniformCommunicateError("EstimatorManagerNew: uninitialized operator input");
-      else
-        return value.get_name();
-    }, input);
+    const auto name = std::visit(
+        [](const auto& value) -> std::string {
+          if constexpr (std::is_same_v<std::decay_t<decltype(value)>, std::monostate>)
+            throw UniformCommunicateError("EstimatorManagerNew: uninitialized operator input");
+          else
+            return value.get_name();
+        },
+        input);
 
     if (const auto* energy = std::get_if<EnergyDensityInput>(&input))
       validateTarget(name, energy->get_dynamic(), pset, pset_pool);
@@ -308,7 +314,7 @@ void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
                                     "cannot construct an estimator from estimator input object.");
 
   const auto primitive_cell = operator_ests_.empty() ? std::nullopt : findPrimitiveCell(twf);
-  const auto tiling = primitive_cell ? getTiling(*primitive_cell, pset.getLattice()) : std::nullopt;
+  const auto tiling         = primitive_cell ? getTiling(*primitive_cell, pset.getLattice()) : std::nullopt;
   for (auto& estimator : operator_ests_)
   {
     estimator->setOutputParticles(pset);
@@ -362,7 +368,7 @@ void EstimatorManagerNew::reset()
   for (int i = 0; i < scalar_ests_.size(); i++)
     scalar_ests_[i]->add2Record(BlockAverages);
   // possibly redundant variable
-  max4ascii = BlockAverages.size();
+  max4ascii  = BlockAverages.size();
   FieldWidth = 20;
   validateOperatorNames();
 }
@@ -459,7 +465,7 @@ void EstimatorManagerNew::openOutputFiles(const std::string& root_name, bool app
 {
   const std::filesystem::path scalar_path = root_name + ".scalar.dat";
   const std::filesystem::path stat_path   = root_name + ".stat.h5";
-  const bool continuing = append && std::filesystem::exists(stat_path);
+  const bool continuing                   = append && std::filesystem::exists(stat_path);
   const bool scalar_header =
       !continuing || !std::filesystem::exists(scalar_path) || std::filesystem::file_size(scalar_path) == 0;
   Archive = std::make_unique<std::ofstream>(scalar_path, continuing ? std::ios::app : std::ios::out);
@@ -471,7 +477,7 @@ void EstimatorManagerNew::openOutputFiles(const std::string& root_name, bool app
     *Archive << std::scientific << std::right << std::setprecision(10);
 
   h5desc.clear();
-  h_file = std::make_unique<hdf_archive>();
+  h_file            = std::make_unique<hdf_archive>();
   const bool opened = continuing ? h_file->open(stat_path, H5F_ACC_RDWR) : h_file->create(stat_path);
   if (!opened)
     throw std::runtime_error("cannot open HDF output " + stat_path.string());
@@ -783,7 +789,7 @@ void EstimatorManagerNew::writeQMCMethod(hdf_archive& file, const std::string& e
     if (count > 0)
     {
       std::string previous_method;
-      int previous_end = -1;
+      int previous_end           = -1;
       const std::string previous = std::to_string(count - 1);
       file.read(previous_method, previous + "/method");
       file.read(previous_end, previous + "/block_end");

@@ -49,11 +49,12 @@ bool allFiniteBits(const Float* values, std::size_t size, UInt exponent_mask)
   }
   return invalid == 0;
 }
-}
-bool allFinite(const float* values, std::size_t size)
-{ return allFiniteBits(values, size, std::uint32_t(0x7f800000)); }
+} // namespace
+bool allFinite(const float* values, std::size_t size) { return allFiniteBits(values, size, std::uint32_t(0x7f800000)); }
 bool allFinite(const double* values, std::size_t size)
-{ return allFiniteBits(values, size, std::uint64_t(0x7ff0000000000000)); }
+{
+  return allFiniteBits(values, size, std::uint64_t(0x7ff0000000000000));
+}
 
 bool isinf(float a) { return std::isinf(a); }
 bool isinf(double a) { return std::isinf(a); }

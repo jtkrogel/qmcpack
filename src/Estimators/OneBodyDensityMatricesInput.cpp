@@ -18,8 +18,9 @@
 
 namespace qmcplusplus
 {
-void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::writeCustomValue(
-    hdf_archive& file, const std::string& key, const std::any& value) const
+void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::writeCustomValue(hdf_archive& file,
+                                                                                       const std::string& key,
+                                                                                       const std::any& value) const
 {
   if (const auto* basis = std::any_cast<std::pair<std::string, std::vector<std::string>>>(&value))
   {
@@ -40,7 +41,8 @@ void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::writeCusto
 
 
 template bool InputSection::setIfInInput<qmcplusplus::OneBodyDensityMatricesInput::Normalization>(
-    qmcplusplus::OneBodyDensityMatricesInput::Normalization& var, const std::string& tag);
+    qmcplusplus::OneBodyDensityMatricesInput::Normalization& var,
+    const std::string& tag);
 
 template bool InputSection::setIfInInput<qmcplusplus::OneBodyDensityMatricesInput::Integrator>(
     qmcplusplus::OneBodyDensityMatricesInput::Integrator& var,
@@ -63,16 +65,16 @@ std::any makeDensityMatrixBasisInput(xmlNodePtr node, std::string& value_label)
   public:
     BasisSection()
     {
-      section_name = "basis";
-      attributes = {"species", "sposets"};
-      strings = {"species"};
+      section_name  = "basis";
+      attributes    = {"species", "sposets"};
+      strings       = {"species"};
       multi_strings = {"sposets"};
-      required = {"species", "sposets"};
+      required      = {"species", "sposets"};
     }
   } section;
   section.readXML(node);
   const auto species = section.get<std::string>("species");
-  const auto names = section.get<std::vector<std::string>>("sposets");
+  const auto names   = section.get<std::vector<std::string>>("sposets");
   if (species.empty() || names.empty())
     throw UniformCommunicateError("OneBodyDensityMatrices: basis requires species and at least one sposet");
   value_label = "species_basis";
@@ -89,8 +91,8 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
   setIfInInput(kpoint_resolved_, "kpoint_resolved");
   setIfInInput(use_drift_, "use_drift");
   const bool legacy_normalized = setIfInInput(normalized_, "normalized");
-  const bool legacy_volume = setIfInInput(volume_normalized_, "volume_normed");
-  const bool explicit_mode = setIfInInput(normalization_, "normalization");
+  const bool legacy_volume     = setIfInInput(volume_normalized_, "volume_normed");
+  const bool explicit_mode     = setIfInInput(normalization_, "normalization");
   if (!explicit_mode && legacy_normalized)
     normalization_ = normalized_ ? Normalization::SOURCE : Normalization::NUMERICAL;
   input_section_.recordEffective("normalization", normalization_);
@@ -100,7 +102,8 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
     app_warning() << "OneBodyDensityMatrices: normalized and volume_normed are deprecated and soon to be removed; "
                   << "use normalization=source|numerical. volume_normed does not impose a scale.\n";
   if (explicit_mode && legacy_normalized && normalized_ != (normalization_ == Normalization::SOURCE))
-    app_warning() << "OneBodyDensityMatrices: inconsistent legacy normalized value ignored in favor of normalization.\n";
+    app_warning()
+        << "OneBodyDensityMatrices: inconsistent legacy normalized value ignored in favor of normalization.\n";
 
   setIfInInput(rstats_, "rstats");
   setIfInInput(write_acceptance_ratio_, "acceptance_ratio");
@@ -143,18 +146,20 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
 
 void OneBodyDensityMatricesInput::resolveBoundary(bool periodic)
 {
-  if (periodic) useFullPeriodicRegion();
+  if (periodic)
+    useFullPeriodicRegion();
   else if (!has_integrator())
   {
     integrator_ = Integrator::DENSITY;
-    input_section_.recordEffective("integrator",integrator_);
+    input_section_.recordEffective("integrator", integrator_);
   }
   if (!periodic && integrator_ == Integrator::DENSITY)
   {
     if (has_density_fraction() && density_fraction_ != 1)
-      throw UniformCommunicateError("OneBodyDensityMatrices: all-space OBC density sampling requires density_fraction=1; uniform/envelope components are unavailable");
+      throw UniformCommunicateError("OneBodyDensityMatrices: all-space OBC density sampling requires "
+                                    "density_fraction=1; uniform/envelope components are unavailable");
     density_fraction_ = 1;
-    input_section_.recordEffective("density_fraction",density_fraction_);
+    input_section_.recordEffective("density_fraction", density_fraction_);
   }
   if (integrator_ == Integrator::UNIFORM_GRID && input_section_.wasSupplied("samples"))
     throw UniformCommunicateError("OneBodyDensityMatrices: uniform_grid sample count is defined by points");
@@ -166,7 +171,8 @@ void OneBodyDensityMatricesInput::useFullPeriodicRegion()
 {
   input_section_.recordEffective("requested_scale", scale_);
   if (scale_ != 1)
-    app_warning() << "OneBodyDensityMatrices: scale cropping is deprecated and inconsistent with full-cell periodic measurement; using scale=1.\n";
+    app_warning() << "OneBodyDensityMatrices: scale cropping is deprecated and inconsistent with full-cell periodic "
+                     "measurement; using scale=1.\n";
   scale_ = 1;
   input_section_.recordEffective("scale", scale_);
 }

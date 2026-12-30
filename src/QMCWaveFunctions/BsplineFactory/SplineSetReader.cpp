@@ -166,25 +166,28 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
       input_source_stamp = std::to_string(std::filesystem::file_size(mybuilder->H5FileName)) + ":" +
           std::to_string(std::filesystem::last_write_time(mybuilder->H5FileName).time_since_epoch().count());
     }
-    catch (const std::filesystem::filesystem_error&) {}
-  std::vector<int> input_bands{bandgroup.getNumSPOs(),int(use_duplex_splines_),int(rotate),int(checkNorm)};
+    catch (const std::filesystem::filesystem_error&)
+    {}
+  std::vector<int> input_bands{bandgroup.getNumSPOs(), int(use_duplex_splines_), int(rotate), int(checkNorm)};
   std::vector<double> input_frame;
-  for (int d=0; d<3; ++d)
+  for (int d = 0; d < 3; ++d)
   {
     input_frame.push_back(mybuilder->TargetPtcl.getLattice().BoxBConds[d]);
-    for (int j=0; j<3; ++j)
+    for (int j = 0; j < 3; ++j)
     {
-      input_frame.push_back(mybuilder->PrimCell.R(d,j));
-      input_frame.push_back(mybuilder->TargetPtcl.getLattice().R(d,j));
+      input_frame.push_back(mybuilder->PrimCell.R(d, j));
+      input_frame.push_back(mybuilder->TargetPtcl.getLattice().R(d, j));
     }
   }
-  for (int i=0; i<N; ++i)
+  for (int i = 0; i < N; ++i)
   {
-    const int original=bspline->BandIndexMap[i];
-    const auto& band=bandgroup.myBands[original];
-    input_bands.insert(input_bands.end(),{spin,band.TwistIndex,band.BandIndex,
-        int(use_duplex_splines_ && bspline->MakeTwoCopies[original])});
-    for (int d=0; d<3; ++d) input_frame.push_back(mybuilder->primcell_kpoints[band.TwistIndex][d]);
+    const int original = bspline->BandIndexMap[i];
+    const auto& band   = bandgroup.myBands[original];
+    input_bands.insert(input_bands.end(),
+                       {spin, band.TwistIndex, band.BandIndex,
+                        int(use_duplex_splines_ && bspline->MakeTwoCopies[original])});
+    for (int d = 0; d < 3; ++d)
+      input_frame.push_back(mybuilder->primcell_kpoints[band.TwistIndex][d]);
   }
   SplineConstructionData construction(N);
   bool foundspline = lookforSplineDataDumpFile(bandgroup, bspline->getKeyword(), sizeof(ST));
@@ -197,13 +200,14 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
     std::string cached_source_file, cached_source_stamp;
     std::vector<int> cached_bands;
     std::vector<double> cached_frame;
-    const bool same_inputs = !input_source_stamp.empty() &&
-        h5f.readEntry(cached_source_file,"orbital_source_file") && cached_source_file == input_source_file &&
-        h5f.readEntry(cached_source_stamp,"orbital_source_stamp") && cached_source_stamp == input_source_stamp &&
-        h5f.readEntry(cached_bands,"orbital_source_bands") && cached_bands == input_bands &&
-        h5f.readEntry(cached_frame,"orbital_source_frame") && cached_frame == input_frame;
+    const bool same_inputs = !input_source_stamp.empty() && h5f.readEntry(cached_source_file, "orbital_source_file") &&
+        cached_source_file == input_source_file && h5f.readEntry(cached_source_stamp, "orbital_source_stamp") &&
+        cached_source_stamp == input_source_stamp && h5f.readEntry(cached_bands, "orbital_source_bands") &&
+        cached_bands == input_bands && h5f.readEntry(cached_frame, "orbital_source_frame") &&
+        cached_frame == input_frame;
     int metric_schema = 0;
-    foundspline = same_inputs && h5f.readEntry(metric_schema, "orbital_metric_schema") && metric_schema == SplineConstructionData::schema_version &&
+    foundspline       = same_inputs && h5f.readEntry(metric_schema, "orbital_metric_schema") &&
+        metric_schema == SplineConstructionData::schema_version &&
         h5f.readEntry(construction.values, "orbital_metric_values") && construction.valid(N) &&
         SplineUtils<ST>::read(multi_splines, h5f);
     if (foundspline)
@@ -248,7 +252,8 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
     for (int i = 0; i < N; ++i)
       valid = valid && construction.owners[i] == 1 && construction.errors[i] == 0;
     if (!valid)
-      throw UniformCommunicateError("Spline construction: source metric/phase failed or band ownership is inconsistent");
+      throw UniformCommunicateError(
+          "Spline construction: source metric/phase failed or band ownership is inconsistent");
 
     if (saveSplineCoefs && myComm.rank() == 0)
     {
@@ -264,10 +269,10 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
       int metric_schema = SplineConstructionData::schema_version;
       h5f.write(metric_schema, "orbital_metric_schema");
       h5f.write(construction.values, "orbital_metric_values");
-      h5f.write(input_source_file,"orbital_source_file");
-      h5f.write(input_source_stamp,"orbital_source_stamp");
-      h5f.write(input_bands,"orbital_source_bands");
-      h5f.write(input_frame,"orbital_source_frame");
+      h5f.write(input_source_file, "orbital_source_file");
+      h5f.write(input_source_stamp, "orbital_source_stamp");
+      h5f.write(input_bands, "orbital_source_bands");
+      h5f.write(input_frame, "orbital_source_frame");
       h5f.close();
       app_log() << "  Stored spline coefficients in " << splinefile << " for potential reuse. The writing time is "
                 << now.elapsed() << " sec." << std::endl;
@@ -290,46 +295,48 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
     fully_periodic = fully_periodic && mybuilder->TargetPtcl.getLattice().BoxBConds[d];
     for (int j = 0; j < 3; ++j)
     {
-      simulation_cell[3*d+j] = mybuilder->TargetPtcl.getLattice().R(d,j);
-      primitive_cell[3*d+j] = mybuilder->PrimCell.R(d,j);
+      simulation_cell[3 * d + j] = mybuilder->TargetPtcl.getLattice().R(d, j);
+      primitive_cell[3 * d + j]  = mybuilder->PrimCell.R(d, j);
     }
   }
   std::vector<SplineBandConstruction> source_bands;
   source_bands.reserve(N);
   for (int i = 0; i < N; ++i)
   {
-    const int original = bspline->BandIndexMap[i];
-    const auto& band = bandgroup.myBands[original];
-    const auto& k = mybuilder->primcell_kpoints[band.TwistIndex];
+    const int original   = bspline->BandIndexMap[i];
+    const auto& band     = bandgroup.myBands[original];
+    const auto& k        = mybuilder->primcell_kpoints[band.TwistIndex];
     const auto cartesian = mybuilder->PrimCell.k_cart(k);
     orbital_provenance::SourceOrbital source;
-    source.format = "eshdf_plane_wave";
-    source.file = input_source_file;
-    source.dataset = psi_g_path(band.TwistIndex, spin, band.BandIndex);
-    source.spin = spin; source.kpoint = band.TwistIndex; source.band = band.BandIndex;
+    source.format           = "eshdf_plane_wave";
+    source.file             = input_source_file;
+    source.dataset          = psi_g_path(band.TwistIndex, spin, band.BandIndex);
+    source.spin             = spin;
+    source.kpoint           = band.TwistIndex;
+    source.band             = band.BandIndex;
     source.phase_convention = "sum_G c_G exp(+i (G+k).r)";
-    source.representation = use_duplex_splines_ ? "cubic_periodic_part_then_bloch" : "cubic_bloch_function";
-    source.storage_type = sizeof(ST) == sizeof(float) ? "float32" : "float64";
-    source.defining_cell = primitive_cell;
-    source.reduced_k = orbital_provenance::Position{k[0],k[1],k[2]};
-    source.cartesian_k = orbital_provenance::Position{cartesian[0],cartesian[1],cartesian[2]};
-    source.fourier_mesh = std::array<int,3>{mybuilder->MeshSize[0],mybuilder->MeshSize[1],mybuilder->MeshSize[2]};
-    const auto* row = construction.values.data() + i * SplineConstructionData::columns;
+    source.representation   = use_duplex_splines_ ? "cubic_periodic_part_then_bloch" : "cubic_bloch_function";
+    source.storage_type     = sizeof(ST) == sizeof(float) ? "float32" : "float64";
+    source.defining_cell    = primitive_cell;
+    source.reduced_k        = orbital_provenance::Position{k[0], k[1], k[2]};
+    source.cartesian_k      = orbital_provenance::Position{cartesian[0], cartesian[1], cartesian[2]};
+    source.fourier_mesh = std::array<int, 3>{mybuilder->MeshSize[0], mybuilder->MeshSize[1], mybuilder->MeshSize[2]};
+    const auto* row     = construction.values.data() + i * SplineConstructionData::columns;
 #ifdef QMC_COMPLEX
-    const FourierOrbitalNorms moments{row[0],std::nullopt};
+    const FourierOrbitalNorms moments{row[0], std::nullopt};
 #else
-    const FourierOrbitalNorms moments{row[0],std::complex<double>(row[1],row[2])};
+    const FourierOrbitalNorms moments{row[0], std::complex<double>(row[1], row[2])};
 #endif
-    source_bands.push_back({std::move(source),moments,{row[3],row[4]},
-                           use_duplex_splines_ && bspline->MakeTwoCopies[original]});
+    source_bands.push_back(
+        {std::move(source), moments, {row[3], row[4]}, use_duplex_splines_ && bspline->MakeTwoCopies[original]});
   }
 #ifdef QMC_COMPLEX
   constexpr bool complex_build = true;
 #else
   constexpr bool complex_build = false;
 #endif
-  bspline->setOrbitalProvenance(makeSplineOrbitalProvenance(my_name,source_bands,simulation_cell,
-      fully_periodic,complex_build,bandgroup.getNumSPOs()));
+  bspline->setOrbitalProvenance(makeSplineOrbitalProvenance(my_name, source_bands, simulation_cell, fully_periodic,
+                                                            complex_build, bandgroup.getNumSPOs()));
   return bspline;
 }
 
@@ -348,7 +355,7 @@ void SplineSetReader<ST>::initialize_spline_pio_gather(const int spin,
   //distribute bands over processor groups
   const int orb_block_start = use_duplex_splines_ ? block_offsets[iblock] / 2 : block_offsets[iblock];
   const int orb_block_end   = use_duplex_splines_ ? block_offsets[iblock + 1] / 2 : block_offsets[iblock + 1];
-  const int Nbands          = std::max(0, std::min(orb_block_end, bandgroup.getNumDistinctOrbitals()) - orb_block_start);
+  const int Nbands = std::max(0, std::min(orb_block_end, bandgroup.getNumDistinctOrbitals()) - orb_block_start);
   const int Nprocs          = comm.size();
   const int Nbandgroups     = Nbands > 0 ? std::min(Nbands, Nprocs) : 1;
 
@@ -370,7 +377,7 @@ void SplineSetReader<ST>::initialize_spline_pio_gather(const int spin,
     constexpr bool square_periodic = true;
 #endif
     const CubicSplineSpectrum interpolation{{mybuilder->MeshSize[0], mybuilder->MeshSize[1], mybuilder->MeshSize[2]},
-                                           !use_duplex_splines_};
+                                            !use_duplex_splines_};
     SplineBandMetrics metrics(mybuilder->Gvecs[0], interpolation, square_periodic);
     auto& group_leader_comm = band_group_comm.getInterGroupComm();
     hdf_archive h5f;
@@ -385,7 +392,7 @@ void SplineSetReader<ST>::initialize_spline_pio_gather(const int spin,
         try
         {
           readOneOrbitalCoefs(psi_g_path(ti, spin, cur_band.BandIndex), h5f, cG);
-          const auto& k = mybuilder->primcell_kpoints[ti];
+          const auto& k      = mybuilder->primcell_kpoints[ti];
           const auto moments = metrics.evaluate(ti, {k[0], k[1], k[2]}, cG, mybuilder->TargetPtcl.isSpinor());
           oneband.fft_spline(cG, mybuilder->Gvecs[0], k, rotate);
           construction.record(iorb, moments, oneband.getRotatePhase());
@@ -401,8 +408,8 @@ void SplineSetReader<ST>::initialize_spline_pio_gather(const int spin,
         {
           construction.owners[iorb] = 1;
           construction.errors[iorb] = 1;
-          app_error() << "Spline construction: source band " << cur_band.BandIndex << " at k-point "
-                      << ti << ": " << error.what() << std::endl;
+          app_error() << "Spline construction: source band " << cur_band.BandIndex << " at k-point " << ti << ": "
+                      << error.what() << std::endl;
         }
       }
     }

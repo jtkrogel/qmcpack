@@ -25,10 +25,17 @@ OperatorEstBase::OperatorEstBase(DataLocality data_locality, const std::string& 
 {}
 
 OperatorEstBase::OperatorEstBase(const OperatorEstBase& oth)
-    : data_locality_(oth.data_locality_), my_name_(oth.my_name_), my_type_(oth.my_type_),
-      output_particles_(oth.output_particles_), output_tile_matrix_(oth.output_tile_matrix_),
-      output_primitive_cell_(oth.output_primitive_cell_), output_wavefunction_(oth.output_wavefunction_), output_hamiltonian_(oth.output_hamiltonian_),
-      particle_context_known_(oth.particle_context_known_), particle_is_spinor_(oth.particle_is_spinor_), walkers_weight_(0)
+    : data_locality_(oth.data_locality_),
+      my_name_(oth.my_name_),
+      my_type_(oth.my_type_),
+      output_particles_(oth.output_particles_),
+      output_tile_matrix_(oth.output_tile_matrix_),
+      output_primitive_cell_(oth.output_primitive_cell_),
+      output_wavefunction_(oth.output_wavefunction_),
+      output_hamiltonian_(oth.output_hamiltonian_),
+      particle_context_known_(oth.particle_context_known_),
+      particle_is_spinor_(oth.particle_is_spinor_),
+      walkers_weight_(0)
 {}
 
 std::optional<int> OperatorEstBase::validateOutputIdentity(hdf_archive& file,
@@ -38,10 +45,9 @@ std::optional<int> OperatorEstBase::validateOutputIdentity(hdf_archive& file,
   if (!file.is_group(my_name_))
     return std::nullopt;
   const std::string metadata = my_name_ + "/output_metadata";
-  int existing_version = -1;
+  int existing_version       = -1;
   std::string existing_name, existing_type;
-  if (!file.is_group(metadata) ||
-      !file.readEntry(existing_version, metadata + "/schema_version") ||
+  if (!file.is_group(metadata) || !file.readEntry(existing_version, metadata + "/schema_version") ||
       (existing_version != schema_version && existing_version != append_compatible_version.value_or(schema_version)) ||
       !file.readEntry(existing_type, metadata + "/type") || existing_type != my_type_ ||
       !file.readEntry(existing_name, metadata + "/name") || existing_name != my_name_)
@@ -76,7 +82,9 @@ void OperatorEstBase::validateHistoryLayout(hdf_archive& file) const
       throw std::runtime_error(my_type_ + " " + my_name_ + ": out-of-sync block histories");
 }
 
-void OperatorEstBase::writeOutputMetadata(hdf_archive& file, int schema_version, const std::string& representation) const
+void OperatorEstBase::writeOutputMetadata(hdf_archive& file,
+                                          int schema_version,
+                                          const std::string& representation) const
 {
   file.push("output_metadata", true);
   file.write(my_type_, "type");
@@ -113,7 +121,7 @@ void OperatorEstBase::validateFixedSpecies(hdf_archive& file, const ParticleSet*
 
 void OperatorEstBase::writeMeasurementCell(hdf_archive& file, const ParticleSet& particles)
 {
-  const auto& lattice = particles.getLattice();
+  const auto& lattice           = particles.getLattice();
   const std::string particleset = particles.getName();
   file.write(particleset, "particleset");
   std::vector<std::string> boundaries;
@@ -196,7 +204,7 @@ void OperatorEstBase::writeSpeciesProperties(hdf_archive& file, const SpeciesSet
   file.write(species.speciesName.at(group), "name");
   file.write(population, "population");
   const int charge = species.findAttribute("charge");
-  const int mass = species.findAttribute("mass");
+  const int mass   = species.findAttribute("mass");
   if (charge >= 0)
   {
     file.write(species(charge, group), "charge");

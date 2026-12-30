@@ -18,17 +18,19 @@
 
 namespace qmcplusplus
 {
-SelfHealingOverlap::SelfHealingOverlap(SelfHealingOverlapInput&& input, const TrialWaveFunction& wavefunction,
+SelfHealingOverlap::SelfHealingOverlap(SelfHealingOverlapInput&& input,
+                                       const TrialWaveFunction& wavefunction,
                                        DataLocality locality)
     : OperatorEstBase(locality, input.get_name(), std::string(SelfHealingOverlapInput::type_tag)),
-      input_(std::move(input)), use_param_deriv(input_.get_param_deriv())
+      input_(std::move(input)),
+      use_param_deriv(input_.get_param_deriv())
 {
   if (locality != DataLocality::crowd)
     throw UniformCommunicateError("SelfHealingOverlap: only crowd accumulation is supported");
   if (use_param_deriv)
     throw UniformCommunicateError("SelfHealingOverlap: parameter-derivative mode is unsupported");
-  const auto& components = wavefunction.getOrbitals();
-  component_count_ = components.size();
+  const auto& components        = wavefunction.getOrbitals();
+  component_count_              = components.size();
   std::size_t multideterminants = 0, other_fermions = 0;
   for (std::size_t i = 0; i < components.size(); ++i)
     if (components[i]->isMultiDet())
@@ -41,11 +43,13 @@ SelfHealingOverlap::SelfHealingOverlap(SelfHealingOverlapInput&& input, const Tr
     else
       correlation_indices_.push_back(i);
   if (multideterminants != 1 || other_fermions != 0)
-    throw UniformCommunicateError("SelfHealingOverlap: requires exactly one multideterminant component; single-determinant modes are unsupported");
+    throw UniformCommunicateError("SelfHealingOverlap: requires exactly one multideterminant component; "
+                                  "single-determinant modes are unsupported");
   const auto& msd = dynamic_cast<const MultiSlaterDetBase&>(*components[msd_index_]);
   if (msd.hasCSF())
-    throw UniformCommunicateError("SelfHealingOverlap: CSF coefficients are unsupported; use a CI determinant expansion");
-  const auto count = msd.getLinearExpansionCoefs().size();
+    throw UniformCommunicateError(
+        "SelfHealingOverlap: CSF coefficients are unsupported; use a CI determinant expansion");
+  const auto count                           = msd.getLinearExpansionCoefs().size();
   constexpr std::size_t components_per_value = IsComplex_t<ValueType>::value ? 2 : 1;
   if (count == 0 || count > static_cast<std::size_t>(std::numeric_limits<int>::max()) / components_per_value)
     throw UniformCommunicateError("SelfHealingOverlap: invalid coefficient count");
@@ -63,15 +67,19 @@ SelfHealingOverlap::SelfHealingOverlap(const SelfHealingOverlap& other, DataLoca
   data_locality_ = locality;
   data_.resize(other.data_.size(), 0);
 }
+
 std::unique_ptr<OperatorEstBase> SelfHealingOverlap::spawnCrowdClone() const
 {
   return std::make_unique<SelfHealingOverlap>(*this, data_locality_);
 }
+
 void SelfHealingOverlap::startBlock(int) {}
 
-void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>&,
-    const RefVector<TrialWaveFunction>& wavefunctions, const RefVector<QMCHamiltonian>&,
-    RandomBase<FullPrecRealType>&)
+void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers,
+                                    const RefVector<ParticleSet>&,
+                                    const RefVector<TrialWaveFunction>& wavefunctions,
+                                    const RefVector<QMCHamiltonian>&,
+                                    RandomBase<FullPrecRealType>&)
 {
   validateWeights(walkers);
   if (walkers.size() != wavefunctions.size())
@@ -98,7 +106,7 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers, const R
     if (walkers[iw].get().Weight == 0)
       continue;
     const auto& components = wavefunctions[iw].get().getOrbitals();
-    auto& msd = static_cast<MultiSlaterDetBase&>(*components[msd_index_]);
+    auto& msd              = static_cast<MultiSlaterDetBase&>(*components[msd_index_]);
     msd.calcIndividualDetRatios(det_ratios);
     if (det_ratios.size() * components_per_value != data_.size())
       throw std::runtime_error("SelfHealingOverlap: determinant-ratio shape changed");
@@ -106,13 +114,13 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers, const R
     // Check native ratios independently of products so fast-math cannot conceal
     // an undefined ratio when a correlation prefactor underflows to zero.
     if (!qmcplusplus::allFinite(reinterpret_cast<const RealType*>(det_ratios.data()),
-                               det_ratios.size() * components_per_value))
+                                det_ratios.size() * components_per_value))
       throw std::runtime_error("SelfHealingOverlap: nonfinite determinant ratio");
     WaveFunctionComponent::LogValue correlation_log = 0;
     for (const auto index : correlation_indices_)
       correlation_log += components[index]->get_log_value();
-    const FullPrecRealType prefactor = std::exp(-2 * std::real(correlation_log));
-    const FullPrecRealType weight = walkers[iw].get().Weight;
+    const FullPrecRealType prefactor          = std::exp(-2 * std::real(correlation_log));
+    const FullPrecRealType weight             = walkers[iw].get().Weight;
     const FullPrecRealType weighted_prefactor = weight * prefactor;
     if (!qmcplusplus::isfinite(weighted_prefactor))
       throw std::runtime_error("SelfHealingOverlap: nonfinite correlation prefactor or walker weight");
@@ -122,7 +130,7 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers, const R
 #ifndef QMC_COMPLEX
       contributions_[coefficient] = weighted_prefactor * det_ratios[coefficient];
 #else
-      contributions_[2 * coefficient] = weighted_prefactor * std::real(det_ratios[coefficient]);
+      contributions_[2 * coefficient]     = weighted_prefactor * std::real(det_ratios[coefficient]);
       contributions_[2 * coefficient + 1] = -weighted_prefactor * std::imag(det_ratios[coefficient]);
 #endif
     }
@@ -134,14 +142,12 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers, const R
       data_[element] += contributions_[element];
   }
 }
-void SelfHealingOverlap::collect(const RefVector<OperatorEstBase>& estimators)
-{
-  OperatorEstBase::collect(estimators);
-}
+
+void SelfHealingOverlap::collect(const RefVector<OperatorEstBase>& estimators) { OperatorEstBase::collect(estimators); }
 void SelfHealingOverlap::registerOperatorEstimator(hdf_archive& file)
 {
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
-  constexpr int schema_version = 1; // Twist metadata uses a fixed float64 storage type.
+  constexpr int schema_version  = 1; // Twist metadata uses a fixed float64 storage type.
   const auto existing_version   = validateOutputIdentity(file, schema_version, 0);
   const std::string source_kind = determinant_source_ ? "hdf5" : "inline";
   if (existing_version.has_value())

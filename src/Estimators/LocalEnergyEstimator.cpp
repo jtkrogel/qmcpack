@@ -41,7 +41,7 @@ void LocalEnergyEstimator::registerObservables(std::vector<ObservableHelper>& h5
   if (!UseHDF5)
     return;
   const std::size_t first = h5desc.size();
-  int loc = first;
+  int loc                 = first;
   //add LocalEnergy and LocalPotential
   using namespace std::string_literals;
   h5desc.push_back({{"LocalEnergy"s}});
@@ -61,7 +61,7 @@ void LocalEnergyEstimator::registerObservables(std::vector<ObservableHelper>& h5
   for (std::size_t i = first; i < h5desc.size(); ++i)
   {
     const auto& path = h5desc[i].getGroupName().string();
-    const auto name = path.substr(0, path.find('/'));
+    const auto name  = path.substr(0, path.find('/'));
     file.push(name, true);
     file.write(std::string("LocalEnergy"), "type");
     file.write(name, "name");

@@ -18,7 +18,10 @@
 
 namespace qmcplusplus
 {
-namespace testing { class PairCorrelationEstimatorAccess; }
+namespace testing
+{
+class PairCorrelationEstimatorAccess;
+}
 /** gofr estimator
  *
  * Compute pair correlation function for the target particle set and optionally one fixed particle set
@@ -101,7 +104,7 @@ private:
   Real volume_;
   ///save pair indices
   std::vector<int> pair_ids_;
-  int ab_id_ = -1;
+  int ab_id_     = -1;
   int ab_offset_ = 0;
   ///normalization factor
   Matrix<Real> norm_factor_;
@@ -111,7 +114,6 @@ private:
   /// Number of contributing distinct pairs for each histogram channel.
   std::vector<Real> pair_counts_;
   int d_aa_id_;
-
 };
 
 } // namespace qmcplusplus

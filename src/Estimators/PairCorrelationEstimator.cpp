@@ -32,9 +32,9 @@ Real shellVolume(Real lower, Real upper)
 PairCorrelationEstimator::ParticleLayout PairCorrelationEstimator::layout(const ParticleSet& particles)
 {
   ParticleLayout result;
-  result.name = particles.getName();
+  result.name      = particles.getName();
   result.particles = particles.getTotalNum();
-  result.species = particles.getSpeciesSet().speciesName;
+  result.species   = particles.getSpeciesSet().speciesName;
   result.group_ids.assign(particles.GroupID.begin(), particles.GroupID.end());
   if (particles.groups() != result.species.size() || result.group_ids.size() != result.particles)
     throw UniformCommunicateError("PairCorrelation: inconsistent particle/species layout for " + result.name);
@@ -100,8 +100,10 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
                                                    const PSPool& pset_pool,
                                                    ParticleSet& elecs,
                                                    DataLocality data_locality)
-    : OperatorEstBase(data_locality, pci.get_name(), std::string{PairCorrelationInput::type_tag}), input_(pci),
-      target_layout_(layout(elecs)), lattice_(elecs.getLattice())
+    : OperatorEstBase(data_locality, pci.get_name(), std::string{PairCorrelationInput::type_tag}),
+      input_(pci),
+      target_layout_(layout(elecs)),
+      lattice_(elecs.getLattice())
 {
   setOutputParticles(elecs);
   num_species_ = elecs.groups();
@@ -150,7 +152,7 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
       if (!qmcplusplus::isfinite(count) || count > std::numeric_limits<int>::max())
         throw UniformCommunicateError("PairCorrelation: requested histogram is too large");
       // The final bin may be shorter than dr; its exact shell volume is used below.
-      const Real rounded = std::round(count);
+      const Real rounded   = std::round(count);
       const Real tolerance = 32 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), count);
       num_bins_ = std::max(1, static_cast<int>(std::abs(count - rounded) <= tolerance ? rounded : std::ceil(count)));
     }
@@ -190,9 +192,9 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
       }
     if (!fixed_)
       fixed_ = &getParticleSet(pset_pool, fixed_name);
-    ab_id_ = elecs.addTable(*fixed_, DTModes::NEED_FULL_TABLE_ANYTIME);
+    ab_id_        = elecs.addTable(*fixed_, DTModes::NEED_FULL_TABLE_ANYTIME);
     fixed_layout_ = layout(*fixed_);
-    ab_offset_ = pair_counts_.size();
+    ab_offset_    = pair_counts_.size();
     for (int i = 0; i < fixed_->groups(); ++i)
       for (int j = 0; j < num_species_; ++j)
         pair_counts_.push_back(Real(fixed_->groupsize(i)) * n_vec_[j]);
@@ -259,20 +261,20 @@ void PairCorrelationEstimator::accumulate(const RefVector<MCPWalker>& walkers,
     }
     if (fixed_)
     {
-      const auto& ab = pset.getDistTableAB(ab_id_);
+      const auto& ab           = pset.getDistTableAB(ab_id_);
       const auto& fixed_groups = ab.get_origin().GroupID;
       for (int iat = 0; iat < ab.targets(); ++iat)
       {
         const int dynamic_group = pset.GroupID[iat];
-        const auto& dist = ab.getDistRow(iat);
-        const int offset = ab_offset_ + dynamic_group;
+        const auto& dist        = ab.getDistRow(iat);
+        const int offset        = ab_offset_ + dynamic_group;
         for (int j = 0; j < ab.centers(); ++j)
         {
           const Real r = dist[j];
           if (r < rmax_)
           {
             const int pair_id = offset + fixed_groups[j] * num_species_;
-            const int bin = std::min(num_bins_ - 1, static_cast<int>(delta_inv_ * r));
+            const int bin     = std::min(num_bins_ - 1, static_cast<int>(delta_inv_ * r));
             data_[pair_id * num_bins_ + bin] += weight * norm_factor_(pair_id, bin);
           }
         }
@@ -339,7 +341,7 @@ void PairCorrelationEstimator::registerOperatorEstimator(hdf_archive& file)
   file.write(std::string("pair_count*normalization_volume/(pair_population*shell_volume)"), "normalization");
   if (fixed_)
     writeSpeciesMetadata(file, *fixed_, true);
-  int channel = 0;
+  int channel           = 0;
   const auto write_pair = [&](const char* kind, int i, int j) {
     file.push(hdf_path(kind) / std::to_string(i) / std::to_string(j), true);
     file.write(pair_counts_[channel++], "pair_population");
@@ -360,8 +362,8 @@ void PairCorrelationEstimator::set_norm_factor()
   norm_factor_.resize(pair_counts_.size(), num_bins_);
   for (int bin = 0; bin < num_bins_; ++bin)
   {
-    const Real lower = bin * delta_;
-    const Real upper = bin == num_bins_ - 1 ? rmax_ : (bin + 1) * delta_;
+    const Real lower        = bin * delta_;
+    const Real upper        = bin == num_bins_ - 1 ? rmax_ : (bin + 1) * delta_;
     const Real shell_volume = shellVolume(lower, upper);
     if (!qmcplusplus::isfinite(shell_volume) || shell_volume <= 0)
       throw UniformCommunicateError("PairCorrelation: shell volume is not representable");

@@ -29,7 +29,11 @@
 
 namespace qmcplusplus
 {
-namespace gaussian_metric { struct AtomicFunction; struct PeriodicImages; }
+namespace gaussian_metric
+{
+struct AtomicFunction;
+struct PeriodicImages;
+} // namespace gaussian_metric
 
 /** base class for a basis set
  *
@@ -155,10 +159,14 @@ struct SoaBasisSetBase
   // unsupported radial constructions. Periodic image/phase conventions remain
   // the responsibility of the owning orbital builder.
   virtual std::shared_ptr<const std::vector<gaussian_metric::AtomicFunction>> getSourceGaussianFunctions() const
-  { return nullptr; }
+  {
+    return nullptr;
+  }
   virtual bool sourceGaussianIsUnperiodized() const { return false; }
   virtual std::shared_ptr<const std::vector<gaussian_metric::PeriodicImages>> getSourceGaussianPeriodicImages() const
-  { return nullptr; }
+  {
+    return nullptr;
+  }
 
 
   inline int getBasisSetSize() { return BasisSetSize; }

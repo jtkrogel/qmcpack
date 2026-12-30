@@ -33,10 +33,7 @@
 namespace qmcplusplus
 {
 HDFWalkerOutput::HDFWalkerOutput(size_t num_ptcls, Communicate& c, bool is_spinor)
-    : number_of_walkers_(0),
-      number_of_particles_(num_ptcls),
-      is_spinor_(is_spinor),
-      myComm(c)
+    : number_of_walkers_(0), number_of_particles_(num_ptcls), is_spinor_(is_spinor), myComm(c)
 { block = -1; }
 
 HDFWalkerOutput::~HDFWalkerOutput() = default;
@@ -62,8 +59,8 @@ bool HDFWalkerOutput::dump(const WalkerConfigurations& W, const std::string& fna
         }
         for (size_t ip = 0; ip < number_of_particles_; ++ip)
         {
-          const auto spin = W[iw]->spins[ip];
-          invalid = invalid || !qmcplusplus::isfinite(spin);
+          const auto spin                                = W[iw]->spins[ip];
+          invalid                                        = invalid || !qmcplusplus::isfinite(spin);
           RemoteDataS[0][iw * number_of_particles_ + ip] = spin;
         }
       }

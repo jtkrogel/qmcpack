@@ -101,8 +101,7 @@ hsize_t ObservableHelper::validateLayout(hdf_archive& file) const
   std::vector<int> shape;
   if (!file.getShape<value_type>(dataset.string(), shape))
     return 0;
-  if (shape.size() != mydims.size() ||
-      !std::equal(shape.begin() + 1, shape.end(), mydims.begin() + 1))
+  if (shape.size() != mydims.size() || !std::equal(shape.begin() + 1, shape.end(), mydims.begin() + 1))
     throw std::runtime_error("incompatible output history shape at " + dataset.string());
   return shape.front();
 }

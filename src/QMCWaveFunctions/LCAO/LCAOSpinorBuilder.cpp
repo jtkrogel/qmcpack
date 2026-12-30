@@ -204,15 +204,15 @@ bool LCAOSpinorBuilder::putFromH5(LCAOrbitalSet& up, LCAOrbitalSet& dn, xmlNodeP
   myComm.bcast(*up.C);
   myComm.bcast(*dn.C);
   OrbitalProvenance::Source source;
-  source.format = "gaussian_hdf5";
-  source.file = h5_path;
-  source.representation = "MO coefficient row in native AO order";
-  source.spin = 0;
-  source.dataset = "/Super_Twist/eigenset_0";
+  source.format            = "gaussian_hdf5";
+  source.file              = h5_path;
+  source.representation    = "MO coefficient row in native AO order";
+  source.spin              = 0;
+  source.dataset           = "/Super_Twist/eigenset_0";
   source.imaginary_dataset = source.dataset + "_imag";
   setCoefficientProvenance(up, rows, source);
-  source.spin = 1;
-  source.dataset = "/Super_Twist/eigenset_1";
+  source.spin              = 1;
+  source.dataset           = "/Super_Twist/eigenset_1";
   source.imaginary_dataset = source.dataset + "_imag";
   setCoefficientProvenance(dn, rows, source);
 

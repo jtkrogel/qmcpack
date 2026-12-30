@@ -36,7 +36,7 @@ void EstimatorManagerCrowd::accumulate(const RefVector<MCPWalker>& walkers,
   if (walkers.size() > std::numeric_limits<std::uint64_t>::max() - block_num_samples_)
     throw std::runtime_error("EstimatorManagerCrowd: block sample count exceeds uint64 range");
   FullPrecRealType batch_weight = 0;
-  bool contains_zero = false;
+  bool contains_zero            = false;
   for (const MCPWalker& walker : walkers)
   {
     if (!qmcplusplus::isfinite(walker.Weight) || walker.Weight < 0)

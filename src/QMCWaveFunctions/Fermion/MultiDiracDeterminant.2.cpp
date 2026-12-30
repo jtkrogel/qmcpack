@@ -646,8 +646,8 @@ void MultiDiracDeterminant::evaluateDetsAndGradsForPtclMoveWithSpin(const Partic
     }
     const bool zero_pivot = ratioGradRef[idim] == ValueType(0);
     buildTableMatrix_calculateGradRatios(ReferenceDeterminant, dpsiMinv, TpsiM, *detData, *uniquePairs, *DetSigns,
-                                         zero_pivot ? ValueType(1) : ratioGradRef[idim] / curRatio,
-                                         table_matrix, idim, WorkingIndex, new_grads);
+                                         zero_pivot ? ValueType(1) : ratioGradRef[idim] / curRatio, table_matrix, idim,
+                                         WorkingIndex, new_grads);
     if (zero_pivot)
       for (size_t det = 0; det < getNumDets(); ++det)
         new_grads(det, WorkingIndex)[idim] -= new_ratios_to_ref_[det];
@@ -988,7 +988,7 @@ void MultiDiracDeterminant::evaluateGradsWithSpin(ParticleSet& P, int iat)
     it++;
   }
   spingrads(ReferenceDeterminant, WorkingIndex) = ratioSG;
-  const bool zero_spin_pivot = ratioSG == ValueType(0);
+  const bool zero_spin_pivot                    = ratioSG == ValueType(0);
   if (zero_spin_pivot)
   {
     for (size_t i = 0; i < NumPtcls; ++i)

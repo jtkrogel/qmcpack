@@ -25,24 +25,35 @@ SpinDensityNew::SpinDensityNew(SpinDensityInput&& input, const ParticleSet& part
   setOutputParticles(particles);
 }
 
-SpinDensityNew::SpinDensityNew(SpinDensityInput&& input, const Lattice& simulation,
-                               const SpeciesSet& species, DataLocality locality)
+SpinDensityNew::SpinDensityNew(SpinDensityInput&& input,
+                               const Lattice& simulation,
+                               const SpeciesSet& species,
+                               DataLocality locality)
     : OperatorEstBase(locality, input.get_name(), std::string(SpinDensityInput::type_tag)),
-      input_(std::move(input)), species_(species), species_size_(getSpeciesSize(species)), grid_(input_, simulation),
-      full_data_size_(checkedDataSize(species, grid_)), sparse_limit_(full_data_size_ * sizeof(Real) / sizeof(Entry))
+      input_(std::move(input)),
+      species_(species),
+      species_size_(getSpeciesSize(species)),
+      grid_(input_, simulation),
+      full_data_size_(checkedDataSize(species, grid_)),
+      sparse_limit_(full_data_size_ * sizeof(Real) / sizeof(Entry))
 {
   if (input_.get_save_memory() && locality == DataLocality::crowd)
     data_locality_ = DataLocality::rank;
   if (data_locality_ != DataLocality::queue)
     data_.resize(getFullDataSize());
   if (input_.get_write_report())
-    app_log() << "SpinDensity " << my_name_ << ": grid " << grid_.parameters().grid << ", "
-              << species_.size() << " species; sparse crowds=" << (data_locality_ == DataLocality::rank) << '\n';
+    app_log() << "SpinDensity " << my_name_ << ": grid " << grid_.parameters().grid << ", " << species_.size()
+              << " species; sparse crowds=" << (data_locality_ == DataLocality::rank) << '\n';
 }
 
 SpinDensityNew::SpinDensityNew(const SpinDensityNew& other, DataLocality locality)
-    : OperatorEstBase(other), input_(other.input_), species_(other.species_), species_size_(other.species_size_),
-      grid_(other.grid_), full_data_size_(other.full_data_size_), sparse_limit_(other.sparse_limit_)
+    : OperatorEstBase(other),
+      input_(other.input_),
+      species_(other.species_),
+      species_size_(other.species_size_),
+      grid_(other.grid_),
+      full_data_size_(other.full_data_size_),
+      sparse_limit_(other.sparse_limit_)
 {
   data_locality_ = locality;
   if (locality != DataLocality::queue)
@@ -68,29 +79,37 @@ std::vector<int> SpinDensityNew::getSpeciesSize(const SpeciesSet& species)
   }
   return sizes;
 }
+
 std::size_t SpinDensityNew::checkedDataSize(const SpeciesSet& species, const RectilinearGrid& grid)
 {
-  if (static_cast<std::size_t>(species.size()) > static_cast<std::size_t>(std::numeric_limits<int>::max()) /
-                                                grid.parameters().npoints)
+  if (static_cast<std::size_t>(species.size()) >
+      static_cast<std::size_t>(std::numeric_limits<int>::max()) / grid.parameters().npoints)
     throw UniformCommunicateError("SpinDensity: data size exceeds supported output dimensions");
   return species.size() * grid.parameters().npoints;
 }
+
 std::unique_ptr<OperatorEstBase> SpinDensityNew::spawnCrowdClone() const
 {
-  return std::make_unique<SpinDensityNew>(*this, data_locality_ == DataLocality::rank ? DataLocality::queue : data_locality_);
+  return std::make_unique<SpinDensityNew>(*this,
+                                          data_locality_ == DataLocality::rank ? DataLocality::queue : data_locality_);
 }
+
 void SpinDensityNew::startBlock(int steps)
 {
   if (data_locality_ == DataLocality::queue && !dense_queue_)
   {
     const std::size_t particles = std::accumulate(species_size_.begin(), species_size_.end(), std::size_t(0));
-    const std::size_t limit = sparse_limit_;
-    const std::size_t reserve = steps > 0 ? std::min(limit, particles * static_cast<std::size_t>(steps)) : 0;
+    const std::size_t limit     = sparse_limit_;
+    const std::size_t reserve   = steps > 0 ? std::min(limit, particles * static_cast<std::size_t>(steps)) : 0;
     queue_.reserve(std::min(reserve, std::size_t(4096)));
   }
 }
-void SpinDensityNew::accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
-    const RefVector<TrialWaveFunction>&, const RefVector<QMCHamiltonian>&, RandomBase<FullPrecRealType>&)
+
+void SpinDensityNew::accumulate(const RefVector<MCPWalker>& walkers,
+                                const RefVector<ParticleSet>& psets,
+                                const RefVector<TrialWaveFunction>&,
+                                const RefVector<QMCHamiltonian>&,
+                                RandomBase<FullPrecRealType>&)
 {
   validateWeights(walkers);
   if (walkers.size() != psets.size())
@@ -98,15 +117,21 @@ void SpinDensityNew::accumulate(const RefVector<MCPWalker>& walkers, const RefVe
   if (data_locality_ != DataLocality::crowd && data_locality_ != DataLocality::queue)
     throw std::runtime_error("SpinDensity: accumulation requires a crowd clone");
   const auto bounds = [&]() {
-    try { return grid_.makeBounds(); }
-    catch (const UniformCommunicateError& error) { throw std::runtime_error(error.what()); }
+    try
+    {
+      return grid_.makeBounds();
+    }
+    catch (const UniformCommunicateError& error)
+    {
+      throw std::runtime_error(error.what());
+    }
   }();
-  const auto voxels = grid_.parameters().npoints;
+  const auto voxels            = grid_.parameters().npoints;
   const int expected_particles = std::accumulate(species_size_.begin(), species_size_.end(), 0);
   for (std::size_t iw = 0; iw < walkers.size(); ++iw)
   {
     const auto& particles = psets[iw].get();
-    const auto weight = walkers[iw].get().Weight;
+    const auto weight     = walkers[iw].get().Weight;
     if (weight == 0)
       continue;
     if (particles.isSpinor())
@@ -126,6 +151,7 @@ void SpinDensityNew::accumulate(const RefVector<MCPWalker>& walkers, const RefVe
           accumulateToData(species * voxels + *point, weight);
   }
 }
+
 void SpinDensityNew::accumulateToData(std::size_t point, FullPrecRealType weight)
 {
   if (data_locality_ == DataLocality::queue && !dense_queue_)
@@ -148,6 +174,7 @@ void SpinDensityNew::accumulateToData(std::size_t point, FullPrecRealType weight
   }
   data_[point] += weight;
 }
+
 void SpinDensityNew::collect(const RefVector<OperatorEstBase>& estimators)
 {
   if (data_locality_ == DataLocality::crowd)
@@ -170,6 +197,7 @@ void SpinDensityNew::collect(const RefVector<OperatorEstBase>& estimators)
     walkers_weight_ += crowd.walkers_weight_;
   }
 }
+
 void SpinDensityNew::zero()
 {
   if (data_locality_ == DataLocality::queue && dense_queue_)
@@ -181,12 +209,13 @@ void SpinDensityNew::zero()
     OperatorEstBase::zero();
   queue_.clear();
 }
+
 void SpinDensityNew::registerOperatorEstimator(hdf_archive& file)
 {
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
   constexpr int schema_version = 1; // Twist metadata uses a fixed float64 storage type.
   const auto existing_version  = validateOutputIdentity(file, schema_version, 0);
-  const auto& parameters = grid_.parameters();
+  const auto& parameters       = grid_.parameters();
   if (existing_version.has_value())
     grid_.validateMetadata(file, my_name_, my_type_);
 

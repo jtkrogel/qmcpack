@@ -393,7 +393,7 @@ void writeInputBoolean(hdf_archive& file, const std::string& key, bool value)
   H5Tenum_insert(type, "FALSE", &no);
   H5Tenum_insert(type, "TRUE", &yes);
   const hid_t space = H5Screate(H5S_SCALAR);
-  hid_t dataset = H5Dopen(file.top(), key.c_str(), H5P_DEFAULT);
+  hid_t dataset     = H5Dopen(file.top(), key.c_str(), H5P_DEFAULT);
   if (dataset < 0)
     dataset = H5Dcreate(file.top(), key.c_str(), type, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
   const herr_t result = dataset < 0 ? -1 : H5Dwrite(dataset, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, &stored);

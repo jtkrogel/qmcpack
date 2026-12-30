@@ -60,10 +60,12 @@ public:
     for (std::size_t center = 0; center < NumCenters; ++center)
     {
       const auto& atomic = LOBasisSet[ions_.getGroupID(center)];
-      if (!atomic) return false;
+      if (!atomic)
+        return false;
       const auto& images = atomic->getPeriodicImageCounts();
       for (int d = 0; d < 3; ++d)
-        if (images[d] != 0) return false;
+        if (images[d] != 0)
+          return false;
     }
     return true;
   }
@@ -71,11 +73,12 @@ public:
   std::shared_ptr<const std::vector<gaussian_metric::PeriodicImages>> getSourceGaussianPeriodicImages() const override
   {
     auto result = std::make_shared<std::vector<gaussian_metric::PeriodicImages>>();
-    std::vector<bool> visited(LOBasisSet.size(),false);
+    std::vector<bool> visited(LOBasisSet.size(), false);
     for (std::size_t center = 0; center < NumCenters; ++center)
     {
       const auto species = ions_.getGroupID(center);
-      if (!LOBasisSet[species]) return nullptr;
+      if (!LOBasisSet[species])
+        return nullptr;
       if (!visited[species])
       {
         result->push_back(LOBasisSet[species]->getSourceGaussianPeriodicImages());
@@ -88,24 +91,29 @@ public:
   std::shared_ptr<const std::vector<gaussian_metric::AtomicFunction>> getSourceGaussianFunctions() const override
   {
     auto result = std::make_shared<std::vector<gaussian_metric::AtomicFunction>>(BasisSetSize);
-    std::vector<bool> filled(BasisSetSize,false);
+    std::vector<bool> filled(BasisSetSize, false);
     for (std::size_t center = 0; center < NumCenters; ++center)
     {
       const auto& atomic = LOBasisSet[ions_.getGroupID(center)];
-      if (!atomic) return nullptr;
+      if (!atomic)
+        return nullptr;
       auto functions = atomic->getSourceGaussianFunctions();
       if (!functions || BasisOffset[center] > result->size() ||
-          functions->size() > result->size()-BasisOffset[center]) return nullptr;
+          functions->size() > result->size() - BasisOffset[center])
+        return nullptr;
       for (std::size_t i = 0; i < functions->size(); ++i)
       {
-        const auto slot = BasisOffset[center]+i;
-        if (filled[slot]) return nullptr;
+        const auto slot = BasisOffset[center] + i;
+        if (filled[slot])
+          return nullptr;
         (*result)[slot] = (*functions)[i];
-        for (int d = 0; d < 3; ++d) (*result)[slot].center[d] = ions_.R[center][d];
+        for (int d = 0; d < 3; ++d)
+          (*result)[slot].center[d] = ions_.R[center][d];
         filled[slot] = true;
       }
     }
-    if (!std::all_of(filled.begin(),filled.end(),[](bool value){return value;})) return nullptr;
+    if (!std::all_of(filled.begin(), filled.end(), [](bool value) { return value; }))
+      return nullptr;
     return result;
   }
 

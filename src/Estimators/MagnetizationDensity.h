@@ -20,7 +20,10 @@
 
 namespace qmcplusplus
 {
-namespace testing { class MagnetizationDensityTests; }
+namespace testing
+{
+class MagnetizationDensityTests;
+}
 
 /** Weighted voxel integrals of Pauli x,y,z, with normalized auxiliary-spin
  * measure ds/(2*pi). Output is interleaved [voxel0_x,y,z,voxel1_x,y,z,...].
@@ -28,12 +31,12 @@ namespace testing { class MagnetizationDensityTests; }
 class MagnetizationDensity : public OperatorEstBase
 {
 public:
-  using Value = QMCTraits::ValueType;
-  using FullPrecValue = QMCTraits::FullPrecValueType;
-  using Real = QMCTraits::RealType;
-  using FullPrecReal = QMCTraits::FullPrecRealType;
-  using Position = QMCTraits::PosType;
-  using Integrator = MagnetizationDensityInput::Integrator;
+  using Value              = QMCTraits::ValueType;
+  using FullPrecValue      = QMCTraits::FullPrecValueType;
+  using Real               = QMCTraits::RealType;
+  using FullPrecReal       = QMCTraits::FullPrecRealType;
+  using Position           = QMCTraits::PosType;
+  using Integrator         = MagnetizationDensityInput::Integrator;
   static constexpr int DIM = QMCTraits::DIM;
 
   /// Measure the three Pauli components of a spinor particle set as voxel integrals.
@@ -42,8 +45,10 @@ public:
   MagnetizationDensity(MagnetizationDensityInput&& input, const Lattice& lattice);
   MagnetizationDensity(const MagnetizationDensity& other, DataLocality locality);
   void startBlock(int) override {}
-  void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
-                  const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>& hams,
+  void accumulate(const RefVector<MCPWalker>& walkers,
+                  const RefVector<ParticleSet>& psets,
+                  const RefVector<TrialWaveFunction>& wfns,
+                  const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecReal>& rng) override;
   void collect(const RefVector<OperatorEstBase>& estimators) override;
   size_t getFullDataSize() const override { return geometry_.parameters().npoints * DIM; }
@@ -65,8 +70,11 @@ public:
 private:
   MagnetizationDensity(const MagnetizationDensity& other);
   /// Integrate virtual spin moves at a fixed spatial position for one particle.
-  TinyVector<FullPrecReal, 3> spinIntegral(ParticleSet& particles, TrialWaveFunction& psi,
-                                        VirtualParticleSet& virtuals, int particle, RandomBase<FullPrecReal>& rng);
+  TinyVector<FullPrecReal, 3> spinIntegral(ParticleSet& particles,
+                                           TrialWaveFunction& psi,
+                                           VirtualParticleSet& virtuals,
+                                           int particle,
+                                           RandomBase<FullPrecReal>& rng);
   void prepareNodes(RandomBase<FullPrecReal>* rng = nullptr);
   template<class T>
   FullPrecValue integrateBySimpsonsRule(const std::vector<T>& values, FullPrecReal spacing) const

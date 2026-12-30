@@ -27,10 +27,7 @@ class StructureFactorEstimator;
 class StructureFactorInput
 {
 public:
-  void writeHDF(hdf_archive& file, bool include_name = true) const
-  {
-    input_section_.writeHDF(file, include_name);
-  }
+  void writeHDF(hdf_archive& file, bool include_name = true) const { input_section_.writeHDF(file, include_name); }
 
   using Consumer = StructureFactorEstimator;
   using Real     = QMCTraits::FullPrecRealType;
@@ -54,8 +51,7 @@ public:
     // clang-format: on
     void writeCustomValue(hdf_archive& file, const std::string& key, const std::any& value) const override;
     void checkParticularValidity() override;
-    void setFromStreamCustom(const std::string& ename, const std::string& name,
-                             std::istringstream& stream) override;
+    void setFromStreamCustom(const std::string& ename, const std::string& name, std::istringstream& stream) override;
   };
 
   StructureFactorInput(xmlNodePtr cur);

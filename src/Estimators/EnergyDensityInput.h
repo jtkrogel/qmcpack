@@ -25,7 +25,7 @@ class EnergyDensityInput
 {
 public:
   using Consumer = NEEnergyDensityEstimator;
-  using Real = QMCTraits::FullPrecRealType;
+  using Real     = QMCTraits::FullPrecRealType;
   static constexpr std::string_view type_tag{"EnergyDensity"};
 
   class EnergyDensityInputSection : public InputSection

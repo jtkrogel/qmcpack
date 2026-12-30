@@ -17,8 +17,9 @@
 
 namespace qmcplusplus
 {
-void StructureFactorInput::StructureFactorInputSection::writeCustomValue(
-    hdf_archive& file, const std::string& key, const std::any& value) const
+void StructureFactorInput::StructureFactorInputSection::writeCustomValue(hdf_archive& file,
+                                                                         const std::string& key,
+                                                                         const std::any& value) const
 {
   if (const auto* vectors = std::any_cast<std::vector<IntegerVector>>(&value))
   {
@@ -46,12 +47,13 @@ StructureFactorInput::StructureFactorInput(xmlNodePtr cur)
   setIfInInput(source_, "source");
   setIfInInput(target_, "target");
   setIfInInput(include_k0_, "include_k0");
-  have_kmax_ = setIfInInput(kmax_, "kmax");
+  have_kmax_    = setIfInInput(kmax_, "kmax");
   have_kpoints_ = setIfInInput(kpoints_, "kpoints");
 }
 
-void StructureFactorInput::StructureFactorInputSection::setFromStreamCustom(
-    const std::string&, const std::string& name, std::istringstream& stream)
+void StructureFactorInput::StructureFactorInputSection::setFromStreamCustom(const std::string&,
+                                                                            const std::string& name,
+                                                                            std::istringstream& stream)
 {
   if (has(name))
     throw UniformCommunicateError("StructureFactor input: duplicate kpoints parameter");
@@ -78,8 +80,7 @@ void StructureFactorInput::StructureFactorInputSection::checkParticularValidity(
   const std::string error_tag{"StructureFactor input: "};
   if (has("hdf5") && !get<bool>("hdf5"))
     throw UniformCommunicateError(error_tag + "the batched estimator requires HDF5 output");
-  if (has("writeionion") && get<bool>("writeionion") &&
-      (!has("source") || get<std::string>("source").empty()))
+  if (has("writeionion") && get<bool>("writeionion") && (!has("source") || get<std::string>("source").empty()))
     throw UniformCommunicateError(error_tag + "writeionion requires a static source particle set");
   if (has("kmax") && has("kpoints"))
     throw UniformCommunicateError(error_tag + "kmax and kpoints are mutually exclusive");

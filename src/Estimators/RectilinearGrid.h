@@ -301,7 +301,8 @@ private:
     }
     return cell;
   }
-  static Parameters validatedParameters(const SpinDensityInput& input, const Lattice& simulation,
+  static Parameters validatedParameters(const SpinDensityInput& input,
+                                        const Lattice& simulation,
                                         const std::optional<Lattice>& custom)
   {
     validateCell(simulation);

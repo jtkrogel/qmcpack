@@ -18,8 +18,9 @@
 #include "EstimatorInput.h"
 namespace qmcplusplus
 {
-void MagnetizationDensityInput::MagnetizationDensityInputSection::writeCustomValue(
-    hdf_archive& file, const std::string& key, const std::any& value) const
+void MagnetizationDensityInput::MagnetizationDensityInputSection::writeCustomValue(hdf_archive& file,
+                                                                                   const std::string& key,
+                                                                                   const std::any& value) const
 {
   if (const auto* mode = std::any_cast<Integrator>(&value))
     file.write(enumValueName(*mode, lookup_input_enum_value), key);
@@ -64,7 +65,7 @@ void MagnetizationDensityInput::MagnetizationDensityInputSection::checkParticula
 {
   const std::string context = "MagnetizationDensity input: ";
   SpinDensityInput::validateParameters(*this, context);
-  const int samples = has("samples") ? get<int>("samples") : 9;
+  const int samples           = has("samples") ? get<int>("samples") : 9;
   const Integrator integrator = has("integrator") ? get<Integrator>("integrator") : Integrator::SIMPSONS;
   if (samples < 1)
     throw UniformCommunicateError(context + "samples must be positive");

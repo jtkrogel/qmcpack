@@ -17,16 +17,23 @@
 namespace qmcplusplus
 {
 StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& input,
-                                                   const PSPool& pool, DataLocality locality)
+                                                   const PSPool& pool,
+                                                   DataLocality locality)
     : StructureFactorEstimator(input,
-          getParticleSet(pool, input.get_write_ion_ion() ? input.get_source() : input.get_target()),
-          getParticleSet(pool, input.get_target()), locality)
+                               getParticleSet(pool,
+                                              input.get_write_ion_ion() ? input.get_source() : input.get_target()),
+                               getParticleSet(pool, input.get_target()),
+                               locality)
 {}
 
 StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& input,
-    const ParticleSet& ions, const ParticleSet& electrons, DataLocality locality)
+                                                   const ParticleSet& ions,
+                                                   const ParticleSet& electrons,
+                                                   DataLocality locality)
     : OperatorEstBase(locality, input.get_name(), std::string(StructureFactorInput::type_tag)),
-      input_(input), elns_(electrons), ions_(input.get_write_ion_ion() ? &ions : nullptr),
+      input_(input),
+      elns_(electrons),
+      ions_(input.get_write_ion_ion() ? &ions : nullptr),
       elec_num_species_(electrons.groups()),
       phase_lattice_(input.has_kmax() || input.has_kpoints() ? electrons.getLattice() : electrons.getLRBox())
 {
@@ -68,14 +75,14 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& i
   }
   if (grid.cartesian.empty())
     throw UniformCommunicateError("StructureFactor: grid must be nonempty");
-  grid_ = std::make_shared<const EstimatorKSpaceGrid>(std::move(grid));
+  grid_      = std::make_shared<const EstimatorKSpaceGrid>(std::move(grid));
   use_cache_ = cacheMatches(electrons);
   for (const auto& point : grid_->integers)
     for (int d = 0; d < 3; ++d)
     {
       const auto magnitude = std::abs(static_cast<std::int64_t>(point[d]));
-      max_m_[d] = static_cast<int>(std::min<std::int64_t>(std::numeric_limits<int>::max(),
-                                                       std::max<std::int64_t>(max_m_[d], magnitude)));
+      max_m_[d]            = static_cast<int>(
+          std::min<std::int64_t>(std::numeric_limits<int>::max(), std::max<std::int64_t>(max_m_[d], magnitude)));
     }
   for (int species = 0; species < elec_num_species_; ++species)
   {
@@ -87,9 +94,16 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& i
 }
 
 StructureFactorEstimator::StructureFactorEstimator(const StructureFactorEstimator& other, DataLocality locality)
-    : OperatorEstBase(other), input_(other.input_), elns_(other.elns_), ions_(other.ions_),
-      elec_num_species_(other.elec_num_species_), phase_lattice_(other.phase_lattice_), grid_(other.grid_),
-      use_cache_(other.use_cache_), max_m_(other.max_m_), pair_indices_(other.pair_indices_),
+    : OperatorEstBase(other),
+      input_(other.input_),
+      elns_(other.elns_),
+      ions_(other.ions_),
+      elec_num_species_(other.elec_num_species_),
+      phase_lattice_(other.phase_lattice_),
+      grid_(other.grid_),
+      use_cache_(other.use_cache_),
+      max_m_(other.max_m_),
+      pair_indices_(other.pair_indices_),
       populations_(other.populations_)
 {
   data_locality_ = locality;
@@ -98,7 +112,7 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorEstimato
 
 void StructureFactorEstimator::allocate()
 {
-  const std::size_t nk = getNumKPoints();
+  const std::size_t nk       = getNumKPoints();
   const std::size_t channels = elec_num_species_;
   // The real diagonal and complex upper triangle account for channels^2 components.
   const std::size_t components = channels * channels + (input_.get_write_rho() ? 2 * channels : 0);
@@ -113,7 +127,7 @@ void StructureFactorEstimator::configurePhaseTables()
 {
   const auto nk = getNumKPoints();
   // Bound recurrence storage and avoid constructing long mostly unused tables for sparse lists.
-  const auto max_index = *std::max_element(max_m_.begin(), max_m_.end());
+  const auto max_index         = *std::max_element(max_m_.begin(), max_m_.end());
   const std::size_t table_rows = 2 * static_cast<std::size_t>(max_index) + 1;
   if (!use_cache_ && max_index <= 256 && table_rows <= 4 * nk)
   {
@@ -132,8 +146,8 @@ bool StructureFactorEstimator::cacheMatches(const ParticleSet& particles) const
   for (std::size_t k = 0; k < getNumKPoints(); ++k)
     for (int d = 0; d < 3; ++d)
       if (cached.getKpts()[k][d] != grid_->integers[k][d] ||
-          std::abs(static_cast<Real>(cached.getKptsCart()[k][d]) - grid_->cartesian[k][d]) >
-              8 * std::numeric_limits<QMCTraits::RealType>::epsilon() *
+          std::abs(static_cast<Real>(cached.getKptsCart()[k][d]) - grid_->cartesian[k][d]) > 8 *
+                  std::numeric_limits<QMCTraits::RealType>::epsilon() *
                   std::max(Real(1), std::abs(grid_->cartesian[k][d])))
         return false;
   return true;
@@ -156,7 +170,7 @@ void StructureFactorEstimator::computeRho(const ParticleSet& particles, Matrix<C
   for (int species = 0; species < particles.groups(); ++species)
   {
     const int first = particles.first(species);
-    const int last = particles.last(species);
+    const int last  = particles.last(species);
     if (phases_)
       for (int begin = first; begin < last; begin += 64)
       {
@@ -188,8 +202,11 @@ void StructureFactorEstimator::computeRho(const ParticleSet& particles, Matrix<C
   }
 }
 
-void StructureFactorEstimator::accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
-    const RefVector<TrialWaveFunction>&, const RefVector<QMCHamiltonian>&, RandomBase<FullPrecReal>&)
+void StructureFactorEstimator::accumulate(const RefVector<MCPWalker>& walkers,
+                                          const RefVector<ParticleSet>& psets,
+                                          const RefVector<TrialWaveFunction>&,
+                                          const RefVector<QMCHamiltonian>&,
+                                          RandomBase<FullPrecReal>&)
 {
   validateWeights(walkers);
   if (walkers.size() != psets.size())
@@ -213,13 +230,15 @@ void StructureFactorEstimator::accumulate(const RefVector<MCPWalker>& walkers, c
     for (int species = 0; species < elec_num_species_; ++species)
       if (particles.groupsize(species) != populations_[species])
         throw std::runtime_error("StructureFactor: measured species populations changed");
-    const auto& current_lattice = input_.has_kmax() || input_.has_kpoints() ? particles.getLattice() : particles.getLRBox();
+    const auto& current_lattice =
+        input_.has_kmax() || input_.has_kpoints() ? particles.getLattice() : particles.getLRBox();
     for (int i = 0; i < 3; ++i)
       for (int j = 0; j < 3; ++j)
         if (current_lattice.R(i, j) != phase_lattice_.R(i, j))
-          throw std::runtime_error("StructureFactor: lattice changed; construct a new estimator for the new reciprocal grid");
+          throw std::runtime_error(
+              "StructureFactor: lattice changed; construct a new estimator for the new reciprocal grid");
     computeRho(particles, rho_scratch_);
-    const auto nk = getNumKPoints();
+    const auto nk   = getNumKPoints();
     Real* component = data_.data();
     for (const auto& pair : pair_indices_)
     {
@@ -283,7 +302,7 @@ void StructureFactorEstimator::registerOperatorEstimator(hdf_archive& file)
   }
 
   const int nk = getNumKPoints();
-  int offset = 0;
+  int offset   = 0;
   h5desc_.clear();
   const auto add_history = [&](const std::string& path, const std::vector<int>& extents) {
     h5desc_.emplace_back(hdf_path(my_name_) / path);
@@ -301,7 +320,7 @@ void StructureFactorEstimator::registerOperatorEstimator(hdf_archive& file)
   writeVersionedMetadata(file, input_, schema_version, existing_version, "reciprocal_vector");
   file.push(my_name_);
   file.push("output_metadata");
-  const std::string phase = "rho_i(k)=sum_in_species_i exp(+i*k.r)";
+  const std::string phase         = "rho_i(k)=sum_in_species_i exp(+i*k.r)";
   const std::string normalization = "weighted mean of conj(rho_i)*rho_j, with the self term on the diagonal";
   file.write(phase, "phase_convention");
   file.write(normalization, "normalization");
@@ -333,6 +352,7 @@ UPtr<OperatorEstBase> StructureFactorEstimator::spawnCrowdClone() const
 {
   return std::make_unique<StructureFactorEstimator>(*this, data_locality_);
 }
+
 void StructureFactorEstimator::zero()
 {
   std::fill(data_.begin(), data_.end(), 0);

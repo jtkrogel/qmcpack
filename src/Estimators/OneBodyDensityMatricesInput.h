@@ -49,7 +49,11 @@ public:
     DENSITY
   };
 
-  enum class Normalization { SOURCE, NUMERICAL };
+  enum class Normalization
+  {
+    SOURCE,
+    NUMERICAL
+  };
 
   enum class Evaluator
   {
@@ -122,12 +126,12 @@ private:
   OneBodyDensityMatricesInputSection input_section_;
 
   // Default parameters for OneBodyDensityMatrices
-  bool species_summed_ = false;
-  bool kpoint_resolved_ = false;
+  bool species_summed_          = false;
+  bool kpoint_resolved_         = false;
   bool explicit_species_summed_ = false;
-  bool automatic_spinor_ = false;
-  Normalization normalization_ = Normalization::SOURCE;
-  bool check_normalization_ = false;
+  bool automatic_spinor_        = false;
+  Normalization normalization_  = Normalization::SOURCE;
+  bool check_normalization_     = false;
   Real normalization_tolerance_ = 1e-4;
   bool use_drift_              = false;
   bool normalized_             = true;
@@ -143,7 +147,7 @@ private:
   /// center_ does not have a default. The estimator sets if from input Lattice if it isn't set
   Position center_;
   Position corner_;
-  Real density_fraction_ = 0.95;
+  Real density_fraction_    = 0.95;
   Real timestep_      = 0.5;
   int points_         = 10;
   int samples_        = 10;
@@ -162,7 +166,8 @@ public:
   void resolveSpin(bool spinor, const std::string& type)
   {
     if (spinor && explicit_species_summed_)
-      throw UniformCommunicateError(type + ": spinor wavefunctions require omission of species_summed (both yes and no are invalid)");
+      throw UniformCommunicateError(
+          type + ": spinor wavefunctions require omission of species_summed (both yes and no are invalid)");
     automatic_spinor_ = spinor;
   }
   void useFullPeriodicRegion();
@@ -198,7 +203,8 @@ public:
 };
 
 extern template bool InputSection::setIfInInput<qmcplusplus::OneBodyDensityMatricesInput::Normalization>(
-    qmcplusplus::OneBodyDensityMatricesInput::Normalization& var, const std::string& tag);
+    qmcplusplus::OneBodyDensityMatricesInput::Normalization& var,
+    const std::string& tag);
 
 extern template bool InputSection::setIfInInput<qmcplusplus::OneBodyDensityMatricesInput::Integrator>(
     qmcplusplus::OneBodyDensityMatricesInput::Integrator& var,

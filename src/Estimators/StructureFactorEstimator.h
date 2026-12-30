@@ -21,7 +21,10 @@
 
 namespace qmcplusplus
 {
-namespace testing { class StructureFactorAccess; }
+namespace testing
+{
+class StructureFactorAccess;
+}
 
 /** Weighted Fourier moments with the positive exp(i G.r) convention.
  * The payload stores the independent species pairs, then optional species means.
@@ -29,18 +32,21 @@ namespace testing { class StructureFactorAccess; }
 class StructureFactorEstimator : public OperatorEstBase
 {
 public:
-  using Real = QMCTraits::FullPrecRealType;
+  using Real         = QMCTraits::FullPrecRealType;
   using FullPrecReal = Real;
-  using Complex = std::complex<Real>;
-  using KPt = TinyVector<Real, QMCTraits::DIM>;
-  using PSPool = ParticleSetPool::PoolType;
+  using Complex      = std::complex<Real>;
+  using KPt          = TinyVector<Real, QMCTraits::DIM>;
+  using PSPool       = ParticleSetPool::PoolType;
 
   /// Borrow the target and optional fixed source from the pool. Both must outlive the estimator.
-  StructureFactorEstimator(const StructureFactorInput& input, const PSPool& pool,
+  StructureFactorEstimator(const StructureFactorInput& input,
+                           const PSPool& pool,
                            DataLocality locality = DataLocality::crowd);
   StructureFactorEstimator(const StructureFactorEstimator& other, DataLocality locality);
-  void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
-                  const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>& hams,
+  void accumulate(const RefVector<MCPWalker>& walkers,
+                  const RefVector<ParticleSet>& psets,
+                  const RefVector<TrialWaveFunction>& wfns,
+                  const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecReal>& rng) override;
   void startBlock(int) override {}
   UPtr<OperatorEstBase> spawnCrowdClone() const override;
@@ -53,8 +59,10 @@ public:
   const EstimatorKSpaceGrid& getGrid() const { return *grid_; }
 
 private:
-  StructureFactorEstimator(const StructureFactorInput& input, const ParticleSet& ions,
-                           const ParticleSet& electrons, DataLocality locality = DataLocality::crowd);
+  StructureFactorEstimator(const StructureFactorInput& input,
+                           const ParticleSet& ions,
+                           const ParticleSet& electrons,
+                           DataLocality locality = DataLocality::crowd);
   static const ParticleSet& getParticleSet(const PSPool& pool, const std::string& name);
   void allocate();
   void configurePhaseTables();

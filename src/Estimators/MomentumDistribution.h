@@ -20,7 +20,10 @@
 
 namespace qmcplusplus
 {
-namespace testing { class MomentumDistributionTests; }
+namespace testing
+{
+class MomentumDistributionTests;
+}
 
 /** Collinear momentum occupations, n(k)=sum_i <exp(ik.(r_i-r')) Psi_i(r')/Psi>/M.
  * Uniform positions cover the simulation cell; no extra volume or population factor
@@ -29,12 +32,12 @@ namespace testing { class MomentumDistributionTests; }
 class MomentumDistribution : public OperatorEstBase
 {
 public:
-  using RealType = QMCTraits::RealType;
+  using RealType  = QMCTraits::RealType;
   using ValueType = QMCTraits::ValueType;
-  using PosType = QMCTraits::PosType;
-  using Real = QMCTraits::FullPrecRealType;
-  using Value = QMCTraits::FullPrecValueType;
-  using Complex = std::complex<Real>;
+  using PosType   = QMCTraits::PosType;
+  using Real      = QMCTraits::FullPrecRealType;
+  using Value     = QMCTraits::FullPrecValueType;
+  using Complex   = std::complex<Real>;
 
   MomentumDistributionInput input_;
   const PosType twist;
@@ -42,30 +45,44 @@ public:
   const Real norm_nofK;
 
   /// Build the occupation grid at G + twist and record the species layout for all crowds.
-  MomentumDistribution(MomentumDistributionInput&& input, const ParticleSet& particles,
+  MomentumDistribution(MomentumDistributionInput&& input,
+                       const ParticleSet& particles,
                        DataLocality locality = DataLocality::crowd);
   // Compatibility constructor for single-channel tests without a configured ParticleSet.
-  MomentumDistribution(MomentumDistributionInput&& input, size_t np, const PosType& twist,
-                       const Lattice& lattice, DataLocality locality = DataLocality::crowd);
+  MomentumDistribution(MomentumDistributionInput&& input,
+                       size_t np,
+                       const PosType& twist,
+                       const Lattice& lattice,
+                       DataLocality locality = DataLocality::crowd);
   /// Share the immutable k grid and allocate independent phase and contraction buffers.
   MomentumDistribution(const MomentumDistribution& other, DataLocality locality);
   void startBlock(int) override {}
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override;
-  void accumulate(const RefVector<MCPWalker>& walkers, const RefVector<ParticleSet>& psets,
-                  const RefVector<TrialWaveFunction>& wfns, const RefVector<QMCHamiltonian>& hams,
+  void accumulate(const RefVector<MCPWalker>& walkers,
+                  const RefVector<ParticleSet>& psets,
+                  const RefVector<TrialWaveFunction>& wfns,
+                  const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecRealType>& rng) override;
   void collect(const RefVector<OperatorEstBase>& estimators) override;
   void registerOperatorEstimator(hdf_archive& file) override;
   const EstimatorKSpaceGrid& getGrid() const { return *grid_; }
 
 private:
-  MomentumDistribution(MomentumDistributionInput&& input, size_t np, const PosType& twist,
-                       const Lattice& lattice, const ParticleSet* particles, DataLocality locality);
+  MomentumDistribution(MomentumDistributionInput&& input,
+                       size_t np,
+                       const PosType& twist,
+                       const Lattice& lattice,
+                       const ParticleSet* particles,
+                       DataLocality locality);
   MomentumDistribution(const MomentumDistribution& other);
   void allocate();
   /// Fill the active columns of one k tile for particle or integration positions.
-  void computePhases(const PosType* positions, size_t count, size_t kbegin, size_t nk,
-                     Matrix<Real>& cosine, Matrix<Real>& sine);
+  void computePhases(const PosType* positions,
+                     size_t count,
+                     size_t kbegin,
+                     size_t nk,
+                     Matrix<Real>& cosine,
+                     Matrix<Real>& sine);
   /// Contract ratios and phases for particles in [first, last) belonging to one species.
   void contract(size_t first, size_t last, size_t nk, Real* result);
   void evaluateMomentum(const ParticleSet& particles, Real weight);
@@ -91,7 +108,12 @@ private:
   Matrix<Value> contraction_;
   Vector<Real> nofK;
   // Automatic selection is benchmarked separately; tests exercise both kernels.
-  enum class Kernel { automatic, direct, blas };
+  enum class Kernel
+  {
+    automatic,
+    direct,
+    blas
+  };
   Kernel kernel_ = Kernel::automatic;
   friend class testing::MomentumDistributionTests;
 };

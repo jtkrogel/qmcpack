@@ -127,7 +127,11 @@ public:
   virtual void stopBlock() {};
 
   bool hasParticleContext() const { return particle_context_known_; }
-  void setParticleContext(bool spinor) { particle_context_known_ = true; particle_is_spinor_ = spinor; }
+  void setParticleContext(bool spinor)
+  {
+    particle_context_known_ = true;
+    particle_is_spinor_     = spinor;
+  }
   void setOutputParticles(const ParticleSet& particles)
   {
     if (!output_particles_)
@@ -138,21 +142,22 @@ public:
 
   void setOutputTiling(const Tensor<int, 3>& matrix, const Tensor<Real, 3>& primitive_cell)
   {
-    output_tile_matrix_ = matrix;
+    output_tile_matrix_    = matrix;
     output_primitive_cell_ = primitive_cell;
   }
 
   void setOutputNames(std::string wavefunction, std::string hamiltonian)
   {
     output_wavefunction_ = std::move(wavefunction);
-    output_hamiltonian_ = std::move(hamiltonian);
+    output_hamiltonian_  = std::move(hamiltonian);
   }
 
   void writeParticleContext(hdf_archive& file) const
   {
     file.push("_context", true);
     writeInputBoolean(file, "particle_context_known", particle_context_known_);
-    if (particle_context_known_) writeInputBoolean(file, "is_spinor", particle_is_spinor_);
+    if (particle_context_known_)
+      writeInputBoolean(file, "is_spinor", particle_is_spinor_);
     file.pop();
   }
 
@@ -347,7 +352,7 @@ protected:
   std::string output_wavefunction_;
   std::string output_hamiltonian_;
   bool particle_context_known_ = false;
-  bool particle_is_spinor_ = false;
+  bool particle_is_spinor_     = false;
 
   QMCT::FullPrecRealType walkers_weight_;
 
