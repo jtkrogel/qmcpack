@@ -113,8 +113,6 @@ TEST_CASE("EstimatorManagerCrowd PerParticleHamiltonianLogger integration", "[es
   TrialWaveFunction& twf(wavefunction_pool.getWaveFunction().value());
   QMCHamiltonian& ham(hamiltonian_pool.getHamiltonian().value());
 
-  ham.informOperatorsOfListener();
-
   PerParticleHamiltonianLoggerInput pphli;
   emi.append(std::move(pphli));
 
@@ -150,7 +148,7 @@ TEST_CASE("EstimatorManagerCrowd PerParticleHamiltonianLogger integration", "[es
   {
     walker.R          = pset.R;
     walker.spins      = pset.spins;
-    walker.Properties = pset.Properties;
+    walker.Properties.resize(1, pset.PropertyList.size());
     walker.registerData();
     walker.DataSet.allocate();
   }
@@ -175,7 +173,7 @@ TEST_CASE("EstimatorManagerCrowd PerParticleHamiltonianLogger integration", "[es
   RefVectorWithLeader<QMCHamiltonian> ham_list(ham_refs[0], ham_refs);
 
   ResourceCollection ham_res("test_ham_res");
-  ham_list.getLeader().createResource(ham_res);
+  ham_list.getLeader().createResource(ham_res, true);
   ResourceCollectionTeamLock<QMCHamiltonian> mw_ham_lock(ham_res, ham_list);
 
   emc.registerListeners(ham_list);
@@ -264,36 +262,6 @@ void createElectronPair(ParticleSet& electrons, QMCTraits::RealType separation)
   electrons.R[1] = {separation, 0, 0};
 }
 } // namespace
-
-TEST_CASE("PairCorrelation uses uniform shells up to the cutoff", "[estimators][pair_contract]")
-{
-  const SimulationCell cell;
-  ParticleSet electrons(cell);
-  createElectronPair(electrons, 0.95);
-  Libxml2Document doc;
-  REQUIRE(doc.parseFromString(R"(<estimator type="PairCorrelation" rmax="1" dr="0.3"/>)"));
-  PairCorrelationEstimator estimator(PairCorrelationInput(doc.getRoot()), {}, electrons);
-  electrons.update();
-  OperatorEstBase::MCPWalker walker(2);
-  FakeRandom<QMCTraits::FullPrecRealType> rng;
-  estimator.accumulate({walker}, {electrons}, {}, {}, rng);
-  REQUIRE(estimator.get_data().size() == 4);
-  const double shell_volume = 4 * M_PI / 3 * (1 - 0.75 * 0.75 * 0.75);
-  CHECK(estimator.get_data()[3] * shell_volume == Approx(1).epsilon(1e-6));
-  estimator.zero();
-  electrons.R[1] = {1, 0, 0};
-  electrons.update();
-  estimator.accumulate({walker}, {electrons}, {}, {}, rng);
-  for (const auto value : estimator.get_data())
-    CHECK(value == 0);
-  for (const auto* options : {"rmax='1' dr='0.3' num_bin='3'", "num_bin='1' rmax='1e-105'"})
-  {
-    CAPTURE(options);
-    REQUIRE(doc.parseFromString(std::string("<estimator type='PairCorrelation' ") + options + "/>"));
-    CHECK_THROWS_AS(PairCorrelationEstimator(PairCorrelationInput(doc.getRoot()), {}, electrons),
-                    UniformCommunicateError);
-  }
-}
 
 TEST_CASE("PairCorrelation appends radial blocks to HDF", "[estimators][pair_contract][estimator_append]")
 {

@@ -34,7 +34,7 @@
 #include "EstimatorInputDelegates.h"
 #include "Estimators/EstimatorManagerNew.h"
 #include "Estimators/EstimatorManagerInput.h"
-#include "QMCDrivers/WFOpt/WFOptDriver.h"
+#include "QMCDrivers/WFOpt/WFOpt.h"
 #include "QMCDrivers/tests/QMCDriverNewTestWrapper.h"
 #include "QMCWaveFunctions/Jastrow/RadialJastrowBuilder.h"
 #include "QMCWaveFunctions/TrialWaveFunction.h"
@@ -59,10 +59,10 @@ public:
   HamiltonianPool hamiltonian;
 };
 
-class WFOptDriverInputTest
+class WFOptInputTest
 {
 public:
-  static VMCBatched* sampler(WFOptDriver& driver) { return driver.vmcEngine.get(); }
+  static VMCBatched* sampler(WFOpt& driver) { return driver.vmcEngine.get(); }
 };
 
 auto createDriver(const RuntimeOptions& runtime_options,
@@ -350,12 +350,12 @@ TEST_CASE("Batched optimization excludes 1RDM while production retains it", "[qm
   auto assembly = factory.readSection(opt_xml.getRoot());
   auto driver = factory.createQMCDriver(opt_xml.getRoot(), assembly, poison_global, *electrons,
                                         pools.particle, pools.wavefunction, pools.hamiltonian, comm);
-  auto* optimizer = dynamic_cast<WFOptDriver*>(driver.get());
+  auto* optimizer = dynamic_cast<WFOpt*>(driver.get());
   REQUIRE(optimizer != nullptr);
   CHECK(QMCDriverNewTestWrapper::estimatorManager(*optimizer).getNumEstimators() == 0);
   CHECK(QMCDriverNewTestWrapper::estimatorManager(*optimizer).getNumScalarEstimators() == 0);
   optimizer->process(opt_xml.getRoot());
-  auto* sampler = WFOptDriverInputTest::sampler(*optimizer);
+  auto* sampler = WFOptInputTest::sampler(*optimizer);
   REQUIRE(sampler != nullptr);
   auto& sampling_manager = QMCDriverNewTestWrapper::estimatorManager(*sampler);
   CHECK(sampling_manager.getNumEstimators() == 0);

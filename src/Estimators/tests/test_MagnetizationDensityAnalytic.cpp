@@ -35,16 +35,17 @@ public:
     for (size_t s = 0; s < ratios.size(); ++s)
       ratios[s] = orbital(vp.spins[s]) / denominator;
   }
-  LogValue evaluateLog(const ParticleSet&, ParticleSet::ParticleGradient&, ParticleSet::ParticleLaplacian&) override
+  LogValue evaluateLog(const ParticleSet&, LogGL&) override
   {
     return 0;
   }
   void acceptMove(ParticleSet&, int, bool) override {}
   void restore(int) override {}
   void registerData(ParticleSet&, WFBufferType&) override {}
-  LogValue updateBuffer(ParticleSet&, WFBufferType&, bool) override { return 0; }
+  LogValue updateBuffer(ParticleSet&, LogGL&, WFBufferType&, bool) override { return 0; }
   void copyFromBuffer(ParticleSet&, WFBufferType&) override {}
-  void evaluateDerivatives(ParticleSet&, const OptVariables&, Vector<ValueType>&, Vector<ValueType>&) override {}
+  void evaluateDerivatives(ParticleSet&, const LogGL&, const OptVariables&, Vector<ValueType>&, Vector<ValueType>&) override
+  {}
   std::unique_ptr<WaveFunctionComponent> makeClone(ParticleSet&) const override
   {
     return std::make_unique<AuxiliarySpinState>(*this);

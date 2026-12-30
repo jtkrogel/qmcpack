@@ -317,14 +317,15 @@ public:
       ratios[i] = orbital(p, p.activeR(-1), p.spins[i], p.GroupID[i]) /
           orbital(p, p.R[i], p.spins[i], p.GroupID[i]);
   }
-  LogValue evaluateLog(const ParticleSet&, ParticleSet::ParticleGradient&, ParticleSet::ParticleLaplacian&) override
+  LogValue evaluateLog(const ParticleSet&, LogGL&) override
   { return 0; }
   void acceptMove(ParticleSet&, int, bool) override {}
   void restore(int) override {}
   void registerData(ParticleSet&, WFBufferType&) override {}
-  LogValue updateBuffer(ParticleSet&, WFBufferType&, bool) override { return 0; }
+  LogValue updateBuffer(ParticleSet&, LogGL&, WFBufferType&, bool) override { return 0; }
   void copyFromBuffer(ParticleSet&, WFBufferType&) override {}
-  void evaluateDerivatives(ParticleSet&, const OptVariables&, Vector<ValueType>&, Vector<ValueType>&) override {}
+  void evaluateDerivatives(ParticleSet&, const LogGL&, const OptVariables&, Vector<ValueType>&, Vector<ValueType>&) override
+  {}
   std::unique_ptr<WaveFunctionComponent> makeClone(ParticleSet&) const override
   { return std::make_unique<MomentumProductState>(*this); }
   int all_to_one_calls = 0;

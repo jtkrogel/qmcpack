@@ -49,8 +49,6 @@ SOECPotential::SOECPotential(ParticleSet& ions,
       vp_(use_VP ? std::make_unique<VirtualParticleSet>(els) : nullptr),
       use_exact_spin_(use_exact_spin)
 {
-  setEnergyDomain(POTENTIAL);
-  twoBodyQuantumDomain(ion_config_, els);
   my_table_index_ = els.addTable(ion_config_);
   pp_.resize(ion_config_.getTotalNum(), nullptr);
   ppset_.resize(ion_config_.getSpeciesSet().getTotalNum());
@@ -65,8 +63,6 @@ SOECPotential::SOECPotential(const SOECPotential& sopp, ParticleSet& els)
       vp_(sopp.vp_ ? std::make_unique<VirtualParticleSet>(els, sopp.vp_->getNumDistTables()) : nullptr),
       use_exact_spin_(sopp.use_exact_spin_)
 {
-  setEnergyDomain(POTENTIAL);
-  twoBodyQuantumDomain(ion_config_, els);
   my_table_index_ = els.addTable(ion_config_);
   pp_.resize(ion_config_.getTotalNum(), nullptr);
   ppset_.resize(ion_config_.getSpeciesSet().getTotalNum());
@@ -212,8 +208,8 @@ void SOECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase>& o_l
     auto& vi_samples = O_leader.mw_res_handle_.getResource().vi_samples;
     ve_samples.resize(nw, pset_leader.getTotalNum());
     vi_samples.resize(nw, O_leader.ion_config_.getTotalNum());
-    ve_samples = 0;
-    vi_samples = 0;
+    ve_samples = 0.0;
+    vi_samples = 0.0;
   }
 
   auto pp_component = std::find_if(O_leader.ppset_.begin(), O_leader.ppset_.end(), [](auto& ptr) { return bool(ptr); });
@@ -227,14 +223,15 @@ void SOECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase>& o_l
   RefVector<const NLPPJob<RealType>> batch_list;
   RefVector<VirtualParticleSet> vp_list;
   std::vector<RealType> pairpots(nw);
-  std::vector<size_t> listener_walkers;
-  if (listeners) listener_walkers.reserve(nw);
 
   soecp_potential_list.reserve(nw);
   soecp_component_list.reserve(nw);
   pset_list.reserve(nw);
   psi_list.reserve(nw);
   batch_list.reserve(nw);
+  // crowd walker index of each batch slot; the batch lists are compacted
+  std::vector<size_t> walker_index_list;
+  walker_index_list.reserve(nw);
 
   for (size_t ig = 0; ig < pset_leader.groups(); ig++)
   {
@@ -254,7 +251,7 @@ void SOECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase>& o_l
       pset_list.clear();
       psi_list.clear();
       batch_list.clear();
-      listener_walkers.clear();
+      walker_index_list.clear();
       vp_list.reserve(nw);
       for (size_t iw = 0; iw < nw; iw++)
       {
@@ -263,13 +260,13 @@ void SOECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase>& o_l
         {
           const auto& job = O.sopp_jobs_[ig][jobid];
           soecp_potential_list.push_back(O);
+          walker_index_list.push_back(iw);
           soecp_component_list.push_back(*O.pp_[job.ion_id]);
           pset_list.push_back(p_list[iw]);
           if (O.vp_)
             vp_list.push_back(*O.vp_);
           psi_list.push_back(wf_list[iw]);
           batch_list.push_back(job);
-          if (listeners) listener_walkers.push_back(iw);
         }
       }
 
@@ -299,9 +296,8 @@ void SOECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase>& o_l
         {
           auto& ve_samples = O_leader.mw_res_handle_.getResource().ve_samples;
           auto& vi_samples = O_leader.mw_res_handle_.getResource().vi_samples;
-          // Evaluation batches omit walkers without this job. Listener rows
-          // retain the original crowd index and symmetric electron/ion shares.
-          const auto iw = listener_walkers[j];
+          const size_t iw  = walker_index_list[j];
+          // The two listener contributions together must equal the pair energy.
           ve_samples(iw, batch_list[j].get().electron_id) += 0.5 * pairpots[j];
           vi_samples(iw, batch_list[j].get().ion_id) += 0.5 * pairpots[j];
         }
@@ -323,12 +319,10 @@ void SOECPotential::mw_evaluateImpl(const RefVectorWithLeader<OperatorBase>& o_l
       for (const ListenerVector<Real>& listener : listeners->ion_values)
         listener.report(iw, O_leader.getName(), vi_sample);
     }
-    ve_samples = 0.0;
-    vi_samples = 0.0;
   }
 }
 
-std::unique_ptr<OperatorBase> SOECPotential::makeClone(ParticleSet& qp, TrialWaveFunction& psi) const
+std::unique_ptr<OperatorBase> SOECPotential::makeClone(ParticleSet& qp, const TrialWaveFunction& psi) const
 {
   return std::make_unique<SOECPotential>(*this, qp);
 }
@@ -341,7 +335,7 @@ void SOECPotential::addComponent(int groupID, std::unique_ptr<SOECPComponent>&& 
   ppset_[groupID] = std::move(ppot);
 }
 
-void SOECPotential::createResource(ResourceCollection& collection) const
+void SOECPotential::createResource(ResourceCollection& collection, bool has_per_particle_listener) const
 {
   auto new_res = std::make_unique<SOECPotentialMultiWalkerResource>();
   if (vp_)

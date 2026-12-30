@@ -119,7 +119,6 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
   aa_distances_.resize(n_e_);
   aa_displacements_.resize(n_e_);
 
-  // legacy behavior is that the input rmax wins these are overwritten by input tags for rmax
   if (elecs.getLattice().SuperCellEnum)
   {
     rmax_   = input_.get_explicit_set_rmax() ? input_.get_rmax() : elecs.getLattice().WignerSeitzRadius;
@@ -138,9 +137,9 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
   num_bins_ = input_.get_nbins();
   if (input_.get_explicit_set_delta() && input_.get_explicit_set_nbins())
   {
-    const Real extent = input_.get_delta() * num_bins_;
-    if (!qmcplusplus::isfinite(extent) || (input_.get_explicit_set_rmax() &&
-        std::abs(rmax_ - extent) > 32 * std::numeric_limits<Real>::epsilon() * std::max(rmax_, extent)))
+    const Real extent    = input_.get_delta() * num_bins_;
+    const Real tolerance = 32 * std::numeric_limits<Real>::epsilon() * std::max(rmax_, extent);
+    if (!qmcplusplus::isfinite(extent) || (input_.get_explicit_set_rmax() && std::abs(rmax_ - extent) > tolerance))
       throw UniformCommunicateError("PairCorrelation: explicit bins, spacing and cutoff are inconsistent");
     if (!input_.get_explicit_set_rmax())
       rmax_ = extent;

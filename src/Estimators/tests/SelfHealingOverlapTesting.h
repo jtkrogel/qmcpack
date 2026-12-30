@@ -17,16 +17,17 @@ public:
   void calcIndividualDetRatios(Vector<ValueType>& output) override { output = values; }
   std::vector<TWFFastDerivWrapper::MultiDiracDetView> getMultiDiracDetViews() const override { return {}; }
   PsiValue ratio(ParticleSet&, int) override { return 1; }
-  LogValue evaluateLog(const ParticleSet&, ParticleSet::ParticleGradient&, ParticleSet::ParticleLaplacian&) override
+  LogValue evaluateLog(const ParticleSet&, LogGL&) override
   {
     return 0;
   }
   void acceptMove(ParticleSet&, int, bool) override {}
   void restore(int) override {}
   void registerData(ParticleSet&, WFBufferType&) override {}
-  LogValue updateBuffer(ParticleSet&, WFBufferType&, bool) override { return 0; }
+  LogValue updateBuffer(ParticleSet&, LogGL&, WFBufferType&, bool) override { return 0; }
   void copyFromBuffer(ParticleSet&, WFBufferType&) override {}
-  void evaluateDerivatives(ParticleSet&, const OptVariables&, Vector<ValueType>&, Vector<ValueType>&) override {}
+  void evaluateDerivatives(ParticleSet&, const LogGL&, const OptVariables&, Vector<ValueType>&, Vector<ValueType>&) override
+  {}
   std::unique_ptr<WaveFunctionComponent> makeClone(ParticleSet&) const override
   {
     return std::make_unique<PresetDeterminantRatios>(*this);

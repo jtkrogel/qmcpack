@@ -244,16 +244,17 @@ public:
     const auto orbital = [](double s) { return std::polar(1.0, s) + 0.4 * std::polar(1.0, -s); };
     return orbital(p.activeSpin(i)) / orbital(p.spins[i]);
   }
-  LogValue evaluateLog(const ParticleSet&, ParticleSet::ParticleGradient&, ParticleSet::ParticleLaplacian&) override
+  LogValue evaluateLog(const ParticleSet&, LogGL&) override
   {
     return 0;
   }
   void acceptMove(ParticleSet&, int, bool) override {}
   void restore(int) override {}
   void registerData(ParticleSet&, WFBufferType&) override {}
-  LogValue updateBuffer(ParticleSet&, WFBufferType&, bool) override { return 0; }
+  LogValue updateBuffer(ParticleSet&, LogGL&, WFBufferType&, bool) override { return 0; }
   void copyFromBuffer(ParticleSet&, WFBufferType&) override {}
-  void evaluateDerivatives(ParticleSet&, const OptVariables&, Vector<ValueType>&, Vector<ValueType>&) override {}
+  void evaluateDerivatives(ParticleSet&, const LogGL&, const OptVariables&, Vector<ValueType>&, Vector<ValueType>&) override
+  {}
   std::unique_ptr<WaveFunctionComponent> makeClone(ParticleSet&) const override
   {
     return std::make_unique<DensitySpinProduct>();
@@ -1407,7 +1408,7 @@ public:
     for (std::size_t i = 0; i < ratios.size(); ++i)
       ratios[i] = std::exp(-.7 * (dot(r, r) - dot(p.R[i], p.R[i])));
   }
-  LogValue evaluateLog(const ParticleSet& p, ParticleSet::ParticleGradient&, ParticleSet::ParticleLaplacian&) override
+  LogValue evaluateLog(const ParticleSet& p, LogGL&) override
   {
     LogValue result = 0;
     for (int i = 0; i < p.getTotalNum(); ++i)
@@ -1423,9 +1424,10 @@ public:
   void acceptMove(ParticleSet&, int, bool) override {}
   void restore(int) override {}
   void registerData(ParticleSet&, WFBufferType&) override {}
-  LogValue updateBuffer(ParticleSet&, WFBufferType&, bool) override { return 0; }
+  LogValue updateBuffer(ParticleSet&, LogGL&, WFBufferType&, bool) override { return 0; }
   void copyFromBuffer(ParticleSet&, WFBufferType&) override {}
-  void evaluateDerivatives(ParticleSet&, const OptVariables&, Vector<ValueType>&, Vector<ValueType>&) override {}
+  void evaluateDerivatives(ParticleSet&, const LogGL&, const OptVariables&, Vector<ValueType>&, Vector<ValueType>&) override
+  {}
   std::unique_ptr<WaveFunctionComponent> makeClone(ParticleSet&) const override
   {
     return std::make_unique<GaussianDensityProduct>(spinor_);

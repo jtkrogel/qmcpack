@@ -54,7 +54,6 @@ set(SRCS
     EstimatorManagerBaseTest.cpp
     test_manager.cpp
     test_EstimatorManagerNew.cpp
-    test_trace_manager.cpp
     test_SpinDensityInput.cpp
     test_SpinDensityNew.cpp
     test_InputSection.cpp
@@ -80,6 +79,7 @@ set(SRCS
     test_EnergyDensityEstimator.cpp
     test_StructureFactorInput.cpp
     test_StructureFactorEstimator.cpp
+    test_PairCorrelationEstimator.cpp
     )
 
 add_executable(${UTEST_EXE} ${SRCS})

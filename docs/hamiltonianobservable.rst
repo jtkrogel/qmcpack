@@ -518,7 +518,7 @@ density (``density``) (legacy only), number density resolved by particle spin
 (``spindensity``), spherically averaged pair correlation function
 (``gofr``), static structure factor (``sk``), static structure factor
 (``skall``), energy density (``energydensity``), one body reduced
-density matrix (``dm1b``), :math:`S(k)` based kinetic energy correction
+density matrix (``OneBodyDensityMatrices``), :math:`S(k)` based kinetic energy correction
 (``chiesa``), and force
 (``Force``) estimators. Other estimators are not yet covered.
 
@@ -553,7 +553,7 @@ Estimators are generally not accumulated during wavefunction optimization sectio
 ``estimator`` factory element:
 
   +------------------+----------------------+
-  | parent elements: | ``estimators`` |
+  | parent elements: | ``estimators``       |
   +------------------+----------------------+
   | type selector:   | ``type`` attribute   |
   +------------------+----------------------+
@@ -577,9 +577,7 @@ Estimators are generally not accumulated during wavefunction optimization sectio
   +------------------+------------------+-----------------------------------------------------------+
   |                  | momentum         | Momentum distribution                                     |
   +------------------+------------------+-----------------------------------------------------------+
-  |                  | energydensity    | Energy density on uniform or Voronoi grid                 |
-  +------------------+------------------+-----------------------------------------------------------+
-  |                  | dm1b             | One body density matrix in arbitrary basis                |
+  |                  | energydensity    | Energy density on a Cartesian grid                        |
   +------------------+------------------+-----------------------------------------------------------+
   |                  | chiesa           | Chiesa-Ceperley-Martin-Holzmann kinetic energy correction |
   +------------------+------------------+-----------------------------------------------------------+
@@ -593,6 +591,8 @@ Estimators are generally not accumulated during wavefunction optimization sectio
   +------------------+------------------+-----------------------------------------------------------+
   |                  | Pressure         | *No current function*                                     |
   +------------------+------------------+-----------------------------------------------------------+
+
+The batched ``OneBodyDensityMatrices`` estimator supports an arbitrary orbital basis.
 
 shared attributes:
 
@@ -801,7 +801,7 @@ attributes:
   +=======================+==============+=================+=============+===============================+
   | ``type``:math:`^r`    | text         | **spindensity** |             | Must be spindensity           |
   +-----------------------+--------------+-----------------+-------------+-------------------------------+
-  | ``name``:math:`^r`    | text         | *anything*      | any         | Unique name for estimator     |
+  | ``name``:math:`^o`    | text         | *anything*      | SpinDensity | Unique name for estimator     |
   +-----------------------+--------------+-----------------+-------------+-------------------------------+
   | ``report``:math:`^o`  | boolean      | yes/no          | no          | Write setup details to stdout |
   +-----------------------+--------------+-----------------+-------------+-------------------------------+
@@ -811,9 +811,9 @@ parameters:
   +----------------------------+------------------+----------------------+-------------+----------------------------------+
   | **Name**                   | **Datatype**     | **Values**           | **Default** | **Description**                  |
   +============================+==================+======================+=============+==================================+
-  | ``grid``:math:`^o`         | integer array(3) | :math:`v_i>`         |             | Grid cell count                  |
+  | ``grid``:math:`^o`         | integer array(3) | :math:`v_i>0`        |             | Grid cell count                  |
   +----------------------------+------------------+----------------------+-------------+----------------------------------+
-  | ``dr``:math:`^o`           | real array(3)    | :math:`v_i>`         |             | Grid cell spacing (Bohr)         |
+  | ``dr``:math:`^o`           | real array(3)    | :math:`v_i>0`        |             | Grid cell spacing (Bohr)         |
   +----------------------------+------------------+----------------------+-------------+----------------------------------+
   | ``cell``:math:`^o`         | real array(3,3)  | *anything*           |             | Volume grid exists in            |
   +----------------------------+------------------+----------------------+-------------+----------------------------------+
@@ -823,16 +823,12 @@ parameters:
   +----------------------------+------------------+----------------------+-------------+----------------------------------+
   | ``center``:math:`^o`       | real array (3)   | *anything*           |             | Volume center/origin location    |
   +----------------------------+------------------+----------------------+-------------+----------------------------------+
-  | ``voronoi``:math:`^o`      | text             | ``particleset.name`` |             | *Under development*              |
-  +----------------------------+------------------+----------------------+-------------+----------------------------------+
-  | ``test_moves``:math:`^o`   | integer          | :math:`>=0`          | 0           | Test estimator with random moves |
-  +----------------------------+------------------+----------------------+-------------+----------------------------------+
 
 Additional information:
 
 -  ``name``: The name provided will be used as a label in the
    ``stat.h5`` file for the blocked output data. Postprocessing tools
-   expect ``name="SpinDensity."``
+   can select an instance by its name.
 
 -  ``grid``: The grid sets the dimension of the histogram grid. Input
    like ``<parameter name="grid"> 40 40 40 </parameter>`` requests a
@@ -843,10 +839,9 @@ Additional information:
    (Bohr units). Input like
    ``<parameter name="dr"> 0.5 0.5 0.5 </parameter>`` in a supercell
    with axes of length 10 Bohr each (but of arbitrary shape) will
-   produce a :math:`20\times 20\times 20` grid. The inputted ``dr``
-   values are rounded to produce an integer number of grid cells along
-   each supercell axis. Either ``grid`` or ``dr`` must be provided, but
-   not both.
+   produce a :math:`20\times 20\times 20` grid. Each axis uses
+   ``ceil(length/dr)`` equal bins, allowing for roundoff at integer ratios.
+   Specify exactly one of ``grid`` and ``dr``.
 
 -  ``cell``: When ``cell`` is provided, a user-defined grid volume is
    used instead of the global supercell. This must be provided if open
@@ -865,11 +860,11 @@ Additional information:
    folded grid integrates to the simulation-cell particle count.
 
 -  ``corner``: The grid volume is defined as
-   :math:`corner+\sum_{d=1}^3u_dcell_d` with :math:`0<u_d<1` (“cell”
+   :math:`corner+\sum_{d=1}^3u_dcell_d` with :math:`0\le u_d<1` (“cell”
    refers to either the supercell or user-provided cell).
 
 -  ``center``: The grid volume is defined as
-   :math:`center+\sum_{d=1}^3u_dcell_d` with :math:`-1/2<u_d<1/2`
+   :math:`center+\sum_{d=1}^3u_dcell_d` with :math:`-1/2\le u_d<1/2`
    (“cell” refers to either the supercell or user-provided cell).
    ``corner/center`` can be used to shift the grid even if ``cell`` is
    not specified. Simultaneous use of ``corner`` and ``center`` will
@@ -944,9 +939,9 @@ parameters:
   +----------------------------+------------------+----------------------+-------------+------------------------------------+
   | **Name**                   | **Datatype**     | **Values**           | **Default** | **Description**                    |
   +============================+==================+======================+=============+====================================+
-  | ``grid``:math:`^o`         | integer array(3) | :math:`v_i>`         |             | Grid cell count                    |
+  | ``grid``:math:`^o`         | integer array(3) | :math:`v_i>0`        |             | Grid cell count                    |
   +----------------------------+------------------+----------------------+-------------+------------------------------------+
-  | ``dr``:math:`^o`           | real array(3)    | :math:`v_i>`         |             | Grid cell spacing (Bohr)           |
+  | ``dr``:math:`^o`           | real array(3)    | :math:`v_i>0`        |             | Grid cell spacing (Bohr)           |
   +----------------------------+------------------+----------------------+-------------+------------------------------------+
   | ``corner``:math:`^o`       | real array(3)    | *anything*           |             | Volume corner location             |
   +----------------------------+------------------+----------------------+-------------+------------------------------------+
@@ -972,17 +967,16 @@ Additional information:
    (Bohr units). Input like
    ``<parameter name="dr"> 0.5 0.5 0.5 </parameter>`` in a supercell
    with axes of length 10 Bohr each (but of arbitrary shape) will
-   produce a :math:`20\times 20\times 20` grid. The inputted ``dr``
-   values are rounded to produce an integer number of grid cells along
-   each supercell axis. Either ``grid`` or ``dr`` must be provided, but
-   not both.
+   produce a :math:`20\times 20\times 20` grid. Each axis uses
+   ``ceil(length/dr)`` equal bins, allowing for roundoff at integer ratios.
+   Specify exactly one of ``grid`` and ``dr``.
 
 -  ``corner``: The grid volume is defined as
-   :math:`corner+\sum_{d=1}^3u_dcell_d` with :math:`0<u_d<1` (“cell”
+   :math:`corner+\sum_{d=1}^3u_dcell_d` with :math:`0\le u_d<1` (“cell”
    refers to either the supercell or user-provided cell).
 
 -  ``center``: The grid volume is defined as
-   :math:`center+\sum_{d=1}^3u_dcell_d` with :math:`-1/2<u_d<1/2`
+   :math:`center+\sum_{d=1}^3u_dcell_d` with :math:`-1/2\le u_d<1/2`
    (“cell” refers to either the supercell or user-provided cell).
    ``corner/center`` can be used to shift the grid even if ``cell`` is
    not specified. Simultaneous use of ``corner`` and ``center`` will
@@ -1134,8 +1128,9 @@ excluded. Like-species AA channels count each pair once and use
 :math:`P_{aa}=N_a(N_a-1)/2`; unlike species use
 :math:`P_{ab}=N_aN_b`. This retains the deliberate finite-population convention:
 an ideal uniform gas gives one where the full spherical shell is accessible.
-Channels with no contributing pairs are zero. Source-target AB channels
-aggregate all target species and use :math:`P=N_{\rm target}N_{\rm source,b}`.
+Channels with no contributing pairs are zero. For a fixed species :math:`i`
+and a target species :math:`j`, the pair population is
+:math:`N_{\mathrm{fixed},i}N_{\mathrm{target},j}`.
 
 :math:`V_{\rm norm}` is the simulation-cell volume when any axis is periodic;
 for open systems it is the fixed convention of 1 Bohr\ :math:`^3`. Open-system
@@ -1167,7 +1162,7 @@ attributes:
   +-----------------------+--------------+----------------------+-----------------+-----------------------------------+
   | ``dr``:math:`^o`      | real         | :math:`>0`           | derived         | radial bin spacing (Bohr)         |
   +-----------------------+--------------+----------------------+-----------------+-----------------------------------+
-  | ``sources``:math:`^o` | text array   | ``particleset.name`` | none            | additional particle sets          |
+  | ``sources``:math:`^o` | text array   | ``particleset.name`` | none            | one optional fixed particle set   |
   +-----------------------+--------------+----------------------+-----------------+-----------------------------------+
 
 Additional information:
@@ -1183,30 +1178,21 @@ Additional information:
    of 10 Bohr. For open boundary conditions, the volume (:math:`V`) used
    is 1.0 Bohr\ :math:`^3`.
 
--  ``sources:`` If unspecified, only pair correlations between
-   each species of the configured target are measured, regardless of its name.
-   An explicit target name in ``sources`` is redundant. Each additional source
-   contributes one AB histogram per source species, aggregating all target
-   species. Typically there is only one classical particleset (e.g.,
-   ``sources="ion0"``), but there can be several in principle (e.g.,
-   ``sources="ion0 ion1 ion2"``).
+-  ``dr:`` As in SpinDensity, the requested spacing sets an upper bound
+   on the uniform bin width. With only ``dr`` and ``rmax``, the bin count is
+   ``ceil(rmax/dr)``, allowing for roundoff at integer ratios. For example,
+   ``rmax="3"`` and ``dr="0.4"`` give eight bins of width 0.375 Bohr.
+   With ``dr`` and ``num_bin`` the cutoff is their product. If all three
+   values are supplied they must agree. Distances at the cutoff are excluded.
 
--  Data is output to the ``stat.h5`` for each QMC subrun. It appears in an hdf group
-   determined by the name attribute.
-   histograms are named according to the quantum particleset and index
-   of the pair. For example, if the quantum particleset is named “e" and
-   there are two species (up and down electrons, say), then there will
-   be three sets of histogram data in each ``stat.h5`` file named
-   ``gofr_e_0_0``, ``gofr_e_0_1``, and ``gofr_e_1_1`` for up-up,
-   up-down, and down-down correlations, respectively.
+-  ``sources:`` The estimator always measures pairs within the target.
+   An optional fixed particle set, for example ``sources="ion0"``, adds one
+   histogram for each combination of fixed and target species.
 
-With ``dr`` and no explicit bin count, the estimator uses the smallest number
-of equal-width bins covering the cutoff with width at most ``dr``. For example,
-a cutoff of 3 Bohr and ``dr="0.4"`` give eight bins of width 0.375 Bohr.
-Bin edges and exact shell volumes are recorded in the output metadata.
-Explicit bins, spacing and cutoff must agree. Existing histogram paths and
-``values[blocks,bins]`` remain. Each channel also records its particle-set and
-species names, populations, pair population, normalization volume and formula.
+Each instance in ``stat.h5`` stores ``species/i/j/value`` for target pairs
+with ``i <= j`` and ``fixed_species/i/j/value`` for fixed and target pairs,
+with the fixed index first. The axes are block and radial bin. The output
+metadata include bin edges, shell volumes and species pair populations.
 The block denominator is the sum of measured walker weights. Batched inputs with
 changed target/source populations, particle identities, table layout or target
 cell require reconstruction and are diagnosed before block sums change.
@@ -1481,11 +1467,11 @@ Additional information:
 -  ``source``: The “target” particleset to measure distances to.
 
 -  ``sgroup``: The “target” particle group to measure distances to. For
-   example, in :ref:`Listing 33 <Listing 33>` the distance from the up
+   example, in :numref:`Listing 33` the distance from the up
    electron (“u”) to the origin of the coordinate system is recorded.
 
 -  ``per_xyz``: Used to record direction-resolved distance. In
-   :ref:`Listing 33 <Listing 33>`, the x,y,z coordinates of the up electron
+   :numref:`Listing 33`, the x,y,z coordinates of the up electron
    will be recorded separately if ``per_xyz=yes``.
 
 -  ``hdf5``: Used to record particle-resolved distances in the h5 file
@@ -1782,264 +1768,8 @@ real-valued wavefunctions or a k-point set that has inversion symmetry
 around a k-point having a real-valued wavefunction. For more information
 about the energy density, see :cite:`Krogel2013`.
 
-In QMCPACK, the energy density can be accumulated on piecewise uniform 3D grids in generalized Cartesian, cylindrical, or spherical coordinates.  The energy density integrated within Voronoi volumes centered on ion positions is also available.  The total particle number density is also accumulated on the same grids by the energy density estimator for convenience so that related quantities, such as the regional energy per particle, can be computed easily.
-
-``estimator type=EnergyDensity`` element:
-
-  +------------------+---------------------------------+
-  | parent elements: | ``hamiltonian, qmc``            |
-  +------------------+---------------------------------+
-  | child elements:  | ``reference_points, spacegrid`` |
-  +------------------+---------------------------------+
-
-attributes:
-
-  +----------------------------+--------------+----------------------+-------------+----------------------------------------------+
-  | **Name**                   | **Datatype** | **Values**           | **Default** | **Description**                              |
-  +============================+==============+======================+=============+==============================================+
-  | ``type``:math:`^r`         | text         | **EnergyDensity**    |             | Must be EnergyDensity                        |
-  +----------------------------+--------------+----------------------+-------------+----------------------------------------------+
-  | ``name``:math:`^r`         | text         | *anything*           |             | Unique name for estimator                    |
-  +----------------------------+--------------+----------------------+-------------+----------------------------------------------+
-  | ``dynamic``:math:`^r`      | text         | ``particleset.name`` |             | Identify electrons                           |
-  +----------------------------+--------------+----------------------+-------------+----------------------------------------------+
-  | ``static``:math:`^o`       | text         | ``particleset.name`` |             | Identify ions                                |
-  +----------------------------+--------------+----------------------+-------------+----------------------------------------------+
-  | ``ion_points``:math:`^o`   | text         | yes/no               |  no         | Separate ion energy density onto point field |
-  +----------------------------+--------------+----------------------+-------------+----------------------------------------------+
-
-Additional information:
-
--  ``name:`` Must be unique. A dataset with blocked statistical data for
-   the energy density will appear in the ``stat.h5`` files labeled as
-   ``name``.
-- **Important:** in order for the estimator to work, a traces XML input element (<traces array="yes" write="no"/>) must appear following the <qmcsystem/> element and prior to any <qmc/> element.
-
-.. code-block:: xml
-  :caption: Energy density estimator accumulated on a :math:`20 \times  10 \times 10` grid over the simulation cell.
-  :name: Listing 34
-
-  <estimator type="EnergyDensity" name="EDcell" dynamic="e" static="ion0">
-     <spacegrid coord="cartesian">
-       <origin p1="zero"/>
-       <axis p1="a1" scale=".5" label="x" grid="-1 (.05) 1"/>
-       <axis p1="a2" scale=".5" label="y" grid="-1 (.1) 1"/>
-       <axis p1="a3" scale=".5" label="z" grid="-1 (.1) 1"/>
-     </spacegrid>
-  </estimator>
-
-.. code-block:: xml
-  :caption: Energy density estimator accumulated within spheres of radius 6.9 Bohr centered on the first and second atoms in the ion0 particleset.
-  :name: Listing 35
-
-  <estimator type="EnergyDensity" name="EDatom" dynamic="e" static="ion0">
-    <reference_points coord="cartesian">
-      r1 1 0 0
-      r2 0 1 0
-      r3 0 0 1
-    </reference_points>
-    <spacegrid coord="spherical">
-      <origin p1="ion01"/>
-      <axis p1="r1" scale="6.9" label="r"     grid="0 1"/>
-      <axis p1="r2" scale="6.9" label="phi"   grid="0 1"/>
-      <axis p1="r3" scale="6.9" label="theta" grid="0 1"/>
-    </spacegrid>
-    <spacegrid coord="spherical">
-      <origin p1="ion02"/>
-      <axis p1="r1" scale="6.9" label="r"     grid="0 1"/>
-      <axis p1="r2" scale="6.9" label="phi"   grid="0 1"/>
-      <axis p1="r3" scale="6.9" label="theta" grid="0 1"/>
-    </spacegrid>
-  </estimator>
-
-.. code-block:: xml
-  :caption: Energy density estimator accumulated within Voronoi polyhedra centered on the ions.
-  :name: Listing 36
-
-  <estimator type="EnergyDensity" name="EDvoronoi" dynamic="e" static="ion0">
-    <spacegrid coord="voronoi"/>
-  </estimator>
-
-The ``<reference_points/>`` element provides a set of points for later
-use in specifying the origin and coordinate axes needed to construct a
-spatial histogramming grid. Several reference points on the surface of
-the simulation cell (see :numref:`table8`), as well as the
-positions of the ions (see the ``energydensity.static`` attribute), are
-made available by default. The reference points can be used, for
-example, to construct a cylindrical grid along a bond with the origin on
-the bond center.
-
-  ``reference_points`` element:
-
-    +------------------+---------------------------------+
-    | parent elements: | ``estimator type=EnergyDensity``|
-    +------------------+---------------------------------+
-    | child elements:  | *None*                          |
-    +------------------+---------------------------------+
-
-  attributes:
-
-    +----------------------+--------------+----------------+-------------+---------------------------+
-    | **Name**             | **Datatype** | **Values**     | **Default** | **Description**           |
-    +======================+==============+================+=============+===========================+
-    | ``coord``:math:`^r`  | text         | Cartesian/cell |             | Specify coordinate system |
-    +----------------------+--------------+----------------+-------------+---------------------------+
-
-  body text: The body text is a line formatted list of points with labels
-
-Additional information:
-
--  ``coord:`` If ``coord=cartesian``, labeled points are in Cartesian
-   (x,y,z) format in units of Bohr. If ``coord=cell``, then labeled
-   points are in units of the simulation cell axes.
-
--  ``body text:`` The list of points provided in the body text are line
-   formatted, with four entries per line (*label* *coor1* *coor2*
-   *coor3*). A set of points referenced to the simulation cell is
-   available by default (see :numref:`table8`). If
-   ``energydensity.static`` is provided, the location of each individual
-   ion is also available (e.g., if ``energydensity.static=ion0``, then
-   the location of the first atom is available with label ion01, the
-   second with ion02, etc.). All points can be used by label when
-   constructing spatial histogramming grids (see the following
-   ``spacegrid`` element) used to collect energy densities.
-
-.. _table8:
-.. table::
-
-     ========= ======================== =================
-     ``label`` ``point``                ``description``
-     ========= ======================== =================
-     ``zero``  0 0 0                    Cell center
-     ``a1``    :math:`a_1`              Cell axis 1
-     ``a2``    :math:`a_2`              Cell axis 2
-     ``a3``    :math:`a_3`              Cell axis 3
-     ``f1p``   :math:`a_1`/2            Cell face 1+
-     ``f1m``   -:math:`a_1`/2           Cell face 1-
-     ``f2p``   :math:`a_2`/2            Cell face 2+
-     ``f2m``   -:math:`a_2`/2           Cell face 2-
-     ``f3p``   :math:`a_3`/2            Cell face 3+
-     ``f3m``   -:math:`a_3`/2           Cell face 3-
-     ``cppp``  :math:`(a_1+a_2+a_3)/2`  Cell corner +,+,+
-     ``cppm``  :math:`(a_1+a_2-a_3)/2`  Cell corner +,+,-
-     ``cpmp``  :math:`(a_1-a_2+a_3)/2`  Cell corner +,-,+
-     ``cmpp``  :math:`(-a_1+a_2+a_3)/2` Cell corner -,+,+
-     ``cpmm``  :math:`(a_1-a_2-a_3)/2`  Cell corner +,-,-
-     ``cmpm``  :math:`(-a_1+a_2-a_3)/2` Cell corner -,+,-
-     ``cmmp``  :math:`(-a_1-a_2+a_3)/2` Cell corner -,-,+
-     ``cmmm``  :math:`(-a_1-a_2-a_3)/2` Cell corner -,-,-
-     ========= ======================== =================
-
-.. centered:: Table 8 Reference points available by default. Vectors :math:`a_1`, :math:`a_2`, and :math:`a_3` refer to the simulation cell axes. The representation of the cell is centered around ``zero``.
-
-The ``<spacegrid/>`` element is used to specify a spatial histogramming
-grid for the energy density. Grids are constructed based on a set of,
-potentially nonorthogonal, user-provided coordinate axes. The axes are
-based on information available from ``reference_points``. Voronoi grids
-are based only on nearest neighbor distances between electrons and ions.
-Any number of space grids can be provided to a single energy density
-estimator.
-
-``spacegrid`` element:
-
-  +------------------+---------------------------------+
-  | parent elements: | ``estimator type=EnergyDensity``|
-  +------------------+---------------------------------+
-  | child elements:  | ``origin, axis``                |
-  +------------------+---------------------------------+
-
-attributes:
-
-  +----------------------+--------------+--------------+-------------+---------------------------+
-  | **Name**             | **Datatype** | **Values**   | **Default** | **Description**           |
-  +======================+==============+==============+=============+===========================+
-  | ``coord``:math:`^r`  | text         | Cartesian    |             | Specify coordinate system |
-  +----------------------+--------------+--------------+-------------+---------------------------+
-  |                      |              | cylindrical  |             |                           |
-  +----------------------+--------------+--------------+-------------+---------------------------+
-  |                      |              | spherical    |             |                           |
-  +----------------------+--------------+--------------+-------------+---------------------------+
-  |                      |              | Voronoi      |             |                           |
-  +----------------------+--------------+--------------+-------------+---------------------------+
-
-The ``<origin/>`` element gives the location of the origin for a
-non-Voronoi grid.
-
-Additional information:
-
--  ``p1/p2/fraction:`` The location of the origin is set to
-   ``p1+fraction*(p2-p1)``. If only ``p1`` is provided, the origin is at
-   ``p1``.
-
-``origin`` element:
-
-  +------------------+---------------------------------+
-  | parent elements: | ``spacegrid``                   |
-  +------------------+---------------------------------+
-  | child elements:  | *None*                          |
-  +------------------+---------------------------------+
-
-attributes:
-
-  +-------------------------+--------------+----------------------------+-------------+------------------------+
-  | **Name**                | **Datatype** | **Values**                 | **Default** | **Description**        |
-  +=========================+==============+============================+=============+========================+
-  | ``p1``:math:`^r`        | text         | ``reference_point.label``  |             | Select end point       |
-  +-------------------------+--------------+----------------------------+-------------+------------------------+
-  | ``p2``:math:`^o`        | text         | ``reference_point.label``  |             | Select end point       |
-  +-------------------------+--------------+----------------------------+-------------+------------------------+
-  | ``fraction``:math:`^o`  | real         |                            | 0           | Interpolation fraction |
-  +-------------------------+--------------+----------------------------+-------------+------------------------+
-
-The ``<axis/>`` element represents a coordinate axis used to construct the, possibly curved, coordinate system for the histogramming grid.  Three ``<axis/>`` elements must be provided to a non-Voronoi ``<spacegrid/>`` element.
-
-``axis`` element:
-
-  +------------------+---------------------------------+
-  | parent elements: | ``spacegrid``                   |
-  +------------------+---------------------------------+
-  | child elements:  | *None*                          |
-  +------------------+---------------------------------+
-
-attributes:
-
-  +----------------------+--------------+----------------------------+-------------+------------------------+
-  | **Name**             | **Datatype** | **Values**                 | **Default** | **Description**        |
-  +======================+==============+============================+=============+========================+
-  | ``label``:math:`^r`  | text         | *See below*                |             | Axis/dimension label   |
-  +----------------------+--------------+----------------------------+-------------+------------------------+
-  | ``grid``:math:`^r`   | text         |                            | "0 1"       | Grid ranges/intervals  |
-  +----------------------+--------------+----------------------------+-------------+------------------------+
-  | ``p1``:math:`^r`     | text         | ``reference_point.label``  |             | Select end point       |
-  +----------------------+--------------+----------------------------+-------------+------------------------+
-  | ``p2``:math:`^o`     | text         | ``reference_point.label``  |             | Select end point       |
-  +----------------------+--------------+----------------------------+-------------+------------------------+
-  | ``scale``:math:`^o`  | real         |                            |             | Interpolation fraction |
-  +----------------------+--------------+----------------------------+-------------+------------------------+
-
-Additional information:
-
--  ``label:`` The allowed set of axis labels depends on the coordinate
-   system (i.e., ``spacegrid.coord``). Labels are ``x/y/z`` for
-   ``coord=cartesian``, ``r/phi/z`` for ``coord=cylindrical``,
-   ``r/phi/theta`` for ``coord=spherical``.
-
--  ``p1/p2/scale:`` The axis vector is set to ``p1+scale*(p2-p1)``. If
-   only ``p1`` is provided, the axis vector is ``p1``.
-
--  ``grid:`` The grid specifies the histogram grid along the direction
-   specified by ``label``. The allowed grid points fall in the range
-   [-1,1] for ``label=x/y/z`` or [0,1] for ``r/phi/theta``. A grid of 10
-   evenly spaced points between 0 and 1 can be requested equivalently by
-   ``grid="0 (0.1) 1"`` or ``grid="0 (10) 1."`` Piecewise uniform grids
-   covering portions of the range are supported, e.g.,
-   ``grid="-0.7 (10) 0.0 (20) 0.5."``
-
--  Note that ``grid`` specifies the histogram grid along the (curved)
-   coordinate given by ``label``. The axis specified by ``p1/p2/scale``
-   does not correspond one-to-one with ``label`` unless ``label=x/y/z``,
-   but the full set of axes provided defines the (sheared) space on top
-   of which the curved (e.g., spherical) coordinate system is built.
+For the supported grid geometry, separate fixed particle energies and
+XML examples, see `CPU batched rectilinear energy density`_.
 
 One body density matrix
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -2059,8 +1789,7 @@ In this formula, the sum is over all electron indices and
 :math:`Tr_{R_n}(*)\equiv\int dR_n\langle{R_n}\left|{*}\right|{R_n}\rangle` with
 :math:`R_n=[r_1,...,r_{n-1},r_{n+1},...,r_N]`. When the sum is
 restricted over spin-up or spin-down electrons, one obtains a density
-matrix for each spin species. The 1RDM computed by is partitioned in
-this way.
+matrix for each spin species. This is the default for collinear states.
 
 In real space, the matrix elements of the 1RDM are
 
@@ -2080,159 +1809,23 @@ expanding in the SPOs obtained from a Hartree-Fock or DFT calculation,
   n_1(i,j) &= \langle{\phi_i}\left|{\hat{n}_1}\right|{\phi_j}\rangle \nonumber \\
            &= \int dR \Psi_{FN}^*(R)\Psi_{T}(R) \sum_n\int dr'_n \frac{\Psi_T(r_n',R_n)}{\Psi_T(r_n,R_n)}\phi_i(r_n')^* \phi_j(r_n)\:.
 
-The integration over :math:`r'` in :eq:`eq43` is inefficient when one is also interested in obtaining matrices involving energetic quantities, such as the energy density matrix of :cite:`Krogel2014` or the related (and more well known) generalized Fock matrix.  For this reason, an approximation is introduced as follows:
+The batched estimator evaluates the direct form in :eq:`eq43`. For the
+adjoint form used in earlier calculations, see Appendix A of :cite:`Krogel2014`.
+The legacy Hamiltonian element ``dm1b`` was removed with TraceManager. Place
+``OneBodyDensityMatrices`` inside ``estimators`` for batched VMC or DMC.
+See `Batched one-body density matrices`_ for species selection and normalization.
 
-.. math::
-  :label: eq44
-
-  \begin{aligned}
-      n_1(i,j) \approx \int dR \Psi_{FN}(R)^*\Psi_T(R)  \sum_n \int dr_n' \frac{\Psi_T(r_n',R_n)^*}{\Psi_T(r_n,R_n)^*}\phi_i(r_n)^* \phi_j(r_n')\:. \end{aligned}
-
-For VMC, FN-DMC, FP-DMC, and RN-DMC this formula represents an exact
-sampling of the 1RDM corresponding to :math:`\hat{\rho}_N^\dagger` (see
-appendix A of :cite:`Krogel2014` for more detail).
-
-``estimtor type=dm1b`` element:
-
-  +------------------+----------------------+
-  | parent elements: | ``hamiltonian, qmc`` |
-  +------------------+----------------------+
-  | child elements:  | *None*               |
-  +------------------+----------------------+
-
-attributes:
-
-  +---------------------+--------------+------------+-------------+---------------------------+
-  | **Name**            | **Datatype** | **Values** | **Default** | **Description**           |
-  +=====================+==============+============+=============+===========================+
-  | ``type``:math:`^r`  | text         | **dm1b**   |             | Must be dm1b              |
-  +---------------------+--------------+------------+-------------+---------------------------+
-  | ``name``:math:`^r`  | text         | *anything* |             | Unique name for estimator |
-  +---------------------+--------------+------------+-------------+---------------------------+
-
-parameters:
-
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | **Name**                          | **Datatype**  | **Values**                    | **Default**   | **Description**           |
-  +===================================+===============+===============================+===============+===========================+
-  | ``basis``:math:`^r`               | text array    | sposet.name(s)                |               | Orbital basis             |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``integrator``:math:`^o`          | text          | uniform_grid uniform density  | uniform_grid  | Integration method        |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``evaluator``:math:`^o`           | text          | loop/matrix                   | loop          | Evaluation method         |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``scale``:math:`^o`               | real          | :math:`0<scale<1`             | 1.0           | Scale integration cell    |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``center``:math:`^o`              | real array(3) | *any point*                   |               | Center of cell            |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``points``:math:`^o`              | integer       | :math:`>0`                    | 10            | Grid points in each dim   |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``samples``:math:`^o`             | integer       | :math:`>0`                    | 10            | MC samples                |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``warmup``:math:`^o`              | integer       | :math:`>0`                    | 30            | MC warmup                 |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``timestep``:math:`^o`            | real          | :math:`>0`                    | 0.5           | MC time step              |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``use_drift``:math:`^o`           | boolean       | yes/no                        | no            | Use drift in VMC          |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``check_overlap``:math:`^o`       | boolean       | yes/no                        | no            | Print overlap matrix      |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``check_derivatives``:math:`^o`   | boolean       | yes/no                        | no            | Check density derivatives |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``acceptance_ratio``:math:`^o`    | boolean       | yes/no                        | no            | Print accept ratio        |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``rstats``:math:`^o`              | boolean       | yes/no                        | no            | Print spatial stats       |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``normalized``:math:`^o`          | boolean       | yes/no                        | yes           | ``basis`` comes norm'ed   |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``volume_normed``:math:`^o`       | boolean       | yes/no                        | yes           | ``basis`` norm is volume  |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-  | ``energy_matrix``:math:`^o`       | boolean       | yes/no                        | no            | Energy density matrix     |
-  +-----------------------------------+---------------+-------------------------------+---------------+---------------------------+
-
-Additional information:
-
--  ``name:`` Density matrix results appear in ``stat.h5`` files labeled
-   according to ``name``.
-
--  ``basis:`` List ``sposet.name``\ ’s. The total set of orbitals
-   contained in all ``sposet``\ ’s comprises the basis (subspace) onto
-   which the one body density matrix is projected. This set of orbitals
-   generally includes many virtual orbitals that are not occupied in a
-   single reference Slater determinant.
-
--  ``integrator:`` Select the method used to perform the additional
-   single particle integration. Options are ``uniform_grid`` (uniform
-   grid of points over the cell), ``uniform`` (uniform random sampling
-   over the cell), and ``density`` (Metropolis sampling of approximate
-   density, :math:`\sum_{b\in \texttt{basis}}\left|{\phi_b}\right|^2`, is not
-   well tested, please check results carefully!). Depending on the
-   integrator selected, different subsets of the other input parameters
-   are active.
-
--  ``evaluator:`` Select for-loop or matrix multiply implementations.
-   Matrix is preferred for speed. Both implementations should give the
-   same results, but please check as this has not been exhaustively
-   tested.
-
--  ``scale:`` Resize the simulation cell by scale for use as an
-   integration volume (active for ``integrator=uniform/uniform_grid``).
-
--  ``center:`` Translate the integration volume to center at this point
-   (active for ``integrator=uniform/ uniform_grid``). If ``center`` is
-   not provided, the scaled simulation cell is used as is.
-
--  ``points:`` Number of grid points in each dimension for
-   ``integrator=uniform_grid``. For example, ``points=10`` results in a
-   uniform :math:`10 \times 10 \times 10` grid over the cell.
-
--  ``samples:`` Sets the number of MC samples collected for each step
-   (active for ``integrator=uniform/ density``).
-
--  ``warmup:`` Number of warmup Metropolis steps at the start of the run
-   before data collection (active for ``integrator=density``).
-
--  ``timestep:`` Drift-diffusion time step used in Metropolis sampling
-   (active for ``integrator=density``).
-
--  ``use_drift:`` Enable drift in Metropolis sampling (active for
-   ``integrator=density``).
-
--  ``check_overlap:`` Print the overlap matrix (computed via simple
-   Riemann sums) to the log, then abort. Note that subsequent analysis
-   based on the 1RDM is simplest if the input orbitals are orthogonal.
-
--  ``check_derivatives:`` Print analytic and numerical derivatives of
-   the approximate (sampled) density for several sample points, then
-   abort.
-
--  ``acceptance_ratio:`` Print the acceptance ratio of the density
-   sampling to the log for each step.
-
--  ``rstats:`` Print statistical information about the spatial motion of
-   the sampled points to the log for each step.
-
--  ``normalized:`` Declare whether the inputted orbitals are normalized
-   or not. If ``normalized=no``, direct Riemann integration over a
-   :math:`200 \times 200 \times 200` grid will be used to compute the
-   normalizations before use.
-
--  ``volume_normed:`` Declare whether the inputted orbitals are
-   normalized to the cell volume (default) or not (a norm of 1.0 is
-   assumed in this case). Currently, B-spline orbitals coming from QE
-   and HEG planewave orbitals native to QMCPACK are known to be volume
-   normalized.
-
--  ``energy_matrix:`` Accumulate the one body reduced energy density
-   matrix, and write it to ``stat.h5``. This matrix is not covered in
-   any detail here; the interested reader is referred to
-   :cite:`Krogel2014`.
+The default ``integrator=uniform_grid`` uses ``points`` points along each axis
+(default 10). Both ``uniform`` and ``density`` use ``samples`` per measurement
+(default 10). Density sampling starts each chain with ``warmup`` proposals
+(default 30). Setting ``warmup=0`` skips these proposals. The default
+``timestep`` is 0.5 and ``use_drift`` defaults to ``no``.
 
 .. code-block:: xml
   :caption: One body density matrix with uniform grid integration.
   :name: Listing 37
 
-  <estimator type="dm1b" name="DensityMatrices">
+  <estimator type="OneBodyDensityMatrices" name="DensityMatrices">
     <parameter name="basis"        >  spo_u spo_uv  </parameter>
     <parameter name="evaluator"    >  matrix        </parameter>
     <parameter name="integrator"   >  uniform_grid  </parameter>
@@ -2245,7 +1838,7 @@ Additional information:
   :caption: One body density matrix with uniform sampling.
   :name: Listing 38
 
-  <estimator type="dm1b" name="DensityMatrices">
+  <estimator type="OneBodyDensityMatrices" name="DensityMatrices">
     <parameter name="basis"        >  spo_u spo_uv  </parameter>
     <parameter name="evaluator"    >  matrix        </parameter>
     <parameter name="integrator"   >  uniform       </parameter>
@@ -2258,7 +1851,7 @@ Additional information:
   :caption: One body density matrix with density sampling.
   :name: Listing 39
 
-  <estimator type="dm1b" name="DensityMatrices">
+  <estimator type="OneBodyDensityMatrices" name="DensityMatrices">
     <parameter name="basis"        >  spo_u spo_uv  </parameter>
     <parameter name="evaluator"    >  matrix        </parameter>
     <parameter name="integrator"   >  density       </parameter>
@@ -2314,7 +1907,7 @@ minimize the weighted mean square error between the bare force estimate
 and the s-wave filtered estimator. Specifically,
 
 .. math::
-  :label: eq46
+  :label: ccz-force-fit-error
 
   \chi^2 = \int_0^\mathcal{R}dr\,r^m\,[f_z(r) - \tilde{f}_z(r)]^2\:.
 

@@ -164,13 +164,13 @@ This file contains the state of the random number generator to allow restarts.
 (Older versions used an XML file with a suffix of ``.random.xml``).
 
 Batched estimator identity and input in stat.h5
-----------------------------------------------
+-----------------------------------------------
 
-Each named batched operator estimator writes three common entries:
-
-* ``/<instance>/type``: canonical public estimator type, independent of its name.
-* ``/<instance>/name``: resolved instance name, equal to the containing group.
-* ``/<instance>/input``: structured, typed effective input, including native defaults.
+Each named batched operator estimator records its effective settings in
+``/<instance>/input`` and its measurement description in
+``/<instance>/output_metadata``. The latter contains ``type``, ``name``,
+``schema_version`` and ``representation`` along with derived geometry and
+channel information. The instance name matches the containing group.
 
 For example, two momentum estimators can use different cutoffs and sample counts::
 
@@ -187,17 +187,15 @@ Input strings use the same fixed-length HDF string representation as estimator
 identity; logical empty strings use a single NUL byte. Integers, floating-point
 values, arrays and boolean FALSE/TRUE enums retain their types. Enums use public
 input strings. Nested repeated sections are indexed from zero with a ``count``
-entry, for example ``input/measurement_grid/0/grid`` or
-``input/species_basis/0/sposets``. Reference points retain their names and typed
-positions; spacegrid axes retain parsed interval arrays and object references.
-Optional geometry alternatives that were not selected remain absent.
+entry, for example ``input/species_basis/0/sposets``. A grid defined with
+``dr`` records the requested spacing in ``input/dr``. Use
+``output_metadata/bin_edges`` for the realized bin boundaries. Cartesian
+histograms store a fractional edge array per direction. PairCorrelation
+stores one radial edge array in Bohr.
 
 ``input/_provenance/<key>`` records whether each setting was supplied explicitly.
-False denotes a native default, and does not make that option explicitly supplied.
-``input/_context`` records whether the particle context is known and, when known,
-whether the measured ParticleSet is spinorial. This distinguishes particle context
-from configured spin options. Derived/runtime geometry and measurement labels
-retain their existing locations outside ``input``.
+``output_metadata/_context`` records whether the particle context is known
+and, when known, whether the measured ParticleSet is spinorial.
 
 LocalEnergy preserves its historical scalar channel groups, including
 ``LocalEnergy``, ``LocalEnergy_sq``, ``LocalPotential`` and Hamiltonian components.

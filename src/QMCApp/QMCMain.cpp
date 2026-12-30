@@ -47,9 +47,6 @@
 #include "OhmmsData/AttributeSet.h"
 #include "Utilities/qmc_common.h"
 #include "MemoryUsage.h"
-#ifdef BUILD_AFQMC
-#include "AFQMC/AFQMCFactory.h"
-#endif
 
 #define STR_VAL(arg) #arg
 #define GET_MACRO_VAL(arg) STR_VAL(arg)
@@ -65,10 +62,6 @@ QMCMain::QMCMain(Communicate& c)
       qmc_system_(nullptr),
       first_qmc_(true),
       walker_logs_xml_(NULL)
-#if !defined(REMOVE_TRACEMANAGER)
-      ,
-      traces_xml_(NULL)
-#endif
 {
   app_summary() << "================================================================\n"
                 << "                        QMCPACK " << QMCPACK_VERSION_MAJOR << "." << QMCPACK_VERSION_MINOR << "."
@@ -178,37 +171,8 @@ bool QMCMain::execute()
     simType.put(cur);
   }
 
-#ifdef BUILD_AFQMC
   if (simulationType == "afqmc")
-  {
-    ScopedTimer t2_scope(createGlobalTimer("Total", timer_level_coarse));
-    app_log() << std::endl
-              << "/*************************************************\n"
-              << " ********  This is an AFQMC calculation   ********\n"
-              << " *************************************************" << std::endl;
-    xmlNodePtr cur = xml_doc_stack_.top()->getRoot();
-
-    xmlXPathContextPtr m_context = xml_doc_stack_.top()->getXPathContext();
-    //initialize the random number generator
-    xmlNodePtr rptr = my_random_control_.initialize(m_context);
-
-    auto world = boost::mpi3::environment::get_world_instance();
-    afqmc::AFQMCFactory afqmc_fac(world);
-    if (!afqmc_fac.parse(cur))
-    {
-      app_log() << " Error in AFQMCFactory::parse() ." << std::endl;
-      return false;
-    }
-    cur = xml_doc_stack_.top()->getRoot();
-    return afqmc_fac.execute(cur);
-  }
-#else
-  if (simulationType == "afqmc")
-  {
-    app_error() << " Executable not compiled with AFQMC. Recompile with BUILD_AFQMC set to 1." << std::endl;
-    return false;
-  }
-#endif
+    throw UniformCommunicateError("The AFQMC implementation has been removed. Use QMCPACK v4.4 if AFQMC is needed.");
 
   NewTimer& t2 = createGlobalTimer("Total", timer_level_coarse);
   t2.start();
@@ -475,12 +439,6 @@ bool QMCMain::validateXML()
       InitMolecularSystem moinit(*particle_set_pool_);
       moinit.put(cur);
     }
-#if !defined(REMOVE_TRACEMANAGER)
-    else if (cname == "traces")
-    {
-      traces_xml_ = cur;
-    }
-#endif
     else if (cname == "walkerlogs")
     {
       walker_logs_xml_ = cur;
@@ -613,9 +571,6 @@ bool QMCMain::runQMC(xmlNodePtr cur, bool reuse)
     // So put walkers is an exceptional call. This code does not tell a useful
     // story of a QMCDriver's life.
     qmc_driver->putWalkers(walker_set_in_);
-#if !defined(REMOVE_TRACEMANAGER)
-    qmc_driver->putTraces(traces_xml_);
-#endif
     qmc_driver->putWalkerLogs(walker_logs_xml_);
     {
       ScopedTimer qmc_run_timer(createGlobalTimer(qmc_driver->getEngineName(), timer_level_coarse));

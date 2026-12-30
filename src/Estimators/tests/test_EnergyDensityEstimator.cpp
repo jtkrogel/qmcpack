@@ -16,6 +16,7 @@
 
 #include "EnergyDensityEstimator.h"
 #include <iostream>
+#include <numeric>
 #include "EstimatorTesting.h"
 #include "EnergyDensityTest.h"
 #include "PerParticleHamiltonianLogger.h"
@@ -101,7 +102,11 @@ TEST_CASE("NEEnergyDensityEstimator::AccumulateIntegration", "[estimators]")
   Communicate& comm(*OHMMS::Controller);
 
 #ifndef ENABLE_OFFLOAD
-  testing::EnergyDensityTest eden_test(comm, 4 /*num_walkers*/, generate_test_data);
+  auto make_gold = [](Communicate& comm, RuntimeOptions options) {
+    return testing::MockGoldWalkerElements(comm, options, MinimalWaveFunctionPool::make_diamondC_1x1x1,
+                                          MinimalHamiltonianPool::makeHamWithEEEIII);
+  };
+  testing::EnergyDensityTest eden_test(comm, 4 /*num_walkers*/, make_gold, generate_test_data);
 #else
   testing::EnergyDensityTest eden_test(comm, 4 /*num_walkers*/, &testing::makeGoldWalkerElementsWithEI,
                                        generate_test_data);
@@ -116,11 +121,6 @@ TEST_CASE("NEEnergyDensityEstimator::AccumulateIntegration", "[estimators]")
 
   auto pset_list = eden_test.getPSetList();
   auto pset_lock = ResourceCollectionTeamLock(eden_test.getPSetRes(), pset_list);
-
-  pset_list[0].L[0] = 1.0;
-  pset_list[1].L[1] = 1.0;
-  pset_list[2].L[2] = 1.0;
-  pset_list[3].L[3] = 1.0;
 
   ParticleSet::mw_update(pset_list);
 
@@ -150,6 +150,14 @@ TEST_CASE("NEEnergyDensityEstimator::AccumulateIntegration", "[estimators]")
   CHECK(summed_grid == Approx(expected_sum));
 
   e_den_est.write(hd);
+
+  // Check that the fixed-site share is written separately from the grid.
+  const std::size_t nions = eden_test.getGoldElements().pset_ions.getTotalNum();
+  std::vector<double> ion_energies;
+  hd.readSlabReshaped(ion_energies, std::array<std::size_t, 2>{1, nions}, "EDcell/fixed_species/0/potential/value");
+  const double expected_ions = pph_logger.sumOverSome({"ion_potential"s});
+  REQUIRE(std::abs(expected_ions) > 0.01);
+  CHECK(std::accumulate(ion_energies.begin(), ion_energies.end(), 0.0) == Approx(expected_ions));
 
   PooledData<QMCTraits::FullPrecRealType> buffer;
   e_den_est.packData(buffer);
@@ -184,11 +192,6 @@ TEST_CASE("NEEnergyDensityEstimator::Collect", "[estimators]")
 
   auto pset_list = eden_test.getPSetList();
   auto pset_lock = ResourceCollectionTeamLock(eden_test.getPSetRes(), pset_list);
-
-  pset_list[0].L[0] = 1.0;
-  pset_list[1].L[1] = 1.0;
-  pset_list[2].L[2] = 1.0;
-  pset_list[3].L[3] = 1.0;
 
   ParticleSet::mw_update(pset_list);
 

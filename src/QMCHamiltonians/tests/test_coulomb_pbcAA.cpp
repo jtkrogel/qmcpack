@@ -248,7 +248,7 @@ void test_CoulombPBCAA_3p(DynamicCoordinateKind kind)
   ResourceCollection pset_res("test_pset_res");
   ResourceCollection caa_res("test_caa_res");
   elec.createResource(pset_res);
-  caa.createResource(caa_res);
+  caa.createResource(caa_res, true);
 
   // testing batched interfaces
   RefVectorWithLeader<ParticleSet> p_ref_list(elec, {elec, elec_clone});
@@ -303,7 +303,6 @@ void test_CoulombPBCAA_3p_PerParticle(DynamicCoordinateKind kind)
   elec.createSK();
 
   CoulombPBCAA caa(elec, true, false, kind == DynamicCoordinateKind::DC_POS_OFFLOAD);
-  caa.informOfPerParticleListener();
 
   ParticleSet elec_clone(elec);
   CoulombPBCAA caa_clone(caa);
@@ -314,7 +313,7 @@ void test_CoulombPBCAA_3p_PerParticle(DynamicCoordinateKind kind)
   ResourceCollection pset_res("test_pset_res");
   ResourceCollection caa_res("test_caa_res");
   elec.createResource(pset_res);
-  caa.createResource(caa_res);
+  caa.createResource(caa_res, true);
 
   // The test Listener emitted by getParticularListener binds a Matrix
   // it will write the reported data into it with each walker's particle values
@@ -437,12 +436,7 @@ TEST_CASE("CoulombAA::mw_evaluatePerParticle", "[hamiltonian]")
   // golden CoulombPBCAA
   CoulombPBCAA caa(elec, elec.is_quantum(), false, kind == DynamicCoordinateKind::DC_POS_OFFLOAD);
 
-  // informOfPerParticleListener should be called on the golden instance of this operator if there
-  // are listeners present for it.  This would normally be done by QMCHamiltonian but this is a unit test.
-  caa.informOfPerParticleListener();
-
   CoulombPBCAA caa_ions(ions, ions.is_quantum(), false, kind == DynamicCoordinateKind::DC_POS_OFFLOAD);
-  caa_ions.informOfPerParticleListener();
 
   // Now we can make a clone of the mock walker
   ParticleSet elec2(elec);
@@ -462,7 +456,7 @@ TEST_CASE("CoulombAA::mw_evaluatePerParticle", "[hamiltonian]")
   RefVectorWithLeader<ParticleSet> p_list(elec, ptcls);
 
   ResourceCollection caa_res("test_caa_res");
-  caa.createResource(caa_res);
+  caa.createResource(caa_res, true);
   ResourceCollectionTeamLock<OperatorBase> caa_lock(caa_res, o_list);
 
 
@@ -555,10 +549,6 @@ TEST_CASE("CoulombAA::mw_eval_compare", "[hamiltonian]")
   CoulombPBCAA caa(elec, elec.is_quantum(), false, kind == DynamicCoordinateKind::DC_POS_OFFLOAD);
   CoulombPBCAA caa_per_particle(elec, elec.is_quantum(), false, kind == DynamicCoordinateKind::DC_POS_OFFLOAD);
 
-  // informOfPerParticleListener should be called on the golden instance of this operator if there
-  // are listeners present for it.  This would normally be done by QMCHamiltonian but this is a unit test.
-  caa_per_particle.informOfPerParticleListener();
-
   RefVector<OperatorBase> caas{caa};
   RefVectorWithLeader<OperatorBase> o_list(caa, caas);
   RefVector<OperatorBase> caas_per_particle{caa_per_particle};
@@ -577,7 +567,7 @@ TEST_CASE("CoulombAA::mw_eval_compare", "[hamiltonian]")
   ResourceCollectionTeamLock<OperatorBase> caa_lock(caa_res, o_list);
 
   ResourceCollection caa_res_per_particle("test_caa_res_per_particle");
-  caa_per_particle.createResource(caa_res_per_particle);
+  caa_per_particle.createResource(caa_res_per_particle, true);
   ResourceCollectionTeamLock<OperatorBase> caa_lock_per_particle(caa_res_per_particle, o_list_per_particle);
 
   ResourceCollection pset_res("test_pset_res");
@@ -618,7 +608,7 @@ TEST_CASE("CoulombAA::mw_eval_compare", "[hamiltonian]")
   CHECK(caa_per_particle.getValue() == Approx(caa.getValue()));
   MCCoords<CoordsType::POS> moves{QMCTraits::PosType(0.25, 0.0, 0.0)};
   p_list.getLeader().mw_makeMove(p_list, 0, moves);
-  elec.mw_accept_rejectMove(p_list, 0, {true}, true);
+  elec.mw_accept_rejectMove(p_list, 0, {true});
   elec.mw_update(p_list);
 
   caa_per_particle.mw_evaluatePerParticle(o_list_per_particle, p_list, listeners, ion_listeners);
@@ -679,12 +669,7 @@ TEST_CASE("CoulombAA::mw_evaluatePerParticle_multimove", "[hamiltonian]")
   // golden CoulombPBCAA
   CoulombPBCAA caa(elec, elec.is_quantum(), false, kind == DynamicCoordinateKind::DC_POS_OFFLOAD);
 
-  // informOfPerParticleListener should be called on the golden instance of this operator if there
-  // are listeners present for it.  This would normally be done by QMCHamiltonian but this is a unit test.
-  caa.informOfPerParticleListener();
-
   CoulombPBCAA caa_ions(ions, ions.is_quantum(), false, kind == DynamicCoordinateKind::DC_POS_OFFLOAD);
-  caa_ions.informOfPerParticleListener();
 
   // Now we can make a clone of the mock walker
   ParticleSet elec2(elec);
@@ -704,7 +689,7 @@ TEST_CASE("CoulombAA::mw_evaluatePerParticle_multimove", "[hamiltonian]")
   RefVectorWithLeader<ParticleSet> p_list(elec, ptcls);
 
   ResourceCollection caa_res("test_caa_res");
-  caa.createResource(caa_res);
+  caa.createResource(caa_res, true);
   ResourceCollectionTeamLock<OperatorBase> caa_lock(caa_res, o_list);
 
 
@@ -852,16 +837,14 @@ TEST_CASE("Static Coulomb ion listeners preserve per-ion energies and source upd
     ParticleSet electron_clone(electrons);
     electron_clone.update();
     CoulombPBCAA active(ions, true, false, false), inactive(ions, false, false, false);
-    active.informOfPerParticleListener();
-    inactive.informOfPerParticleListener();
     CoulombPBCAA inactive_clone(inactive);
     RefVectorWithLeader<ParticleSet> ion_list(ions, {ions});
     RefVectorWithLeader<ParticleSet> electron_list(electrons, {electrons, electron_clone});
     RefVectorWithLeader<OperatorBase> active_list(active, {active});
     RefVectorWithLeader<OperatorBase> inactive_list(inactive, {inactive, inactive_clone});
     ResourceCollection active_resources("active_ion_listener"), static_resources("static_ion_listener");
-    active.createResource(active_resources);
-    inactive.createResource(static_resources);
+    active.createResource(active_resources, true);
+    inactive.createResource(static_resources, true);
     ResourceCollectionTeamLock<OperatorBase> active_lock(active_resources, active_list);
     ResourceCollectionTeamLock<OperatorBase> static_lock(static_resources, inactive_list);
     Matrix<Real> active_values(1, ion_count), static_values(2, ion_count);
