@@ -51,15 +51,6 @@ template bool InputSection::setIfInInput<qmcplusplus::OneBodyDensityMatricesInpu
 
 std::any makeDensityMatrixBasisInput(xmlNodePtr node, std::string& value_label)
 {
-  if (!xmlHasProp(node, BAD_CAST "species") && !xmlHasProp(node, BAD_CAST "sposets"))
-  {
-    std::istringstream stream(XMLNodeString{node});
-    std::vector<std::string> names;
-    for (std::string name; stream >> name;)
-      names.push_back(name);
-    value_label = "basis";
-    return names;
-  }
   class BasisSection : public InputSection
   {
   public:

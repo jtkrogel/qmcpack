@@ -110,12 +110,13 @@ TEST_CASE("1RDM species basis input rejects conflicting or incomplete definition
 {
   Libxml2Document doc;
   for (const auto& body : {"<basis species='u' sposets='a b'/><basis species='d' sposets='c'/>",
-                           "<basis>shared</basis>"})
+                           "<parameter name='basis'>shared</parameter>"})
   {
     REQUIRE(doc.parseFromString(std::string("<estimator type='OneBodyDensityMatrices' name='rdm'>") + body + "</estimator>"));
     CHECK_NOTHROW(OneBodyDensityMatricesInput(doc.getRoot()));
   }
   for (const auto& body : {"<basis species='u' sposets='a'/><basis species='u' sposets='b'/>",
+                           "<basis>shared</basis>",
                            "<basis species='u'/>", "<basis sposets='a'/>", "<basis species='u' sposets=''/>",
                            "<parameter name='basis'>shared</parameter><basis species='u' sposets='a'/>",
                            "<parameter name='normalization_points'>0</parameter><parameter name='basis'>a</parameter>"})

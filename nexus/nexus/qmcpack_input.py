@@ -2852,30 +2852,22 @@ class onebodydensitymatrices(QIxml): # batched
 
     def init_from_xml(self,xml):
         xml = deepcopy(xml)
-        shared = None
         for key in list(xml._elements.keys()):
             if self.condense_name(key)=='basis':
                 children = xml._elements[key]
                 if not isinstance(children,(list,tuple)):
                     children = [children]
-                if len(children)==1 and not children[0]._attributes:
-                    shared = param(children[0])
-                else:
-                    species = []
-                    for child in children:
-                        attrs = {self.condense_name(k):v for k,v in child._attributes.items()}
-                        if not attrs.get('species') or not attrs.get('sposets'):
-                            raise ValueError('1RDM basis children require species and sposets')
-                        species.append(attrs['species'])
-                    if len(set(species))!=len(species):
+                species = set()
+                for child in children:
+                    attrs = {self.condense_name(k):v for k,v in child._attributes.items()}
+                    if not attrs.get('species') or not attrs.get('sposets'):
+                        raise ValueError('1RDM basis children require species and sposets')
+                    if attrs['species'] in species:
                         raise ValueError('Duplicate 1RDM species basis')
-                    xml._elements['density_matrix_basis'] = children
+                    species.add(attrs['species'])
+                xml._elements['density_matrix_basis'] = children
                 del xml._elements[key]
         QIxml.init_from_xml(self,xml)
-        if shared is not None:
-            if 'basis' in self:
-                raise ValueError('Duplicate shared 1RDM basis')
-            self.basis = shared
         self._check_basis_conflict()
 
     def _check_basis_conflict(self):

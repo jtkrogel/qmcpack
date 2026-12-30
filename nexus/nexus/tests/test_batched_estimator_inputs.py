@@ -57,17 +57,12 @@ def test_density_basis_children_do_not_collide_with_shared_parameter(count):
     assert 'basis' not in est
     assert len(est.species_bases)==count
     assert len(ET.fromstring(est.write()).findall('basis'))==count
-    for shared in ["<parameter name='basis'>a b</parameter>","<basis>a b</basis>"]:
-        est = parse(onebodydensitymatrices,"<estimator type='OneBodyDensityMatrices' name='rdm'>"+shared+"</estimator>")
-        assert 'species_bases' not in est
-        assert len(ET.fromstring(est.write()).findall('basis'))==0
-        assert ET.fromstring(est.write()).find("parameter[@name='basis']") is not None
 
 
 def test_density_basis_conflicts_are_errors():
-    for body in ["<basis species='u' sposets='a'/><basis species='u' sposets='b'/>",
-                 "<parameter name='basis'>shared</parameter><basis species='u' sposets='a'/>",
-                 "<basis species='u'/>"]:
+    for body in ["<basis>a b</basis>", "<basis species='u'/>",
+                 "<basis species='u' sposets='a'/><basis species='u' sposets='b'/>",
+                 "<parameter name='basis'>shared</parameter><basis species='u' sposets='a'/>"]:
         with pytest.raises(ValueError):
             parse(onebodydensitymatrices,"<estimator type='OneBodyDensityMatrices' name='rdm'>"+body+"</estimator>")
 
