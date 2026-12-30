@@ -715,7 +715,7 @@ class collection(hidden):
         #if key in public:
         #    self.error('attempted to add duplicate key to collection: {0}\n keys present: {1}'.format(key,sorted(public.keys())))
         ##end if
-        if keyin is None and element.tag == 'sposet_builder' and key in public:
+        if keyin is None and element.tag in ('sposet_builder','sposet_collection') and key in public:
             # Keep the first builder accessible by type for existing callers.
             # Repeated builders of that type still have distinct XML entries.
             builder_type = key
@@ -915,6 +915,7 @@ class QIxml(Names):
 
     # Accept either XML form on read. The declarations still determine how fields are written.
     params_or_attributes = False
+    ordered_elements = ()
 
     def init_from_args(self,args):
         print()
@@ -952,8 +953,8 @@ class QIxml(Names):
             exp_names   = None,
             )
         for k,v in fields.items():
-            if not hasattr(cls,k):
-                setattr(cls,k,v)
+            # Include inherited schema fields on tag-specific subclasses.
+            setattr(cls,k,getattr(cls,k,v))
         for v in ['attributes','elements','parameters','attribs','costs','h5tags']:
             names = list(getattr(cls,v))
             for i in range(len(names)):
@@ -1128,6 +1129,19 @@ class QIxml(Names):
                 self[name] = param.read_text(xml._attributes[al[name]])
                 junk.remove(name)
             #end for
+        #end if
+        # Mixed tags in an ordered group share the first tag's collection.
+        if self.ordered_elements and all(e in el for e in self.ordered_elements):
+            entries = []
+            for e in self.ordered_elements:
+                nodes = xml._elements[el[e]]
+                if isinstance(nodes,XMLelement):
+                    nodes = [nodes]
+                for node in nodes:
+                    entries.append((node._xml_position,types[e](node)))
+                del el[e]
+            plural = self.plurals_inv[self.ordered_elements[0]]
+            self[plural] = make_collection([element for _,element in sorted(entries)])
         #end if
         junk_elem = []
         for e,ecap in el.items():
@@ -2342,13 +2356,26 @@ sposet_builder = QIxmlFactory(
     typekey = 'type'
     )
 
+# Both tags use the same builder inputs, but retain the original tag on write.
+class bspline_collection(bspline_builder):
+    tag = 'sposet_collection'
+
+class heg_collection(heg_builder):
+    tag = 'sposet_collection'
+
+class composite_collection(composite_builder):
+    tag = 'sposet_collection'
+
+class molecular_orbital_collection(molecular_orbital_builder):
+    tag = 'sposet_collection'
+
 sposet_collection = QIxmlFactory(
     name    = 'sposet_collection',
-    types   = dict(bspline=bspline_builder,
-                   einspline=bspline_builder,
-                   heg=heg_builder,
-                   composite=composite_builder,
-                   molecularorbital = molecular_orbital_builder),
+    types   = dict(bspline=bspline_collection,
+                   einspline=bspline_collection,
+                   heg=heg_collection,
+                   composite=composite_collection,
+                   molecularorbital = molecular_orbital_collection),
     typekey = 'type'
     )
 
@@ -2357,7 +2384,8 @@ class wavefunction(QIxml):
     attributes = ('name','target','id','ref', # rsqmc
                   'info','type') # afqmc
     parameters = ('filetype','filename','cutoff') # afqmc
-    elements   = ('sposet_builder','determinantset','jastrow','override_variational_parameters','sposet_collection')
+    ordered_elements = ('sposet_builder','sposet_collection')
+    elements   = ordered_elements + ('determinantset','jastrow','override_variational_parameters')
     identifier = ('name','id')
 #end class wavefunction
 
@@ -3237,6 +3265,7 @@ classes = [   #standard classes
     nofk,mpc_est,flux,orbitalimages,distancetable,cpp,element,spline,setparams,
     backflow,transformation,cubicgrid,molecular_orbital_builder,cmc,sk,skall,gofr,paircorrelation,selfhealingoverlap,
     host,date,user,rpa_jastrow,momentum,override_variational_parameters,
+    bspline_collection,heg_collection,composite_collection,molecular_orbital_collection,
     momentumdistribution,onebodydensitymatrices,species_basis,estimators,rotated_sposet,opt_vars,
     # afqmc classes
     afqmcinfo,walkerset,propagator,execute,back_propagation,onerdm
@@ -3274,6 +3303,7 @@ plurals = obj(
     vars            = 'var',
     neighbor_traces = 'neighbor_trace',
     sposet_builders = 'sposet_builder',
+    sposet_collections = 'sposet_collection',
     sposets         = 'sposet',
     radfuncs        = 'radfunc',
     #qmcsystems      = 'qmcsystem',  # not a good idea

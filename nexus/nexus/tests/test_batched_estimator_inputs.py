@@ -145,7 +145,8 @@ def test_rotated_gaussian_1rdm_basis_round_trip():
     assert output.find("parameter[@name='basis']").text.split() == ['selected']
 
 
-def test_named_bspline_builders_preserve_1rdm_trial_and_measurement_bases():
+@pytest.mark.parametrize('tag',['sposet_builder','sposet_collection'])
+def test_named_bspline_builders_preserve_1rdm_trial_and_measurement_bases(tag):
     xml = """
     <wavefunction name="psi0" target="e">
       <sposet_builder type="bspline" name="trial_builder" href="trial.h5">
@@ -157,16 +158,32 @@ def test_named_bspline_builders_preserve_1rdm_trial_and_measurement_bases():
       </sposet_builder>
     </wavefunction>
     """
-    tree = XMLreader('', xml=xml).obj
+    tree = XMLreader('', xml=xml.replace('sposet_builder',tag)).obj
     tree.condense()
     wf = wavefunction(tree.wavefunction)
-    builders = ET.fromstring(wf.write()).findall('sposet_builder')
+    builders = ET.fromstring(wf.write()).findall(tag)
     assert [b.get('name') for b in builders] == ['trial_builder', 'measurement_builder']
     assert [b.get('href') for b in builders] == ['trial.h5', 'measurement.h5']
     assert [[s.get('name') for s in b.findall('sposet')] for b in builders] == [
         ['trial'], ['measurement', 'measurement_down'],
     ]
-    assert wf.sposet_builders.bspline.href == 'trial.h5'
+    assert wf[tag+'s'].bspline.href == 'trial.h5'
+
+
+def test_mixed_sposet_tags_keep_definition_order():
+    from ..qmcpack_input import QmcpackInput
+    text = '''<simulation><qmcsystem><wavefunction name="psi0">
+      <sposet_collection type="bspline" href="trial.h5"/>
+      <sposet_builder type="bspline" href="virtual.h5"/>
+      <sposet_collection type="bspline" href="basis.h5"/>
+      <determinantset/>
+    </wavefunction></qmcsystem></simulation>'''
+    inp = QmcpackInput()
+    inp.read('',xml=text)
+    wf = ET.fromstring(inp.write()).find('qmcsystem/wavefunction')
+    assert [(node.tag,node.get('href')) for node in wf] == [
+        ('sposet_collection','trial.h5'), ('sposet_builder','virtual.h5'),
+        ('sposet_collection','basis.h5'), ('determinantset',None)]
 
 @pytest.mark.parametrize('estimator', [gofr, spindensity, paircorrelation, energydensity,
                                       momentumdistribution, structurefactor])

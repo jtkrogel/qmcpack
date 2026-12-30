@@ -109,6 +109,9 @@ def remove_empty_lines(s):
 
 
 class XMLelement(DevBase):
+    # Keep source order across differently named children after condense() groups them by tag.
+    __slots__ = ('_xml_position',)
+
     def _escape_name(self,name):
         if name in self._escape_names:
             name=name+'_'
@@ -464,6 +467,7 @@ class XMLreader(DevBase):
         self.increment_level()
         self.cur[self.ilevel] = cur._elements[name]
         cur = self.cur[self.ilevel]
+        cur._xml_position = self.parser.CurrentByteIndex
         for kraw,v in attributes.items():
             if self.contract_names:
                 k = kraw.lower().replace('-','_')
