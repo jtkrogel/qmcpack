@@ -1012,17 +1012,6 @@ class XsfFile(StandardFile):
     #end def norm
 
 
-    def _grid_intervals(self,density):
-        if 'grid_bconds' not in self:
-            return density.grid-1
-        intervals = density.grid - int(self.grid_ghost)
-        if not self.grid_centered:
-            intervals -= np.array(self.grid_bconds)=='o'
-        #end if
-        return np.maximum(intervals,1)
-    #end def _grid_intervals
-
-
     # test needed
     def line_data(self,dim,density=None):
         if density is None:
@@ -1033,7 +1022,11 @@ class XsfFile(StandardFile):
         #end if
         data = density.values_noghost
         dV = det(density.cell)/data.size
-        dr = norm(density.cell[dim])/self._grid_intervals(density)[dim]
+        intervals = data.shape[dim]
+        if 'grid_bconds' in self and not self.grid_centered and self.grid_bconds[dim]=='o':
+            intervals = max(intervals-1,1)  # Both endpoints are sampled.
+        #end if
+        dr = norm(density.cell[dim])/intervals
         axes = tuple(i for i in range(3) if i!=dim)
         line_data = data.sum(axis=axes)*dV/dr
         r_data = density.corner[dim] + dr*np.arange(len(line_data),dtype=float)
@@ -1055,7 +1048,14 @@ class XsfFile(StandardFile):
         dens_values = density.values
 
         # Build exactly one coordinate for each stored sample, including ghosts.
-        intervals = self._grid_intervals(density)
+        intervals = density.grid-1
+        if 'grid_bconds' in self:
+            intervals = density.grid - int(self.grid_ghost)
+            if not self.grid_centered:
+                intervals -= np.array(self.grid_bconds)=='o'
+            #end if
+            intervals = np.maximum(intervals,1)
+        #end if
         cry_corner = np.matmul(density.corner,np.linalg.inv(density.cell))
         ra,rb,rc = (start + np.arange(n)/steps
                     for start,n,steps in zip(cry_corner,density.grid,intervals))
