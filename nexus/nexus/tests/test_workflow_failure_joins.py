@@ -74,6 +74,8 @@ def test_initially_blocked_side_of_join_does_not_strand_healthy_root(workflow_co
 
 @pytest.mark.parametrize('backend', ['workstation', 'generic_slurm'])
 def test_failed_join_repairs_and_resumes_in_fresh_scripts(tmp_path, emulated_queue, backend):
+    # A failed parent should stop the join for this run without
+    # permanently blocking it after repair.
     import hashlib
     import json
     from pathlib import Path

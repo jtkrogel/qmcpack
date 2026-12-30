@@ -34,6 +34,7 @@ def test_error_before_log_directory_exists_preserves_original_failure(workflow_c
 
 @pytest.mark.parametrize('failure', ['open', 'write'])
 def test_log_failure_reports_original_exception(workflow_context, monkeypatch, capsys, failure):
+    # An error writing the log can mask the exception the user needs to fix.
     from unittest.mock import mock_open
     from nexus.simulation import sim_err_handler
     simulation = make_sim(workflow_context, 'A', 5)

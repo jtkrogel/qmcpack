@@ -148,6 +148,7 @@ def exercise_graph(context, graph, mixed_control=False, root_gate=None, on_progr
 
 @pytest.mark.parametrize('shape', SHAPES)
 def test_named_result_dag(workflow_context, shape):
+    # Even in the right execution order, a join can get the wrong producer's data.
     exercise_graph(workflow_context, SHAPES[shape])
 
 

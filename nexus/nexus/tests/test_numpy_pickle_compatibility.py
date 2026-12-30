@@ -44,6 +44,7 @@ def test_genuine_numpy2_arrays_and_scalars_load_without_cache_rewrite(protocol):
     ('numpy._core.multiarray', 'scalar', 'numpy.core.multiarray'),
 ])
 def test_known_numpy_constructors_have_an_exact_missing_module_fallback(monkeypatch, module, name, target):
+    # Older NumPy versions can store the same constructors under another name.
     expected = getattr(importlib.import_module(target), name)
     original = builtins.__import__
     def without_numpy2(path, *args, **kwargs):

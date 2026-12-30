@@ -186,6 +186,8 @@ def test_lsf_empty_responses_tolerate_presentation_and_require_complete_success(
 
 @pytest.mark.parametrize('observed_job', ['qstat', 'qstata', 'llq', 'squeue', 'sacct', 'flux'], indirect=True)
 def test_status_zero_diagnostics_do_not_retire_owned_jobs(observed_job, monkeypatch):
+    # A site wrapper can report a connection failure on stderr while
+    # returning a successful exit code.
     backend, machine, job = observed_job
     monkeypatch.setattr('nexus.machines.execute',
                         lambda *args, **kwargs: ('{"jobs":[]}' if backend=='flux' else '',

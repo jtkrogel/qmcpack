@@ -74,6 +74,8 @@ def test_generation_preserves_genuinely_completed_work(tmp_path, emulated_queue,
 
 @pytest.mark.parametrize('preparation', ['generate_all', 'setup_only'])
 def test_preparation_preserves_a_real_pending_submission(tmp_path, emulated_queue, preparation):
+    # Losing the pending ID during a preparation pass could cause a
+    # second submission on resume.
     emulated_queue('configure', {'hold': True})
     spec = dict(
                 backend         = 'generic_slurm',

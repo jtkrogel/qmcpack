@@ -27,6 +27,8 @@ def prepare(context):
 @pytest.mark.parametrize('edit_when_waiting', [False, True])
 def test_job_file_refresh_preserves_input_and_manual_overrides(
         batch_context, monkeypatch, kind, edit_when_waiting):
+    # A user may edit the script while Nexus waits for a queue slot.
+    # An earlier checksum check can miss that edit.
     sim, script = prepare(batch_context)
     source_input = Path(sim.locdir)/sim.infile
     payload = source_input.read_bytes().replace(b'"seed": 3', b'"seed": 30')
@@ -193,6 +195,8 @@ def test_missing_legacy_checksum_preserves_existing_file(batch_context, object_i
 
 
 def test_cli_reset_of_copied_work_preserves_original_receipts(batch_context):
+    # Saved paths can still point to the original tree. Resetting the
+    # copy must leave that run recoverable.
     sim, script = prepare(batch_context)
     original = Path(sim.imlocdir)/'job-123.started'
     original.write_text('original execution provenance\n')

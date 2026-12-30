@@ -16,6 +16,8 @@ CASES=[prefix+'_'+boundary for prefix in ('pre_package','pre_timestamps')
 
 @pytest.mark.parametrize('case',CASES)
 def test_historical_resume_and_extend(tmp_path,case,monkeypatch):
+    # Rewriting these images with current defaults would hide missing
+    # fields from older Nexus versions.
     original=FIXTURES/case
     provenance=json.loads((original/'provenance.json').read_text())
     assert provenance['state_files_rewritten'] is False

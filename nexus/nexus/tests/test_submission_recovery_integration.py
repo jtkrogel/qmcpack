@@ -43,6 +43,7 @@ def edit_and_submit(root, layout, phase='finished'):
 
 
 def test_lost_submission_response_does_not_duplicate_accepted_job(tmp_path, emulated_queue, monkeypatch):
+    # Hold the job pending so no start record can rescue a missed queue match.
     response_gate = tmp_path/'response-release'
     gate_variable = 'NEXUS_TEST_SUBMIT_GATE'
     monkeypatch.setenv(gate_variable, str(response_gate))
@@ -77,6 +78,8 @@ def test_lost_submission_response_does_not_duplicate_accepted_job(tmp_path, emul
 
 
 def test_completed_manual_bundle_retry_reuses_only_bundle_submission(tmp_path, emulated_queue):
+    # The user already reran the whole bundle. Retrying its failed
+    # member separately would run it twice.
     manifest = tmp_path/'manifest.json'
     spec = {'backend': 'generic_slurm', 'expect_complete': False,
             'nodes': [{'label': 'A', 'seed': 1, 'fail': True}, {'label': 'B', 'seed': 7},

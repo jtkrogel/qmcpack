@@ -94,6 +94,8 @@ def test_slurm_malformed_identity_is_not_absence(output):
 
 
 def test_pbs_wrapped_attributes_and_submit_directory():
+    # A wrapped working directory must still match the run, even when
+    # execution uses node-local storage.
     job, = recovery.parse_pbs_identity(PBS_LONG)
     assert job.system_id == 13 and job.native_id == '13.host1'
     assert job.name == 'long_simulation_name'
@@ -283,6 +285,7 @@ def _write_receipt(sim, native, stamp):
 
 
 def test_manual_retry_selection_uses_history_not_numeric_job_order(batch_context):
+    # Scheduler IDs can wrap, so the most recent run can have the smallest ID.
     sim = make_sim(batch_context, 'scf', 5)
     sim.process_id = 900
     _write_receipt(sim, 900, '2026-12-22T12:00:00Z')
@@ -490,6 +493,7 @@ def test_actual_flux_retry_ignores_terminal_history(flux_context, monkeypatch):
 
 
 def test_actual_flux_terminal_history_is_not_active_ambiguity(flux_context):
+    # Flux can list completed jobs even when there is no active job to adopt.
     machine = flux_context.machine
     machine.query_queue(out=json.dumps({'jobs': [{'id': 101, 'state': 64}]}))
     def unexpected(command):

@@ -10,6 +10,8 @@ from .test_workflow_dags import workflow_context
 
 
 def test_blocking_prepared_simulation_prevents_submission(tmp_path):
+    # Restoring yesterday's unblocked state could launch work the
+    # current script reserves for another machine.
     manifest = tmp_path/'manifest.json'
     node = {'label': 'A', 'seed': 5}
     manifest.write_text(json.dumps({'nodes': [node], 'stages': ['setup'],

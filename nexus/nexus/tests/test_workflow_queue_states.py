@@ -42,6 +42,8 @@ def test_invalid_query_preserves_previous_observation(tracked_generic_job, inval
 @pytest.mark.parametrize('valid_result', [True, False])
 def test_transient_terminal_queue_record_defers_outcome_to_simulation(
         tracked_generic_job, workflow_context, state, valid_result):
+    # A scheduler's final state can disappear on the next poll.
+    # Application output must decide success.
     machine, request = tracked_generic_job
     context = workflow_context
     sim = WorkflowSimulation(

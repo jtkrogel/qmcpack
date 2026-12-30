@@ -41,6 +41,7 @@ def test_missing_required_file_can_be_repaired_before_submission(workflow_contex
 
 
 def test_unique_identifiers_can_share_a_working_directory(workflow_context):
+    # Sharing a directory is safe when the simulations use disjoint files.
     context=workflow_context
     a=WorkflowSimulation(
         identifier = 'A',

@@ -35,6 +35,7 @@ def accounting_row(identifier, state, style='explicit'):
 ])
 def test_completed_step_never_retires_running_allocation(
         tracked_generic_job, style, suffix, parent_first):
+    # One step can finish while the rest of the allocation is still running.
     machine, request = tracked_generic_job
     parent = accounting_row('101', 'RUNNING', style)
     step = accounting_row('101.' + suffix, 'COMPLETED', style)
@@ -333,6 +334,7 @@ def test_step_completion_does_not_free_internal_queue_slot(tracked_generic_job, 
 
 def test_native_accounting_checks_missing_saved_ids_beyond_default_time_window(
         tracked_generic_job, monkeypatch):
+    # An older job may fall outside the default accounting window.
     machine, request = tracked_generic_job
     commands = []
     def query(command):

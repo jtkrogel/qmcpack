@@ -42,6 +42,7 @@ def test_partial_node_submission_and_launch():
 
 @pytest.mark.parametrize('options', [dict(memory='--mem=2G'), dict(memory='--mem-per-cpu=512M')])
 def test_explicit_submission_memory_is_not_overridden(options):
+    # Conflicting per-node and per-CPU memory limits can cause Slurm rejection.
     request = job(machine='riker', account='test', cores=1, sub_options=options)
     machine = request.get_machine()
     assert '--mem-per-cpu' not in machine.write_job_header(request)

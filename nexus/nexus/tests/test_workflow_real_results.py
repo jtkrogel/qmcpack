@@ -124,6 +124,8 @@ def test_pwscf_hdf5_charge_density_fanout(tmp_path):
 
 @isolate_nexus_core
 def test_pw2qmcpack_orbitals_fanout_changes_written_qmcpack_inputs(tmp_path):
+    # A correct in-memory dependency is insufficient if the written
+    # input still points to stale orbitals.
     configure(tmp_path)
     producer = get_pw2qmcpack_sim(identifier='converter', path='converter')
     artifact = Path(producer.locdir)/'pwscf_output'/'pwscf.pwscf.h5'
@@ -150,6 +152,8 @@ def test_pw2qmcpack_orbitals_fanout_changes_written_qmcpack_inputs(tmp_path):
 
 @isolate_nexus_core
 def test_incomplete_output_after_queue_exit_has_bounded_failure(tmp_path):
+    # A crashed calculation can create all expected files without
+    # ever writing a completion marker.
     from datetime import datetime,timedelta
     configure(tmp_path)
     create_pseudo_files(tmp_path,['C.BFD.upf'])

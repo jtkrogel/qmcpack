@@ -34,6 +34,8 @@ def stress_graph(depth, width, seed):
 
 @pytest.mark.parametrize('depth,width,seed',[(7,4,101),(10,5,202),(12,5,303)])
 def test_reconvergent_traversal_visits_each_node_once(workflow_context,monkeypatch,depth,width,seed):
+    # Repeated splits and joins create many paths to the same node.
+    # Processing each path can multiply the work.
     graph=stress_graph(depth,width,seed)
     simulations={}
     for label,parents in graph.items():

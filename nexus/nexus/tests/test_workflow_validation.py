@@ -45,6 +45,8 @@ def test_cycles_are_rejected_before_progress(workflow_context, shape):
     'subset_list', 'subset_positional', 'all_list', 'all_positional', 'empty_list',
 ])
 def test_public_run_project_uses_all_created_simulations(workflow_context, call_style):
+    # A list containing only a consumer used to omit its producer and
+    # unrelated work.
     import warnings
     from nexus import run_project as public_run_project
     a = make_sim(workflow_context, 'A', 2)
@@ -82,6 +84,8 @@ def test_downstream_input_exception_is_attributed_to_its_node(workflow_context, 
 
 
 def test_cycle_in_unlisted_descendants_is_rejected(workflow_context):
+    # Checking only the explicitly registered nodes can miss a cycle
+    # reached during recursive traversal.
     a = make_sim(workflow_context, 'root', 2)
     b = make_sim(workflow_context, 'B', 3, [(a, 'artifact')])
     c = make_sim(workflow_context, 'C', 5, [(b, 'artifact')])

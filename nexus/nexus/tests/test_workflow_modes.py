@@ -37,6 +37,8 @@ def test_direct_local_chain_uses_environment_and_presub_commands(workflow_contex
 
 @pytest.mark.parametrize('direct', [False, True])
 def test_postsub_command_does_not_change_application_arguments(workflow_context, direct):
+    # A missing newline can turn the first word of the post-run
+    # command into an application argument.
     a = make_sim(workflow_context, 'A', 5)
     a.job.local   = direct
     a.job.postsub = 'printf complete > postsub.marker'
@@ -109,6 +111,8 @@ def test_nonzero_launch_status_preserves_subclass_outcome(workflow_context, monk
 
 
 def test_setup_only_chain_does_not_require_completed_producer(workflow_context):
+    # During setup the upstream calculation has no output yet for a
+    # consumer to read.
     a = make_sim(workflow_context, 'A', 5)
     b = make_sim(workflow_context, 'B', 3, [(a, 'value', 'artifact')])
     nexus_config.stages = SimStage.setup

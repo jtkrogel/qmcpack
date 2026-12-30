@@ -36,6 +36,8 @@ def final_nodes():
 
 @pytest.mark.parametrize('first_phase', ['completed', 'blocked'])
 def test_extend_and_reorder_static_script(tmp_path, first_phase):
+    # Adding work can renumber existing simulations. Reusing a
+    # numeric ID must not reuse another run's results.
     first_manifest = {'nodes': initial_nodes(blocked=first_phase == 'blocked')}
     if first_phase != 'completed':
         first_manifest['expect_complete'] = False

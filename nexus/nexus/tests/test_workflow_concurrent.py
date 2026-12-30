@@ -10,6 +10,8 @@ from .workflow_support import (
 
 
 def test_sequential_controllers_preserve_one_surviving_execution(tmp_path):
+    # Keep A alive across restarts. A new controller must neither
+    # duplicate A nor hold up independent C.
     spec = dict(
         monitor         = False,
         expect_complete = False,

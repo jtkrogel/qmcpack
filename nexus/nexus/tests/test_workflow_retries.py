@@ -33,6 +33,8 @@ def set_flags(image, command, *flags):
 @pytest.mark.parametrize('initial', ['failed', 'prepared'])
 def test_retained_setup_preserves_manual_input_on_named_dependency_retry(
         tmp_path, emulated_queue, backend, initial):
+    # Reapplying an upstream result after a submission reset can
+    # overwrite the user's input repair.
     manifest = tmp_path/'manifest.json'
     nodes = [{'label': 'A', 'seed': 2},
              {'label': 'B', 'seed': 3, 'fail': True, 'dependencies': [
@@ -110,6 +112,8 @@ def test_finished_unanalyzed_batch_work_is_not_registered_for_execution(
 
 def test_finished_manual_retry_recollects_and_reanalyzes_without_submission(
         tmp_path, emulated_queue):
+    # The user already ran the edited script outside Nexus. Only its
+    # cached results are stale.
     manifest = tmp_path/'manifest.json'
     spec = {'backend': 'generic_slurm', 'nodes': [{'label': 'A', 'seed': 2}]}
     manifest.write_text(json.dumps(spec))

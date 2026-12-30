@@ -62,6 +62,8 @@ def test_queue_limited_work_remains_eligible_when_metadata_is_optional(
 
 
 def test_waiting_and_attempted_checkpoints_have_distinct_recovery(batch_context, monkeypatch):
+    # Both images lack a job ID. Retrying both risks a duplicate,
+    # while blocking both strands queued work.
     machine = batch_context.machine
     machine.system_queue[101] = 'running'
     monkeypatch.setattr(machine, 'lookup_submissions', lambda: recovery.LookupResult(
@@ -158,6 +160,7 @@ def test_atomic_image_keeps_symlink_and_existing_permissions(workflow_context):
 @pytest.mark.parametrize('existing', [True])
 @pytest.mark.parametrize('boundary', ['serialize'])
 def test_sigkill_at_atomic_image_boundaries(workflow_context, existing, boundary):
+    # A truncated sim.p can make a restart lose track of an accepted job.
     sim = make_sim(workflow_context, 'save', 1); sim.create_directories()
     image = Path(sim.imlocdir) / sim.sim_image
     if existing:

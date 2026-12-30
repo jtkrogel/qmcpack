@@ -17,6 +17,8 @@ from .test_workflow_slurm import emulated_queue
 
 @pytest.mark.parametrize('results', ['', 'results'])
 def test_copied_completed_producer_uses_the_new_root_for_new_consumers(tmp_path, results):
+    # Remove the original tree so an absolute path back to the first
+    # machine cannot pass unnoticed.
     source, target = tmp_path/'original', tmp_path/'copied'
     source.mkdir()
     manifest = source/'manifest.json'

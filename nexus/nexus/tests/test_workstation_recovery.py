@@ -31,6 +31,7 @@ def identity(pid=101, **changes):
 
 
 def test_reused_pid_cannot_be_attached(workflow_context, monkeypatch):
+    # After an interruption the OS can assign the saved PID to an unrelated process.
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
     sim.submitted                        = True; sim.process_id = 101
     sim.process_identity                 = identity()
@@ -224,6 +225,8 @@ def test_departure_alone_is_not_success_evidence(workflow_context, monkeypatch):
 
 
 def test_completion_probe_cannot_restart_or_move_a_real_pwscf_attempt(workflow_context):
+    # Some status checks move files for an automatic restart. Merely
+    # inspecting old output must leave it intact.
     from nexus.developer import obj
     from nexus.machines import job
     from nexus.pwscf import Pwscf

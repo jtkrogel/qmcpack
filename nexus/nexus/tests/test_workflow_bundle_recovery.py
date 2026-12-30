@@ -39,6 +39,7 @@ def test_member_selection_keeps_the_bundle_as_execution_owner(batch_context, wit
 
 @pytest.mark.parametrize('serial,with_parent', [(False, False), (True, True)])
 def test_completed_bundle_extension_with_shared_consumer(tmp_path, emulated_queue, serial, with_parent):
+    # Advancing both bundle and members can deliver the same dependency twice.
     nodes = [
         {'label': 'A', 'seed': 5},
         {'label': 'B', 'seed': 7},

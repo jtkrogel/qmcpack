@@ -109,6 +109,8 @@ def test_unrelated_removed_class_is_not_mapped(tmp_path, monkeypatch):
 
 
 def test_current_user_class_keeps_its_module_even_if_named_like_nexus(tmp_path, monkeypatch):
+    # A broad pickle compatibility rule could silently substitute a
+    # Nexus class for a user's class.
     import sys
     from types import ModuleType
     from nexus.developer import obj

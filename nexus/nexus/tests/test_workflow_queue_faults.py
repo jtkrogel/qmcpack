@@ -9,6 +9,8 @@ from .test_workflow_slurm import emulated_queue
 
 
 def test_rejected_submission_can_retry_after_queue_recovers(tmp_path, emulated_queue):
+    # A rejected request has no running job to wait for. The next
+    # controller must be able to submit it.
     manifest = tmp_path/'manifest.json'
     manifest.write_text(json.dumps({'backend': 'generic_slurm', 'nodes': [{'label': 'A', 'seed': 5}]}))
     emulated_queue('configure', {'reject_submit': True})

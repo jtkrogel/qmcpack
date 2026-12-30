@@ -13,6 +13,7 @@ from .test_workflow_slurm import emulated_queue, generic_machine
 
 @pytest.mark.parametrize('serial', [False, True])
 def test_bundle_external_inputs_and_member_outputs(workflow_context, emulated_queue, monkeypatch, serial):
+    # Bundling must preserve which member supplies each downstream result.
     machine=generic_machine()
     monkeypatch.setattr(ProjectManager,'machine',machine)
     workflow_context.machine=machine

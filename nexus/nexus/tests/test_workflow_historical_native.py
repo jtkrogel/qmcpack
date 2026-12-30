@@ -18,6 +18,8 @@ from . import create_pseudo_files, isolate_nexus_core
 
 @isolate_nexus_core
 def test_native_old_scf_analysis_and_new_density_consumer(tmp_path):
+    # A new density consumer must be able to use an old SCF run even
+    # when QE is unavailable locally.
     original=Path(__file__).with_name('historical_workflow_files')/'native_pwscf_finished'
     provenance=json.loads((original/'provenance.json').read_text())
     assert provenance['scientific_executable_invoked'] is True

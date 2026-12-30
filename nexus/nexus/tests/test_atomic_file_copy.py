@@ -176,6 +176,7 @@ sim.copy_file(source,directory)
 @pytest.mark.parametrize('existing', [True])
 @pytest.mark.parametrize('boundary', ['partial_copy'])
 def test_sigkill_and_fresh_retry_keep_only_complete_destination(stage_sim, tmp_path, existing, boundary):
+    # A partial copy left in the run directory can become the source on retry.
     source, directory = sources(tmp_path)
     payload = source.read_bytes()
     target = directory/source.name
