@@ -43,12 +43,9 @@ public:
       : simulation_(simulation),
         custom_(input.hasCustomCell() ? std::optional<Lattice>(input.get_cell()) : std::nullopt),
         folding_(input.hasFolding()),
-        parameters_(validatedParameters(input, custom_ ? *custom_ : simulation)),
+        parameters_(validatedParameters(input, simulation, custom_)),
         corner_u_(simulation.toUnit(parameters_.corner))
   {
-    validateCell(simulation);
-    if (custom_)
-      validateCell(*custom_);
     if (!custom_ && simulation.SuperCellEnum == SUPERCELL_OPEN)
       throw UniformCommunicateError("Rectilinear grid: open simulations require an explicit measurement cell");
     if (folding_)
@@ -304,10 +301,13 @@ private:
     }
     return cell;
   }
-  static Parameters validatedParameters(const SpinDensityInput& input, const Lattice& lattice)
+  static Parameters validatedParameters(const SpinDensityInput& input, const Lattice& simulation,
+                                        const std::optional<Lattice>& custom)
   {
-    validateCell(lattice);
-    return input.calculateDerivedParameters(lattice);
+    validateCell(simulation);
+    if (custom)
+      validateCell(*custom);
+    return input.calculateDerivedParameters(custom ? *custom : simulation);
   }
   static void validateCell(const Lattice& lattice)
   {

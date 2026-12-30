@@ -274,8 +274,9 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
       proposal_weights_[index] += Real(1) / active_species;
   }
   basis_size_ = bases_.front().size();
-  if ((input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::NUMERICAL ||
-       input_.get_check_normalization()) && !lattice_.getExplicitlyDefined())
+  const bool numerical = input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::NUMERICAL ||
+      input_.get_check_normalization();
+  if (numerical && !lattice_.getExplicitlyDefined())
     throw UniformCommunicateError("OneBodyDensityMatrices: numerical normalization/check requires an explicitly defined cell");
   applySourceNormalization(comm); // Known construction errors are invalid in numerical mode too.
   setupKpointLayouts(comm);
@@ -284,7 +285,7 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
 
   if (sampling_ == Sampling::METROPOLIS)
     initializeProposalContext(particles, comm);
-  if (input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::NUMERICAL || input_.get_check_normalization())
+  if (numerical)
   {
     if (proposal_context_)
       normalizeBasis(*proposal_context_, comm);
@@ -573,15 +574,8 @@ void OneBodyDensityMatrices::allocate()
     data_offsets_.push_back(data_offsets_.back() + entries);
     species_block_offsets_.push_back(matrix_blocks_.size());
   }
-  std::size_t output_entries = data_offsets_.back();
-  if (!input_.separateSpeciesChannels())
-  {
-    const auto& basis = bases_.front();
-    output_entries = 0;
-    for (std::size_t b = 0; b < basis.blockCount(); ++b)
-      output_entries += checkedProduct(checkedProduct(basis.blockSize(b), basis.blockSize(b)), width);
-  }
-  data_.assign(output_entries, 0);
+  // Summed species share one basis and write into the first channel's checked extent.
+  data_.assign(input_.separateSpeciesChannels() ? data_offsets_.back() : data_offsets_[1], 0);
   matrices_ = MeasurementBuffers<FullPrecValue>{};
   complex_matrices_ = MeasurementBuffers<MeasurementComplex>{};
   if constexpr (IsComplex_t<FullPrecValue>::value)

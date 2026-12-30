@@ -268,7 +268,7 @@ private:
   OperatorEstBase::Counters counter_recv_buffer_;
   OperatorEstBase::Counters counter_send_limbs_, counter_recv_limbs_;
   RefVector<OperatorEstBase> crowd_operator_refs_;
-  void validateOperatorNames(bool include_scalars) const;
+  void validateOperatorNames() const;
   ///manager of scalar data
   RecordNamedProperty<FullPrecRealType> BlockAverages;
   ///manager of property data

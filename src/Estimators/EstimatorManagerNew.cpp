@@ -158,15 +158,12 @@ int EstimatorManagerNew::addEstOperator(std::unique_ptr<OperatorEstBase> estimat
   operator_ests_.push_back(std::move(estimator));
   return operator_ests_.size() - 1;
 }
-void EstimatorManagerNew::validateOperatorNames(bool include_scalars) const
+void EstimatorManagerNew::validateOperatorNames() const
 {
   std::set<std::string> names;
-  if (include_scalars)
-  {
-    for (const auto& name : BlockAverages.Names)
-      names.insert(name.substr(0, name.find('/')));
-    names.insert(BlockProperties.Names.begin(), BlockProperties.Names.end());
-  }
+  for (const auto& name : BlockAverages.Names)
+    names.insert(name.substr(0, name.find('/')));
+  names.insert(BlockProperties.Names.begin(), BlockProperties.Names.end());
   for (const auto& estimator : operator_ests_)
     if (!ordinaryGroupName(estimator->getMyName()) || !names.insert(estimator->getMyName()).second)
       throw UniformCommunicateError("EstimatorManagerNew: invalid, duplicate or scalar-colliding operator name " +
@@ -367,7 +364,7 @@ void EstimatorManagerNew::reset()
   // possibly redundant variable
   max4ascii = BlockAverages.size();
   FieldWidth = 20;
-  validateOperatorNames(true);
+  validateOperatorNames();
 }
 
 void EstimatorManagerNew::makeConfigReport(std::ostream& os) const
