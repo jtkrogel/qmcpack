@@ -7,7 +7,7 @@
 #define QMCPLUSPLUS_PERIODIC_GAUSSIAN_METRIC_H
 #include "QMCWaveFunctions/LCAO/GaussianOrbitalMetric.h"
 
-namespace qmcplusplus::obdm_source
+namespace qmcplusplus::orbital_source
 {
 // Ideal source Bloch sums chi_a^k(r)=sum_T exp(+i k.T) chi_a(r-T).
 // Their cell metric is sum_T exp(+i k.T) <chi_a|chi_b(r-T)>_R3.
@@ -234,5 +234,5 @@ public:
     return result;
   }
 };
-} // namespace qmcplusplus::obdm_source
+} // namespace qmcplusplus::orbital_source
 #endif

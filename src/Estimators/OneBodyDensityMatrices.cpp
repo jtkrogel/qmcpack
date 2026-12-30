@@ -12,7 +12,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include "OneBodyDensityMatrices.h"
-#include "OneBodyDensityMatrixSourceNormalization.h"
+#include "QMCWaveFunctions/OrbitalSource.h"
 #include "OneBodyDensityMatrixManifest.h"
 #ifndef QMC_COMPLEX
 #include "QMCWaveFunctions/BsplineFactory/SplineC2R.h"
@@ -742,7 +742,7 @@ void OneBodyDensityMatrices::validateParticles(const ParticleSet& particles) con
 
 void OneBodyDensityMatrices::prepareSourceBasis(Basis& basis)
 {
-  obdm_source::validateNativeConstruction(basis.functions, lattice_);
+  orbital_source::validateNativeConstruction(basis.functions, lattice_);
   const auto retained = basis.functions.getOrbitalProvenance();
   OrbitalProvenance native;
   if (retained)
@@ -760,7 +760,7 @@ void OneBodyDensityMatrices::prepareSourceBasis(Basis& basis)
       }
   std::vector<orbital_provenance::Normalization> native_norms;
   if (input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::SOURCE || all_space_density_)
-    native_norms = obdm_source::deriveNativeNormalization(basis.functions, lattice_);
+    native_norms = orbital_source::deriveNativeNormalization(basis.functions, lattice_);
   else
     for (const auto& function : native.functions)
       native_norms.push_back(function.normalization);
@@ -812,7 +812,7 @@ void OneBodyDensityMatrices::prepareSourceBasis(Basis& basis)
     for (std::size_t i = 0; i < count; ++i)
     {
       const auto index       = original_offset + i;
-      const bool independent = obdm_source::needsIndependentImaginaryComponent(*component, native, index);
+      const bool independent = orbital_source::needsIndependentImaginaryComponent(*component, native, index);
       if (auto imaginary =
               obdm::BasisConstruction::independentImaginaryPartner(native, native.functions[index], independent))
       {
@@ -835,21 +835,21 @@ void OneBodyDensityMatrices::prepareSourceBasis(Basis& basis)
     if (!missing.empty())
     {
       if (auto packed =
-              obdm_source::makePackedC2RMeasurementComponents(*component, native, missing, count + bool(partner)))
+              orbital_source::makePackedC2RMeasurementComponents(*component, native, missing, count + bool(partner)))
         basis.primary_measurement_components[component_index].functions = std::move(packed);
       else
         basis.imaginary_components[component_index].functions =
-            obdm_source::recoverImaginaryMeasurementComponents(*component, native, missing);
+            orbital_source::recoverImaginaryMeasurementComponents(*component, native, missing);
       completed = true;
     }
-    auto gaussian = obdm_source::recoverGaussianImaginaryComponents(*component, native, original_offset);
+    auto gaussian = orbital_source::recoverGaussianImaginaryComponents(*component, native, original_offset);
     if (gaussian.functions)
     {
-      const auto imaginary_norms = obdm_source::deriveNativeNormalization(*gaussian.functions, lattice_);
+      const auto imaginary_norms = orbital_source::deriveNativeNormalization(*gaussian.functions, lattice_);
       if (std::any_of(gaussian.indices.begin(), gaussian.indices.end(),
                       [&](std::size_t i) { return !complete_norms[offset + i].squared_norm; }))
       {
-        const auto real_norms = obdm_source::deriveNativeNormalization(*component, lattice_);
+        const auto real_norms = orbital_source::deriveNativeNormalization(*component, lattice_);
         for (const auto i : gaussian.indices)
           complete_norms[offset + i] = real_norms[i];
       }

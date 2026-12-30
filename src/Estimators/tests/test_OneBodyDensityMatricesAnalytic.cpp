@@ -3,7 +3,7 @@
 // See LICENSE file in top directory for details.
 // Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
-#include "OneBodyDensityMatrixSourceNormalization.h"
+#include "QMCWaveFunctions/OrbitalSource.h"
 #include "QMCWaveFunctions/RotatedSPOs.h"
 #ifdef QMC_COMPLEX
 #include "QMCWaveFunctions/SpinorSet.h"
@@ -1782,14 +1782,14 @@ TEST_CASE("1RDM source norm consumer respects the established domain and never e
                             "independent fixture source amplitude"};
   info->functions.push_back(function);
   native->setOrbitalProvenance(*info);
-  const auto norms = obdm_source::deriveNativeNormalization(*native, lattice);
+  const auto norms = orbital_source::deriveNativeNormalization(*native, lattice);
   REQUIRE(norms.size() == 1);
   CHECK(*norms[0].squared_norm == Approx(32.));
   CHECK(norms[0].factor() == Approx(1 / std::sqrt(32.)));
-  CHECK_THROWS_AS(obdm_source::deriveNativeNormalization(*native, densityCell(3.)), std::runtime_error);
+  CHECK_THROWS_AS(orbital_source::deriveNativeNormalization(*native, densityCell(3.)), std::runtime_error);
   CHECK(*count == 0);
   native->invalidateOrbitalProvenance();
-  CHECK_THROWS_AS(obdm_source::deriveNativeNormalization(*native, lattice), std::runtime_error);
+  CHECK_THROWS_AS(orbital_source::deriveNativeNormalization(*native, lattice), std::runtime_error);
   CHECK(*count == 0);
 }
 } // namespace qmcplusplus
@@ -1821,7 +1821,7 @@ TEST_CASE("1RDM derives norms from current native spline coefficients", "[estima
 #else
   SplineR2R<double> spline("current", 2, lattice, std::move(storage));
 #endif
-  const auto norms = obdm_source::deriveNativeNormalization(spline, lattice);
+  const auto norms = orbital_source::deriveNativeNormalization(spline, lattice);
 #ifdef QMC_COMPLEX
   REQUIRE(norms.size() == 1);
   CHECK(*norms[0].squared_norm == Approx(104.));
@@ -1832,7 +1832,7 @@ TEST_CASE("1RDM derives norms from current native spline coefficients", "[estima
 #endif
   for (std::size_t i = 0; i < table.coefs_size; i += table.z_stride)
     table.coefs[i] = 4.;
-  const auto changed = obdm_source::deriveNativeNormalization(spline, lattice);
+  const auto changed = orbital_source::deriveNativeNormalization(spline, lattice);
 #ifdef QMC_COMPLEX
   CHECK(*changed[0].squared_norm == Approx(200.));
 #else
@@ -1875,7 +1875,7 @@ TEST_CASE("1RDM Gaussian source metric follows current rotations composites and 
     Libxml2Document selection;
     REQUIRE(selection.parseFromString("<sposet name='raw' size='2'/>"));
     auto raw            = builder.createSPOSetFromXML(selection.getRoot());
-    const auto identity = obdm_source::deriveNativeNormalization(*raw, lattice);
+    const auto identity = orbital_source::deriveNativeNormalization(*raw, lattice);
     REQUIRE(identity.size() == 2);
     CHECK(*identity[0].squared_norm == Approx(1.));
     CHECK(*identity[1].squared_norm == Approx(1.));
@@ -1897,7 +1897,7 @@ TEST_CASE("1RDM Gaussian source metric follows current rotations composites and 
     (*measured->C)(0, 1)   = 0.;
     (*measured->C)(1, 0)   = QMCTraits::RealType(-scale * overlap) * phase;
     (*measured->C)(1, 1)   = QMCTraits::RealType(scale) * phase;
-    const auto before      = obdm_source::deriveNativeNormalization(*measured, lattice);
+    const auto before      = orbital_source::deriveNativeNormalization(*measured, lattice);
     const double tolerance = std::is_same_v<QMCTraits::RealType, float> ? 1e-5 : 2e-11;
     REQUIRE(before.size() == 2);
     CHECK(*before[0].squared_norm == Approx(4.).epsilon(tolerance));
@@ -1910,14 +1910,14 @@ TEST_CASE("1RDM Gaussian source metric follows current rotations composites and 
     rotation(1, 1) = .6;
     measured->applyRotation(rotation, true);
     auto rotated       = std::make_unique<RotatedSPOs>("explicit_rotation", std::move(measured));
-    const auto current = obdm_source::deriveNativeNormalization(*rotated, lattice);
+    const auto current = orbital_source::deriveNativeNormalization(*rotated, lattice);
     CHECK(*current[0].squared_norm == Approx(7.2).epsilon(tolerance));
     CHECK(*current[1].squared_norm == Approx(5.8).epsilon(tolerance));
     std::vector<std::unique_ptr<SPOSet>> pieces;
     pieces.push_back(rotated->makeClone());
     pieces.push_back(raw->makeClone());
     CompositeSPOSet<Value> composite("ordered", std::move(pieces));
-    const auto concatenated = obdm_source::deriveNativeNormalization(composite, lattice);
+    const auto concatenated = orbital_source::deriveNativeNormalization(composite, lattice);
     REQUIRE(concatenated.size() == 4);
     for (int i = 0; i < 2; ++i)
     {
@@ -1931,7 +1931,7 @@ TEST_CASE("1RDM Gaussian source metric follows current rotations composites and 
     for (std::size_t i = 0; i < down_lcao.C->size(); ++i)
       down_lcao.C->data()[i] *= .5;
     SpinorSet spinor("whole", std::move(rotated), std::move(down));
-    const auto joint = obdm_source::deriveNativeNormalization(spinor, lattice);
+    const auto joint = orbital_source::deriveNativeNormalization(spinor, lattice);
     REQUIRE(joint.size() == 2);
     CHECK(*joint[0].squared_norm == Approx(9.).epsilon(tolerance));
     CHECK(*joint[1].squared_norm == Approx(7.25).epsilon(tolerance));
@@ -1939,7 +1939,7 @@ TEST_CASE("1RDM Gaussian source metric follows current rotations composites and 
     auto periodic_cell      = lattice;
     periodic_cell.BoxBConds = 1;
     periodic_cell.reset();
-    CHECK_THROWS_AS(obdm_source::deriveNativeNormalization(*raw, periodic_cell), std::runtime_error);
+    CHECK_THROWS_AS(orbital_source::deriveNativeNormalization(*raw, periodic_cell), std::runtime_error);
   }
 }
 } // namespace qmcplusplus
@@ -1988,7 +1988,7 @@ TEST_CASE("1RDM source metric covers all MPI shared spline blocks",
 #else
   SplineR2R<double> spline("blocked", orbitals, lattice, std::move(storage));
 #endif
-  const auto norms = obdm_source::deriveNativeNormalization(spline, lattice);
+  const auto norms = orbital_source::deriveNativeNormalization(spline, lattice);
   REQUIRE(norms.size() == orbitals);
   for (int orbital = 0; orbital < orbitals; ++orbital)
   {
@@ -2547,7 +2547,7 @@ TEST_CASE("1RDM periodic Gaussian source normalization matches native functions"
 #ifndef QMC_COMPLEX
     if (twisted)
     {
-      CHECK_THROWS_WITH(obdm_source::deriveNativeNormalization(*raw, lattice),
+      CHECK_THROWS_WITH(orbital_source::deriveNativeNormalization(*raw, lattice),
                         "1RDM source normalization: native real non-Gamma Gaussian Bloch phases are unsupported");
       check_numerical_guard("native real non-Gamma Gaussian Bloch phases are unsupported");
       continue;
@@ -2565,7 +2565,7 @@ TEST_CASE("1RDM periodic Gaussian source normalization matches native functions"
     (*measured->C)(0, 0) += Value(0., .3);
     (*measured->C)(0, 1) += Value(0., .7);
 #endif
-    const auto norms = obdm_source::deriveNativeNormalization(*measured, lattice);
+    const auto norms = orbital_source::deriveNativeNormalization(*measured, lattice);
     REQUIRE(norms.size() == 2);
     {
       SPOSet::SPOMap spos;
@@ -2643,7 +2643,7 @@ TEST_CASE("1RDM periodic Gaussian source normalization matches native functions"
       interpolated_basis->setPBCParams(counts, k, phases, displacements);
     else
       analytic_basis->setPBCParams(counts, k, phases, displacements);
-    CHECK_THROWS_WITH(obdm_source::deriveNativeNormalization(*raw, lattice),
+    CHECK_THROWS_WITH(orbital_source::deriveNativeNormalization(*raw, lattice),
                       "1RDM source normalization: Gaussian image phases differ from positive Bloch convention");
     check_numerical_guard("Gaussian image phases differ from positive Bloch convention");
     phases[1] *= -1;
@@ -2652,7 +2652,7 @@ TEST_CASE("1RDM periodic Gaussian source normalization matches native functions"
       interpolated_basis->setPBCParams(counts, k, phases, displacements);
     else
       analytic_basis->setPBCParams(counts, k, phases, displacements);
-    CHECK_THROWS_WITH(obdm_source::deriveNativeNormalization(*raw, lattice),
+    CHECK_THROWS_WITH(orbital_source::deriveNativeNormalization(*raw, lattice),
                       "1RDM source normalization: Gaussian image frame differs from simulation cell");
     check_numerical_guard("Gaussian image frame differs from simulation cell");
   }

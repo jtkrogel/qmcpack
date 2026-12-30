@@ -36,7 +36,6 @@ set(QMCEST_SRC
     OneBodyDensityMatricesInput.cpp
     OneBodyDensityMatrices.cpp
     OneBodyDensityMatrixBasis.cpp
-    OneBodyDensityMatrixSourceNormalization.cpp
     MagnetizationDensity.cpp
     MagnetizationDensityInput.cpp
     SelfHealingOverlapInput.cpp

@@ -3,10 +3,10 @@
 // See LICENSE file in top directory for details.
 // Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
-#ifndef QMCPLUSPLUS_ONE_BODY_DENSITY_MATRIX_SOURCE_NORMALIZATION_H
-#define QMCPLUSPLUS_ONE_BODY_DENSITY_MATRIX_SOURCE_NORMALIZATION_H
+#ifndef QMCPLUSPLUS_ORBITAL_SOURCE_H
+#define QMCPLUSPLUS_ORBITAL_SOURCE_H
 #include "QMCWaveFunctions/SPOSet.h"
-namespace qmcplusplus::obdm_source
+namespace qmcplusplus::orbital_source
 {
 // Validate known phase/frame construction errors independently of normalization
 // mode. Numerical norm replacement cannot repair the selected orbital identity.
@@ -45,5 +45,5 @@ std::unique_ptr<SPOSet> recoverImaginaryMeasurementComponents(const SPOSet& orig
 // these records do not prescribe undoing a selected rotation or repairing a Gram matrix.
 std::vector<orbital_provenance::Normalization> deriveNativeNormalization(const SPOSet& functions,
                                                                          const Lattice& lattice);
-} // namespace qmcplusplus::obdm_source
+} // namespace qmcplusplus::orbital_source
 #endif

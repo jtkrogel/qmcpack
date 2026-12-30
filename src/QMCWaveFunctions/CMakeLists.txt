@@ -35,6 +35,7 @@ set(WFBASE_SRCS
     SPOSetInputInfo.cpp
     SPOSet.cpp
     OrbitalProvenance.cpp
+    OrbitalSource.cpp
     CompositeSPOSet.cpp
     HarmonicOscillator/SHOSet.cpp
     HarmonicOscillator/SHOSetBuilder.cpp

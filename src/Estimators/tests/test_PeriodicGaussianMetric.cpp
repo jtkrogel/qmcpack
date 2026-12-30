@@ -5,7 +5,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
-#include "PeriodicGaussianMetric.h"
+#include "QMCWaveFunctions/LCAO/PeriodicGaussianMetric.h"
 
 namespace qmcplusplus
 {
@@ -30,7 +30,7 @@ TEST_CASE("Periodic Gaussian metric matches independent Fourier coefficients", "
       return p;
     };
     const auto k = cartesian(reduced);
-    obdm_source::PeriodicGaussianMetric metric(functions, cell, k);
+    orbital_source::PeriodicGaussianMetric metric(functions, cell, k);
     std::array<Complex, 4> reference{};
     const std::array<Complex, 2> coefficients{{{1.2, .3}, {-.4, .7}}};
     double reference_norm = 0;
@@ -65,14 +65,14 @@ TEST_CASE("Periodic Gaussian metric matches independent Fourier coefficients", "
     for (auto& function : translated)
       for (int d = 0; d < 3; ++d)
         function.center[d] += .19 * (d + 1);
-    const obdm_source::PeriodicGaussianMetric shifted(translated, cell, k);
+    const orbital_source::PeriodicGaussianMetric shifted(translated, cell, k);
     for (int i = 0; i < 2; ++i)
       for (int j = 0; j < 2; ++j)
         CHECK(std::abs(shifted(i, j) - metric(i, j)) < 2e-12);
     auto sheared_cell = cell;
     for (int d = 0; d < 3; ++d)
       sheared_cell[3 + d] += 32 * cell[d];
-    const obdm_source::PeriodicGaussianMetric sheared(functions, sheared_cell, k);
+    const orbital_source::PeriodicGaussianMetric sheared(functions, sheared_cell, k);
     for (int i = 0; i < 2; ++i)
       for (int j = 0; j < 2; ++j)
         CHECK(std::abs(sheared(i, j) - metric(i, j)) < 2e-11);
@@ -84,7 +84,7 @@ TEST_CASE("Periodic Gaussian metric matches independent Fourier coefficients", "
       separated[1].center[d] += translation;
       shifted_angle -= k[d] * translation;
     }
-    const obdm_source::PeriodicGaussianMetric translated_ao(separated, cell, k);
+    const orbital_source::PeriodicGaussianMetric translated_ao(separated, cell, k);
     const std::array<Complex, 2> phases{Complex(1., 0.), std::polar(1., shifted_angle)};
     for (int i = 0; i < 2; ++i)
       for (int j = 0; j < 2; ++j)
@@ -93,9 +93,9 @@ TEST_CASE("Periodic Gaussian metric matches independent Fourier coefficients", "
     Position equivalent   = k;
     for (int d = 0; d < 3; ++d)
       equivalent[d] += reciprocal[d];
-    const obdm_source::PeriodicGaussianMetric same_sector(functions, cell, equivalent);
+    const orbital_source::PeriodicGaussianMetric same_sector(functions, cell, equivalent);
     CHECK(same_sector.squaredNorm(coefficients) == Catch::Approx(reference_norm).epsilon(2e-11));
   }
-  CHECK_THROWS_AS(obdm_source::PeriodicGaussianMetric(functions, cell, {0, 0, 0}, 1e-15, 2), std::runtime_error);
+  CHECK_THROWS_AS(orbital_source::PeriodicGaussianMetric(functions, cell, {0, 0, 0}, 1e-15, 2), std::runtime_error);
 }
 } // namespace qmcplusplus

@@ -3,10 +3,9 @@
 // See LICENSE file in top directory for details.
 // Copyright (c) 2026 QMCPACK developers.
 //////////////////////////////////////////////////////////////////////////////////////
-#include "OneBodyDensityMatrixSourceNormalization.h"
-#include "OneBodyDensityMatrixSourceConjugation.h"
-#include "OneBodyDensityMatrixSourceNorms.h"
-#include "PeriodicGaussianMetric.h"
+#include "QMCWaveFunctions/OrbitalSource.h"
+#include "QMCWaveFunctions/BsplineFactory/SplineSourceMetrics.h"
+#include "QMCWaveFunctions/LCAO/PeriodicGaussianMetric.h"
 #include "QMCWaveFunctions/CompositeSPOSet.h"
 #include "QMCWaveFunctions/RotatedSPOs.h"
 #ifdef QMC_COMPLEX
@@ -30,7 +29,7 @@
 #include <fftw3.h>
 #endif
 
-namespace qmcplusplus::obdm_source
+namespace qmcplusplus::orbital_source
 {
 namespace
 {
@@ -643,4 +642,4 @@ std::vector<Norm> deriveNativeNormalization(const SPOSet& functions, const Latti
   }
   throw std::runtime_error("1RDM source normalization unavailable for " + functions.getClassName());
 }
-} // namespace qmcplusplus::obdm_source
+} // namespace qmcplusplus::orbital_source

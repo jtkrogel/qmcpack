@@ -23,8 +23,8 @@
 
 #include <iostream>
 #include "OneBodyDensityMatrices.h"
-#include "OneBodyDensityMatrixSourceNormalization.h"
-#include "OneBodyDensityMatrixSourceNorms.h"
+#include "QMCWaveFunctions/OrbitalSource.h"
+#include "QMCWaveFunctions/BsplineFactory/SplineSourceMetrics.h"
 #ifdef QMC_COMPLEX
 #include "QMCWaveFunctions/BsplineFactory/SplineC2C.h"
 #else
@@ -724,7 +724,7 @@ TEST_CASE("Native diamond source norm records match stored spline mass", "[estim
     constexpr int components = 1;
 #endif
     REQUIRE(spline);
-    const auto recorded=obdm_source::deriveNativeNormalization(*spline,lattice);
+    const auto recorded=orbital_source::deriveNativeNormalization(*spline,lattice);
     if (const auto info = spline->getOrbitalProvenance())
       for (const auto& source : info->sources)
         if (!source.conjugated && source.norm_per_volume)
@@ -736,7 +736,7 @@ TEST_CASE("Native diamond source norm records match stored spline mass", "[estim
     const auto& table=tables.getBlock(0);
     const auto& half=spline->getHalfG();
     const std::array<bool,3> anti{components==1 && half[0]!=0,components==1 && half[1]!=0,components==1 && half[2]!=0};
-    const auto actual=obdm_source::cubicSplineSquaredNorms(table.coefs,
+    const auto actual=orbital_source::cubicSplineSquaredNorms(table.coefs,
         {table.x_grid.num,table.y_grid.num,table.z_grid.num},
         {std::size_t(table.x_stride),std::size_t(table.y_stride),std::size_t(table.z_stride)},
         spline->getOrbitalSetSize(),components,anti,lattice.Volume);
