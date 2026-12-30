@@ -104,6 +104,7 @@ public:
       // clang-format on
     }
     std::any assignAnyEnum(const std::string& name) const override;
+    void writeCustomValue(hdf_archive& file, const std::string& key, const std::any& value) const override;
     void checkParticularValidity() override;
   };
 

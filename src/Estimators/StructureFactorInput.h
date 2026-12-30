@@ -52,6 +52,7 @@ public:
       custom       = {"kpoints"};
     }
     // clang-format: on
+    void writeCustomValue(hdf_archive& file, const std::string& key, const std::any& value) const override;
     void checkParticularValidity() override;
     void setFromStreamCustom(const std::string& ename, const std::string& name,
                              std::istringstream& stream) override;

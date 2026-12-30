@@ -14,9 +14,30 @@
 #include "CPU/math.hpp"
 #include "EstimatorInput.h"
 #include "OneBodyDensityMatricesInput.h"
+#include "hdf/hdf_archive.h"
 
 namespace qmcplusplus
 {
+void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::writeCustomValue(
+    hdf_archive& file, const std::string& key, const std::any& value) const
+{
+  if (const auto* basis = std::any_cast<std::pair<std::string, std::vector<std::string>>>(&value))
+  {
+    file.push(key, true);
+    file.write(basis->first, "species");
+    file.write(basis->second, "sposets");
+    file.pop();
+  }
+  else if (const auto* mode = std::any_cast<Integrator>(&value))
+    file.write(enumValueName(*mode, lookup_input_enum_value), key);
+  else if (const auto* mode = std::any_cast<Normalization>(&value))
+    file.write(enumValueName(*mode, lookup_input_enum_value), key);
+  else if (const auto* mode = std::any_cast<Evaluator>(&value))
+    file.write(enumValueName(*mode, lookup_input_enum_value), key);
+  else
+    InputSection::writeCustomValue(file, key, value);
+}
+
 
 template bool InputSection::setIfInInput<qmcplusplus::OneBodyDensityMatricesInput::Normalization>(
     qmcplusplus::OneBodyDensityMatricesInput::Normalization& var, const std::string& tag);

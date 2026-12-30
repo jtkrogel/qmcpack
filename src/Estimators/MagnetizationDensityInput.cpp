@@ -9,6 +9,7 @@
 // File created by: Raymond Clay, rclay@sandia.gov, Sandia National Laboratories
 //////////////////////////////////////////////////////////////////////////////////////
 #include "MagnetizationDensityInput.h"
+#include "hdf/hdf_archive.h"
 
 #include <cmath>
 
@@ -17,6 +18,15 @@
 #include "EstimatorInput.h"
 namespace qmcplusplus
 {
+void MagnetizationDensityInput::MagnetizationDensityInputSection::writeCustomValue(
+    hdf_archive& file, const std::string& key, const std::any& value) const
+{
+  if (const auto* mode = std::any_cast<Integrator>(&value))
+    file.write(enumValueName(*mode, lookup_input_enum_value), key);
+  else
+    InputSection::writeCustomValue(file, key, value);
+}
+
 template bool InputSection::setIfInInput<qmcplusplus::MagnetizationDensityInput::Integrator>(
     qmcplusplus::MagnetizationDensityInput::Integrator& var,
     const std::string& tag);

@@ -207,6 +207,18 @@ protected:
    */
   void registerDelegate(const std::string& tag, DelegateHandler delegate_handler);
 
+  void writeInputValue(hdf_archive& file, const std::string& key, const std::any& value) const;
+
+  /// Handle a section-specific value, including an element of a repeated delegate.
+  virtual void writeCustomValue(hdf_archive& file, const std::string& key, const std::any& value) const;
+
+  template<class Enum>
+  static std::string enumValueName(Enum value, const std::unordered_map<std::string, std::any>& names)
+  {
+    const auto text = reverseLookupInputEnumMap(value, names);
+    return text.substr(text.find('-') + 1);
+  }
+
   /** Do validation for a particular subtype of InputSection
    *  Called by check_valid.
    *  Default implementation is noop

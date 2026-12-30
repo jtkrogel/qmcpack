@@ -104,6 +104,7 @@ public:
     }
     OneBodyDensityMatricesInputSection(const OneBodyDensityMatricesInputSection&) = default;
     /** do parse time checks of input */
+    void writeCustomValue(hdf_archive& file, const std::string& key, const std::any& value) const override;
     void checkParticularValidity() override;
     std::any assignAnyEnum(const std::string& name) const override;
   };

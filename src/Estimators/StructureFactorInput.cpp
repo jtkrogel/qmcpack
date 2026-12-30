@@ -10,12 +10,28 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include "StructureFactorInput.h"
+#include "hdf/hdf_archive.h"
 #include "CPU/math.hpp"
 #include <set>
 #include <array>
 
 namespace qmcplusplus
 {
+void StructureFactorInput::StructureFactorInputSection::writeCustomValue(
+    hdf_archive& file, const std::string& key, const std::any& value) const
+{
+  if (const auto* vectors = std::any_cast<std::vector<IntegerVector>>(&value))
+  {
+    Matrix<int> points(vectors->size(), OHMMS_DIM);
+    for (std::size_t i = 0; i < vectors->size(); ++i)
+      for (int d = 0; d < OHMMS_DIM; ++d)
+        points(i, d) = (*vectors)[i][d];
+    file.write(points, key);
+  }
+  else
+    InputSection::writeCustomValue(file, key, value);
+}
+
 
 StructureFactorInput::StructureFactorInput(xmlNodePtr cur)
 {

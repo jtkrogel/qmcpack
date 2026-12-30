@@ -11,9 +11,6 @@
 
 #include "InputSection.h"
 #include "hdf/hdf_archive.h"
-#include "OneBodyDensityMatricesInput.h"
-#include "MagnetizationDensityInput.h"
-#include "StructureFactorInput.h"
 #include "Message/UniformCommunicateError.h"
 #include "ModernStringUtils.hpp"
 #include "Utilities/string_utils.h"
@@ -407,9 +404,8 @@ void writeInputBoolean(hdf_archive& file, const std::string& key, bool value)
   if (result < 0)
     throw std::runtime_error("Cannot write input boolean " + key);
 }
-namespace
-{
-void writeInputValue(hdf_archive& file, const std::string& key, const std::any& value)
+
+void InputSection::writeInputValue(hdf_archive& file, const std::string& key, const std::any& value) const
 {
   if (const auto* p = std::any_cast<std::string>(&value))
   {
@@ -458,61 +454,22 @@ void writeInputValue(hdf_archive& file, const std::string& key, const std::any& 
     file.write(*p, key);
     return;
   }
-  if (const auto* p = std::any_cast<OneBodyDensityMatricesInput::Integrator>(&value))
-  {
-    auto text = InputSection::reverseLookupInputEnumMap(*p, OneBodyDensityMatricesInput::lookup_input_enum_value);
-    text = text.substr(text.find('-') + 1);
-    file.write(text, key);
-    return;
-  }
-  if (const auto* p = std::any_cast<OneBodyDensityMatricesInput::Normalization>(&value))
-  {
-    auto text = InputSection::reverseLookupInputEnumMap(*p, OneBodyDensityMatricesInput::lookup_input_enum_value);
-    text = text.substr(text.find('-') + 1);
-    file.write(text, key);
-    return;
-  }
-  if (const auto* p = std::any_cast<OneBodyDensityMatricesInput::Evaluator>(&value))
-  {
-    auto text = InputSection::reverseLookupInputEnumMap(*p, OneBodyDensityMatricesInput::lookup_input_enum_value);
-    text = text.substr(text.find('-') + 1);
-    file.write(text, key);
-    return;
-  }
-  if (const auto* p = std::any_cast<MagnetizationDensityInput::Integrator>(&value))
-  {
-    auto text = InputSection::reverseLookupInputEnumMap(*p, MagnetizationDensityInput::lookup_input_enum_value);
-    text = text.substr(text.find('-') + 1);
-    file.write(text, key);
-    return;
-  }
-  if (const auto* p = std::any_cast<std::vector<StructureFactorInput::IntegerVector>>(&value))
-  {
-    Matrix<int> points(p->size(), OHMMS_DIM);
-    for (std::size_t i = 0; i < p->size(); ++i)
-      for (int d = 0; d < OHMMS_DIM; ++d)
-        points(i, d) = (*p)[i][d];
-    file.write(points, key);
-    return;
-  }
-  file.push(key, true);
   if (const auto* p = std::any_cast<std::vector<std::any>>(&value))
   {
+    file.push(key, true);
     int count = p->size();
     file.write(count, "count");
     for (std::size_t i = 0; i < p->size(); ++i)
       writeInputValue(file, std::to_string(i), (*p)[i]);
+    file.pop();
+    return;
   }
-  else if (const auto* p = std::any_cast<std::pair<std::string, std::vector<std::string>>>(&value))
-  {
-    file.write(p->first, "species");
-    file.write(p->second, "sposets");
-  }
-  else if (const auto* p = std::any_cast<SpinDensityInput>(&value)) p->writeHDF(file);
-  else
-    throw std::runtime_error("No typed input serializer for " + key + " (" + value.type().name() + ")");
-  file.pop();
+  writeCustomValue(file, key, value);
 }
+
+void InputSection::writeCustomValue(hdf_archive&, const std::string& key, const std::any& value) const
+{
+  throw std::runtime_error("No typed input serializer for " + key + " (" + value.type().name() + ")");
 }
 
 void InputSection::writeHDF(hdf_archive& file, bool include_name) const
