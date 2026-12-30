@@ -153,7 +153,8 @@ void check_staged_coefficients(bool duplex, int distributed_ranks)
   auto& block = actual->getBlock(iblock);
   constexpr ST untouched = -123;
   std::fill_n(block.coefs, block.coefs_size, untouched);
-  reader.initialize_spline_pio_gather(0, bands, half_g, band_map, *actual, dist_comm);
+  SplineConstructionData construction(norbitals);
+  reader.initialize_spline_pio_gather(0, bands, half_g, band_map, *actual, dist_comm, construction);
   CAPTURE(duplex, world.rank(), iblock, first, last);
 
   // Only the gather root has every orbital in this block.
