@@ -2238,6 +2238,19 @@ That's it! The SpeciesKineticEnergy estimator no longer needs the "group" input 
 HDF5 output
 ~~~~~~~~~~~
 
+Batched VMC and DMC use ``OperatorEstBase`` with ``EstimatorManagerNew`` and
+``EstimatorManagerCrowd``. Batched operator estimators register HDF5 output
+through ``registerOperatorEstimator()``. Each instance stores its typed XML
+settings in ``input`` and its measurement description in ``output_metadata``
+(see :ref:`batched-estimator-schema`).
+
+Each estimator type has its own integer ``schema_version``, starting at zero.
+Increment it whenever the public schema changes, including additions or
+changes to paths, fields, data types, axis order, encoding, units or
+normalization. Changes to run-specific values alone leave the version unchanged.
+
+The following ``OperatorBase`` example describes the legacy Collectables path.
+
 If we desire an observable that will output hundreds of scalars per simulation step (e.g., SkEstimator), then it is preferred to output to the ``stat.h5`` file instead of the ``scalar.dat`` file for better organization. A large chunk of data to be registered in the ``stat.h5`` file is called a "Collectable" in QMCPACK. In particular, if a OperatorBase object is initialized with ``UpdateMode.set(COLLECTABLE,1)``, then the "Collectables" object carried by the main particle set will be processed and written to the ``stat.h5`` file, where "UpdateMode" is a bit set (i.e., a collection of flags) with the following enumeration:
 
 .. code:: cpp
@@ -2371,7 +2384,7 @@ Class relations
 A large number of classes are involved in the estimator collection process. They often have misleading class or method names. Check out the document gotchas in the following list:
 
 #. ``EstimatorManager`` is an unused copy of ``EstimatorManagerBase``.
-   ``EstimatorManagerBase`` is the class used in the QMC drivers. (PR
+   ``EstimatorManagerBase`` is used by the legacy QMC drivers. (PR
    #371 explains this.)
 
 #. ``EstimatorManagerBase::Estimators`` is completely different from

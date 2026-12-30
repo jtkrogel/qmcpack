@@ -508,34 +508,18 @@ Remarks:
 General estimators
 ------------------
 
-A broad range of estimators for physical observables are available in
-QMCPACK. At the moment the "legacy" i.e. serial only deprecated
-drivers and batched i.e. currently supported drivers support slightly
-different sets of estimators.
+For batched VMC and DMC, place each ``<estimator>`` in an ``<estimators>``
+container. You can define one global container under either ``<simulation>``
+or ``<qmcsystem>`` for all VMC and DMC sections. A container under ``<qmc>``
+applies only to that section. QMCPACK combines both lists and rejects
+duplicate operator estimator names within a section. To measure the same
+observable with different settings, give each instance a distinct ``name``.
 
-The following sections contain input details for the total number
-density (``density``) (legacy only), number density resolved by particle spin
-(``spindensity``), spherically averaged pair correlation function
-(``gofr``), static structure factor (``sk``), static structure factor
-(``skall``), energy density (``energydensity``), one body reduced
-density matrix (``OneBodyDensityMatrices``), :math:`S(k)` based kinetic energy correction
-(``chiesa``), and force
-(``Force``) estimators. Other estimators are not yet covered.
-
-For all batched VMC and DMC ``<qmc>`` sections, place modern
-estimator input in an ``<estimators>`` container.  A single global
-container may appear inside either ``<simulation>`` or ``<qmcsystem>`` and
-supplies estimators to every QMC section.  A container inside a ``<qmc>``
-section supplies estimators only to that section.  QMCPACK combines global
-and local estimators containers for each qmc section at runtimne; a
-local estimator does not override a global estimator
-with the same name.  Such duplicate same-name global and local metadata is
-ambiguous and is not supported by ``qdens``; use distinct estimator names.
-The legacy practice of placing ``<estimator>`` sections in the
-``<hamiltonian>`` node still operates but is deprecated and will not
-be supported indefinitely, new inputs should use an ``<estimators>``
-container at either global or qmc section scope.  Bare ``<estimator>`` children of a
-``<qmc>`` scope are deprecated as well.
+The batched operator estimators covered here are ``SpinDensity``,
+``MagnetizationDensity``, ``EnergyDensity``, ``PairCorrelation``,
+``StructureFactor``, ``MomentumDistribution``, ``OneBodyDensityMatrices``
+and ``SelfHealingOverlap``. See :ref:`batched-estimator-schema` for their
+common output conventions.
 
 Batched CPU estimators form block means as ``sum(weight * observable) / sum(weight)``.
 Walker weights must be finite and nonnegative, matching the batched VMC/DMC
@@ -548,15 +532,13 @@ rank. Skipping zero-weight sampling can change the RNG sequence relative to olde
 versions; checkpoint restart preserves physical walker state rather than promising
 bitwise continuation across implementation changes.
 
-Estimators are generally not accumulated during wavefunction optimization sections. If
+The batched wavefunction optimization driver skips these estimators.
 
-``estimator`` factory element:
+Legacy estimator input
+~~~~~~~~~~~~~~~~~~~~~~
 
-  +------------------+----------------------+
-  | parent elements: | ``estimators``       |
-  +------------------+----------------------+
-  | type selector:   | ``type`` attribute   |
-  +------------------+----------------------+
+The following table lists legacy estimator types used under ``<hamiltonian>``.
+Placing a bare ``<estimator>`` directly under ``<qmc>`` is also deprecated.
 
   +------------------+------------------+-----------------------------------------------------------+
   | **type options** | density          | Density on a grid                                         |
@@ -577,8 +559,6 @@ Estimators are generally not accumulated during wavefunction optimization sectio
   +------------------+------------------+-----------------------------------------------------------+
   |                  | momentum         | Momentum distribution                                     |
   +------------------+------------------+-----------------------------------------------------------+
-  |                  | energydensity    | Energy density on a Cartesian grid                        |
-  +------------------+------------------+-----------------------------------------------------------+
   |                  | chiesa           | Chiesa-Ceperley-Martin-Holzmann kinetic energy correction |
   +------------------+------------------+-----------------------------------------------------------+
   |                  | Force            | Family of "force" estimators (see :ref:`ccz-force-est`)   |
@@ -592,9 +572,7 @@ Estimators are generally not accumulated during wavefunction optimization sectio
   |                  | Pressure         | *No current function*                                     |
   +------------------+------------------+-----------------------------------------------------------+
 
-The batched ``OneBodyDensityMatrices`` estimator supports an arbitrary orbital basis.
-
-shared attributes:
+Shared legacy attributes:
 
   +---------------------+--------------+-------------+-------------+--------------------------------+
   | **Name**            | **Datatype** | **Values**  | **Default** | **Description**                |
@@ -760,9 +738,11 @@ image offsets when classifying a face. Transform-error bounds account for skew
 cells; a cell or coordinate range that prevents reliable image enumeration
 receives an explicit diagnostic.
 
-HDF output retains ``name/species/value`` block datasets and records grid shape,
-normalization, populations, ``coordinate_frame`` and ``geometry_role``. ``cell``
-and ``corner`` are the reference geometry when the output file is registered.
+The batched estimator writes ``/<instance>/species/<i>/value`` with dimensions
+``[block,voxel]`` for each species index ``i``. The ``output_metadata`` group
+records the grid shape, normalization, populations, ``coordinate_frame`` and
+``geometry_role``. The recorded ``cell`` and ``corner`` describe the reference
+geometry at the time the output file is registered.
 For a reduced-coordinate grid spanning lattice changes, they describe its
 reference visualization frame, rather than a single instantaneous Cartesian
 geometry for every sample.
@@ -796,15 +776,17 @@ geometry for every sample.
 
 attributes:
 
-  +-----------------------+--------------+-----------------+-------------+-------------------------------+
-  | **Name**              | **Datatype** | **Values**      | **Default** | **Description**               |
-  +=======================+==============+=================+=============+===============================+
-  | ``type``:math:`^r`    | text         | **spindensity** |             | Must be spindensity           |
-  +-----------------------+--------------+-----------------+-------------+-------------------------------+
-  | ``name``:math:`^o`    | text         | *anything*      | SpinDensity | Unique name for estimator     |
-  +-----------------------+--------------+-----------------+-------------+-------------------------------+
-  | ``report``:math:`^o`  | boolean      | yes/no          | no          | Write setup details to stdout |
-  +-----------------------+--------------+-----------------+-------------+-------------------------------+
+  +---------------------------+--------------+-----------------+-------------+-------------------------------+
+  | **Name**                  | **Datatype** | **Values**      | **Default** | **Description**               |
+  +===========================+==============+=================+=============+===============================+
+  | ``type``:math:`^r`        | text         | **spindensity** |             | Must be spindensity           |
+  +---------------------------+--------------+-----------------+-------------+-------------------------------+
+  | ``name``:math:`^o`        | text         | *anything*      | SpinDensity | Unique name for estimator     |
+  +---------------------------+--------------+-----------------+-------------+-------------------------------+
+  | ``report``:math:`^o`      | boolean      | yes/no          | no          | Write setup details to stdout |
+  +---------------------------+--------------+-----------------+-------------+-------------------------------+
+  | ``save_memory``:math:`^o` | boolean      | yes/no          | no          | Use sparse crowd storage      |
+  +---------------------------+--------------+-----------------+-------------+-------------------------------+
 
 parameters:
 
@@ -843,12 +825,10 @@ Additional information:
    ``ceil(length/dr)`` equal bins, allowing for roundoff at integer ratios.
    Specify exactly one of ``grid`` and ``dr``.
 
--  ``cell``: When ``cell`` is provided, a user-defined grid volume is
-   used instead of the global supercell. This must be provided if open
-   boundary conditions are used. Additionally, if ``cell`` is provided,
-   the user must specify where the volume is located in space in
-   addition to its size/shape (``cell``) using either the ``corner`` or
-   ``center`` parameters.
+-  ``cell`` defines a measurement volume. Fully open simulations require
+   an explicit ``cell``. Periodic and mixed-boundary simulations default to
+   the simulation cell. When specifying ``cell``, also supply exactly one of
+   ``corner`` and ``center``.
 
 -  ``folding``: When ``yes``, particle positions are folded modulo the
    explicitly provided ``cell`` before binning. This is useful when the
@@ -898,12 +878,9 @@ Additional information:
 
 Magnetization density estimator
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-**NOTE: This is only compatible with Spin-Orbit QMC with the batched QMC drivers.  See "Spin-Orbit Calculations in QMC" for more information.**
-
-The magnetization density computes the vectorial spin per unit volume
-on a grid in real space.  This is used with spinor-type wave functions
-where the spin expectation value is not exclusively aligned along the
-z-direction.
+This batched estimator requires a complex spinor wavefunction. It measures
+the three Pauli components integrated over each voxel. See
+`Batched magnetization density`_ for the output layout and normalization.
 
 The formula that is implemented is the following:
 
@@ -917,22 +894,22 @@ Here, :math:`\hat{\sigma}` is the vector of Pauli matrices.
 ``estimator type=magnetizationdensity`` element:
 
   +------------------+----------------------+
-  | parent elements: | ``hamiltonian, qmc`` |
+  | parent elements: | ``estimators``       |
   +------------------+----------------------+
   | child elements:  | *None*               |
   +------------------+----------------------+
 
 attributes:
 
-  +-----------------------+--------------+--------------------------+-------------+-------------------------------+
-  | **Name**              | **Datatype** | **Values**               | **Default** | **Description**               |
-  +=======================+==============+==========================+=============+===============================+
-  | ``type``:math:`^r`    | text         | **magnetizationdensity** |             | Must be magnetizationdensity  |
-  +-----------------------+--------------+--------------------------+-------------+-------------------------------+
-  | ``name``:math:`^r`    | text         | *anything*               | any         | Unique name for estimator     |
-  +-----------------------+--------------+--------------------------+-------------+-------------------------------+
-  | ``report``:math:`^o`  | boolean      | yes/no                   | no          | Write setup details to stdout |
-  +-----------------------+--------------+--------------------------+-------------+-------------------------------+
+  +-----------------------+--------------+--------------------------+----------------------+-------------------------------+
+  | **Name**              | **Datatype** | **Values**               | **Default**          | **Description**               |
+  +=======================+==============+==========================+======================+===============================+
+  | ``type``:math:`^r`    | text         | **magnetizationdensity** |                      | Must be magnetizationdensity  |
+  +-----------------------+--------------+--------------------------+----------------------+-------------------------------+
+  | ``name``:math:`^o`    | text         | *anything*               | MagnetizationDensity | Unique name for estimator     |
+  +-----------------------+--------------+--------------------------+----------------------+-------------------------------+
+  | ``report``:math:`^o`  | boolean      | yes/no                   | no                   | Write setup details to stdout |
+  +-----------------------+--------------+--------------------------+----------------------+-------------------------------+
 
 parameters:
 
@@ -943,20 +920,25 @@ parameters:
   +----------------------------+------------------+----------------------+-------------+------------------------------------+
   | ``dr``:math:`^o`           | real array(3)    | :math:`v_i>0`        |             | Grid cell spacing (Bohr)           |
   +----------------------------+------------------+----------------------+-------------+------------------------------------+
+  | ``cell``:math:`^o`         | real array(3,3)  | *anything*           |             | Measurement cell vectors (Bohr)    |
+  +----------------------------+------------------+----------------------+-------------+------------------------------------+
+  | ``folding``:math:`^o`      | boolean          | yes/no               | no          | Fold periodic copies into cell     |
+  +----------------------------+------------------+----------------------+-------------+------------------------------------+
   | ``corner``:math:`^o`       | real array(3)    | *anything*           |             | Volume corner location             |
   +----------------------------+------------------+----------------------+-------------+------------------------------------+
   | ``center``:math:`^o`       | real array (3)   | *anything*           |             | Volume center/origin location      |
   +----------------------------+------------------+----------------------+-------------+------------------------------------+
   | ``integrator``:math:`^o`   | string           | simpsons/montecarlo  | simpsons    | Method to evaluate spin integral   |
   +----------------------------+------------------+----------------------+-------------+------------------------------------+
-  | ``samples``:math:`^o`      | integer          | *anything*           |   9         | Number of points for spin integral |
+  | ``samples``:math:`^o`      | integer          | positive             |   9         | See quadrature rules below         |
   +----------------------------+------------------+----------------------+-------------+------------------------------------+
 
 Additional information:
 
--  ``name``: The name provided will be used as a label in the
-   ``stat.h5`` file for the blocked output data. Postprocessing tools
-   expect ``name="MagnetizationDensity."``
+-  ``name`` selects the instance group in ``stat.h5``. The default is
+   ``MagnetizationDensity``.
+
+-  ``cell`` and ``folding`` follow the rules for the `Spin density estimator`_.
 
 -  ``grid``: The grid sets the dimension of the histogram grid. Input
    like ``<parameter name="grid"> 40 40 40 </parameter>`` requests a
@@ -987,9 +969,8 @@ Additional information:
    one can also Monte-Carlo sample this integral.  Simpson's is preferred,
    but Monte-Carlo sampling might be more efficient for large systems.
 
--  ``samples``: How many points are used to perform the spin integral.
-   For Simpson's integration, this is just the number of quadrature points.
-   For Monte-Carlo, this is literally the number of MC samples.
+-  ``samples`` must be odd and at least three for Simpson's rule.
+   Monte Carlo integration accepts any positive sample count.
 
 -  All information is dumped to hdf5.  Each grid point has 3 real
    numbers associated with it, one for
@@ -1013,6 +994,9 @@ Additional information:
 
 Pair correlation function, :math:`g(r)`
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The following equations and examples describe the legacy ``gofr`` estimator.
+For batched VMC and DMC, use :ref:`PairCorrelation <batched-pair-correlation>`.
 
 The functional form of the species-resolved radial pair correlation function operator is
 
@@ -1111,6 +1095,8 @@ Additional information:
 
   <estimator type="gofr" name="gofr" num_bin="200" rmax="3.0" source="ion0" />
 
+
+.. _batched-pair-correlation:
 
 Batched Driver: Pair correlation function, :math:`g(r)`
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1214,6 +1200,9 @@ not requested solely for this estimator.
 
 Static structure factor, :math:`S(k)`
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The legacy ``sk`` estimator uses the Hamiltonian's reciprocal grid.
+For batched VMC and DMC, see `CPU batched structure factor`_.
 
 Let
 :math:`\rho^e_{\mathbf{k}}=\sum_j e^{i \mathbf{k}\cdot\mathbf{r}_j^e}`
@@ -1330,10 +1319,10 @@ layouts.
 Static structure factor, ``SkAll``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-In order to compute the finite size correction to the potential energy,
-records of :math:`\rho(\mathbf{k})` is required. What sets ``SkAll``
-apart from ``sk`` is that ``SkAll`` records :math:`\rho(\mathbf{k})` in
-addition to :math:`s(\mathbf{k})`.
+The legacy ``SkAll`` estimator also records the density modes
+:math:`\rho(\mathbf{k})` needed for the potential energy finite-size
+correction. For batched VMC and DMC, use ``StructureFactor`` with
+``writerho="yes"`` (see `CPU batched structure factor`_).
 
 ``estimator type=SkAll`` element:
 
@@ -1583,13 +1572,6 @@ instance by type and name. It reads older ``nofk`` files and reconstructs the
 summed occupation from the species histories. For up and down channels, it
 forms the blockwise difference before estimating the polarization error.
 
-Production-orbital phase validation is available in
-``tests/estimator/momentum_phase_validation.py``. Its generated CPU inputs use
-known HEG and spline plane-wave occupations and the analytic Fourier transform
-of a periodic Gaussian. Nonzero asymmetric twists, independent seeds, block
-errors, empty momentum channels, physical labels, and Nexus reader output are
-checked independently of the estimator's contraction kernels. The script also
-supports real Gamma states, full polarization, and complex spline spinors.
 A finite momentum cutoff need not contain all occupation weight; its sum must
 not be identified with particle number without a complete reference.
 
@@ -2421,6 +2403,8 @@ window; ``normalization_cell``/``normalization_corner`` are stored when used.
 describe the effective measurement basis. Unsupported mixed periodic/open
 boundaries are rejected. PBC retains the full-cell proposal with configurable
 ``density_fraction`` (default 0.95).
+
+.. _batched-estimator-schema:
 
 Batched estimator HDF5 schema
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

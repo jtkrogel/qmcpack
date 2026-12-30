@@ -1427,22 +1427,24 @@ Using the qdens tool to obtain electron densities
 The ``qdens`` tool is provided to post-process the heavy density data
 produced by QMCPACK and output the mean density (with and without
 errorbars) in file formats viewable with, e.g., XCrysDen or VESTA. The
-tool supports the ``SpinDensity`` in for both batched and legacy
-drivers and the legacy ``Density`` estimator for legacy drivers in QMCPACK.
+tool supports ``SpinDensity`` from batched and legacy drivers, as well as
+``Density`` from legacy drivers.
 
 Note: this tool is provisional and may be changed or replaced at any
 time. The planned successor to this tool (``qstat``) will expand access
 to other observables and will retain at least the non-plotting
 capabilities of ``qdens``.
 
-To use ``qdens``, Nexus must be installed along with NumPy and H5Py. A
-short list of example use cases are covered in the next section. When ``-i``
-is provided, qdens obtains each density estimator's grid and sampling geometry
-from the QMCPACK input section that produced the ``sNNN`` output file.  This
-input metadata is authoritative: matching ``--grid``, ``--density_cell``, and
-``--density_corner`` options are ignored with a warning.  Without matching
-input metadata, these options retain their legacy role as fallback metadata
-for a single unambiguous density group.
+To use ``qdens``, install Nexus, NumPy and h5py. For versioned ``SpinDensity``
+output, ``qdens`` reads the grid dimensions, cell, corner and boundary
+conditions from ``/<instance>/output_metadata`` in ``stat.h5``. These settings
+take precedence over the XML input and command-line geometry options.
+
+For older files, ``-i`` supplies the measurement geometry from the matching
+estimator in the QMCPACK input for that output series. In this case,
+``qdens`` warns if it ignores ``--grid``, ``--density_cell`` or
+``--density_corner``. Without matching input metadata, these options provide
+fallback geometry for a single unambiguous density group.
 
 The grid dimensions must describe the stored HDF5 data exactly; qdens checks
 that their product equals the number of stored bins.  ``--reblock`` performs
