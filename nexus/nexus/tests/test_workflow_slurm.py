@@ -298,6 +298,10 @@ def test_manual_bundle_retry(tmp_path, emulated_queue):
     spec['expect_complete'] = True; manifest.write_text(json.dumps(spec))
     run_script(tmp_path, manifest, 'adopt-manual-bundle')
     report = json.loads((tmp_path/'driver_result.json').read_text())
+    for label in ('group', 'A', 'B'):
+        state = read_simulation_state(layout[label]['image'])
+        assert state.exited_queue and 'exited_queue' in state.timestamps, \
+            f'{label} must record queue departure for the replacement bundle'
     assert report['group']['process_id'] == identity, \
         'Recovery must adopt the manually resubmitted bundle as a single job'
     assert (path.read_bytes(), script.read_bytes()) == preserved, \

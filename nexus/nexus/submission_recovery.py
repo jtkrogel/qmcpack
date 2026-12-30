@@ -23,8 +23,6 @@ import time
 
 
 RECORDER = 'record_job.sh'
-EXECUTION_EVENTS = ('submitted', 'exited_queue', 'timed_out', 'failed',
-                    'finished', 'got_output', 'analyzed')
 
 
 def loadleveler_summary_count(text):
@@ -500,12 +498,6 @@ def archive_receipts(image_directory):
         record.rename(target / record.name)
 
 
-def clear_execution_times(timestamps):
-    for event in EXECUTION_EVENTS:
-        if event in timestamps:
-            del timestamps[event]
-
-
 # A bundle has one scheduler job. Advancing a member while its owner
 # is being recovered could run that member a second time.
 def submission_blocked(sim):
@@ -838,15 +830,8 @@ def reconcile_submissions(manager):
             sim.got_dependencies    = True
             sim.setup               = True
             sim.sent_files          = True
-            sim.submitted           = True
-            sim.finished            = False
-            sim.failed              = False
-            sim.got_output          = False
-            sim.analyzed            = False
-            sim.timeout_started     = False
-            sim.subcascade_finished = False
-            clear_execution_times(sim.timestamps)
-            sim.record_timestamp('submitted')
+            sim.reset_execution()
+            sim.submitted = True
             if member:
                 sim.submission_state = None
                 sim.process_id       = None

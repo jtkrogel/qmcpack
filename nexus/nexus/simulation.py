@@ -702,17 +702,23 @@ class Simulation(NexusCore):
         if self.job is not None and self.job.batch_mode:
             for directory in {self.imlocdir,self.imremdir}:
                 submission_recovery.archive_receipts(directory)
-        submission_recovery.clear_execution_times(self.timestamps)
-        #this is needed to support restarts
-        self.got_dependencies = False
-        self.setup          = False
-        self.sent_files     = False
-        self.submitted      = False
-        self.finished       = False
-        self.failed         = False
-        self.got_output     = False
-        self.analyzed       = False
+        self.reset_execution()
+        for flag in ('got_dependencies', 'setup', 'sent_files'):
+            self[flag] = False
+            self.timestamps.pop(flag, None)
     #end def reset_indicators
+
+
+    def reset_execution(self):
+        # A retry needs a fresh output deadline. Leaving a flag set prevents
+        # the next transition from recording its timestamp.
+        for flag in ('submitted', 'exited_queue', 'timed_out', 'failed',
+                     'finished', 'got_output', 'analyzed'):
+            self[flag] = False
+            self.timestamps.pop(flag, None)
+        self.timeout_started     = False
+        self.subcascade_finished = False
+    #end def reset_execution
 
 
     def record_timestamp(self,event):
@@ -1196,6 +1202,9 @@ class Simulation(NexusCore):
                              and sim_img.submission_state is None))
             if unstarted:
                 preserved.update(('app_name', 'app_props'))
+                if not sim_img.setup:
+                    # A full reset may also select new pseudopotentials.
+                    preserved.update(('infile', 'outfile', 'errfile', 'files'))
         for key in Simulation.save_fields:
             if key in preserved and key in self:
                 continue
@@ -1211,6 +1220,12 @@ class Simulation(NexusCore):
                 continue
             else:
                 self[key] = sim_img[key]
+
+        if preserve_paths:
+            # A prepared script or existing results may use another machine's
+            # filenames. A refreshed job must write the files we will inspect.
+            self.job.outfile = self.outfile
+            self.job.errfile = self.errfile
 
         # Update process id for backwards compatibility
         if 'process_id' not in self:
@@ -1378,6 +1393,18 @@ class Simulation(NexusCore):
             )
 
 
+    def _is_pseudopotential(self, file):
+        from .pseudoset import PseudoSet
+        if PseudoSet.pseudo_files.get(os.path.basename(file)) == os.fspath(file):
+            return True
+        bound = None if self.system is None else self.system.pseudos
+        if bound is None:
+            return False
+        return any(Path(file) in group.pseudos.values()
+                   for group in bound.pseudos.values())
+    #end def _is_pseudopotential
+
+
     def send_files(self,*,enter=True):
         self.pre_send_files(enter)
         if enter:
@@ -1396,10 +1423,18 @@ class Simulation(NexusCore):
         if self.infile is not None:
             self.files.add(self.infile)
         #end if
-        send_files = self.files
         file_locations = [self.locdir]+nexus_config.file_locations
         remote = self.remdir
-        for file in send_files:
+        for file in self.files:
+            # PseudoSet expands library names to absolute paths, bypassing
+            # the usual search for a local override. Keep explicit paths for
+            # unrelated files and never search other libraries by basename.
+            if os.path.isabs(file):
+                name = os.path.basename(file)
+                local = os.path.join(self.locdir, name)
+                if os.path.isfile(local) and self._is_pseudopotential(file):
+                    self.copy_file(local, remote)
+                    continue
             found_file = False
             for location in file_locations:
                 local = os.path.join(location,file)
@@ -1491,10 +1526,12 @@ class Simulation(NexusCore):
         self.pre_check_status()
         newly_exited_queue = False
         if self.job.finished:
-            newly_exited_queue = not self.exited_queue
+            # An older or edited checkpoint can have the flag without a time.
+            # Start the grace period once and persist it across further resumes.
+            newly_exited_queue = 'exited_queue' not in self.timestamps
+            if self.exited_queue and newly_exited_queue:
+                self.record_timestamp('exited_queue')
             self.exited_queue = True
-        #end if
-        if self.job.finished:
             should_check = True
             if self.outfile is not None:
                 outfile = os.path.join(self.locdir,self.outfile)
@@ -1775,6 +1812,11 @@ class Simulation(NexusCore):
                         recovered = workstation_recovery.restore(
                             self, observe_only=self.block
                             )
+                        if (not recovered and not self.block
+                                and self.submission_state != 'waiting'):
+                            # A new process must not inherit the old run's timeout.
+                            self.reset_execution()
+                            self.submitted = True
                     if not recovered and not self.block:
                         self.bind_submission_preparation()
                         self.job.system_id = self.process_id # load process id of job
@@ -1867,7 +1909,6 @@ class Simulation(NexusCore):
             with open(self.outfile,'w') as fout, open(self.errfile,'w') as ferr:
                 if local_checkpoint:
                     self.submitted = True
-                    self.record_timestamp('submitted')
                     self.job._workstation_checkpoint('attempting')
                 process = Popen(command,
                                 env       = (

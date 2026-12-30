@@ -203,9 +203,12 @@ def outputs_complete(sim):
     # Some status checks restart a calculation or move its files. Probing
     # for completed output during recovery must not trigger those actions.
     probe = copy(sim)
-    probe.job          = copy(sim.job)
-    probe.input        = deepcopy(sim.input)
-    probe.restartable  = False
+    probe.job         = copy(sim.job)
+    probe.input       = deepcopy(sim.input)
+    probe.restartable = False
+    # Observing output must not log a completion or failure on the real run.
+    probe.timestamps       = sim.timestamps.copy()
+    probe.record_timestamp = lambda event: None
     # Do not turn an unknown exit status into success for subclasses that only
     # echo job.finished. A completion marker/result must stand on its own.
     probe.job.finished = False

@@ -236,7 +236,7 @@ Note that the flags ``created_directories``, ``got_dependencies``, ``exited_queu
 
     .. tab-item:: timed_out
 
-        The ``timed_out`` flag indicates that the simulation has finished running or is no longer present in the scheduler queue, but none of the post-run checks for success/failure have not been able to run. This is often due to missing output and error files, which can occur due to bugs from the running program or could be delayed due to a very slow file system.
+        The ``timed_out`` flag means Nexus could not confirm completion before the output deadline. Output files may be missing, incomplete, or delayed.
 
 
 .. _nxs-sim-commands:
@@ -262,7 +262,7 @@ All examples here assume the following directory structure:
 .. _workflow-retry:
 
 Retrying After Edits
-^^^^^^^^^^^^^^^^^^^^
+""""""""""""""""""""
 
 Use these recipes after the previous attempt has stopped. Rerun your Nexus
 script after making the change and updating the flags.
@@ -294,14 +294,14 @@ This last case does not request another submission. If necessary, use
 Nexus. These recipes also apply when continuing a copied workflow on another
 machine.
 
-Resetting or clearing ``submitted`` also clears the previous execution identity
-and archives any job-start records under ``sim_*/job-records.archive``. Keep the
-``sim_*`` directory when moving a workflow.
+Resetting the simulation or clearing ``submitted`` also clears ``exited_queue``, ``timed_out``,
+and the previous execution identity. Nexus archives any job-start records
+under ``sim_*/job-records.archive``. Keep the ``sim_*`` directory when moving
+a workflow.
 
-.. _nxs-sim-commands:
-
-Subcommands
-^^^^^^^^^^^
+When staging pseudopotentials from a library or a physical system, Nexus
+keeps a same-named file in the local run directory. Move that file aside
+before restaging if you want the library copy.
 
 .. _nxs-sim-show:
 

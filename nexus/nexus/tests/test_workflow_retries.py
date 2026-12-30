@@ -59,6 +59,8 @@ def test_manual_input(tmp_path, emulated_queue, backend, initial):
     set_flags(image, 'unset', 'submitted', 'finished', 'failed', 'got_output', 'analyzed')
     state = read_simulation_state(image)
     assert state.setup and state.sent_files and not state.submitted
+    assert not state.exited_queue and not state.timed_out, \
+        'The retry needs its own queue departure and output deadline'
     nodes.append({'label': 'D', 'seed': 1, 'dependencies': [
         {'producer': 'B', 'results': ['value', 'artifact']}]})
     spec['expect_complete'] = True

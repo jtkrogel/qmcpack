@@ -37,6 +37,12 @@ class PhysicalSystem(DevBase):
 
     ghost_aliases = ("Xx",)
 
+    def __setstate__(self, state):
+        # Systems nested in older analyzer caches bypass PhysicalSystem.load().
+        self.__dict__.update(state)
+        self.__dict__.setdefault('pseudos', None)
+    #end def __setstate__
+
     def __init__(
         self,
         structure: Structure | None = None,

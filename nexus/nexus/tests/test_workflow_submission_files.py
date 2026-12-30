@@ -201,6 +201,31 @@ def test_scheduler_scripts(workflow_context, name):
 #end def test_scheduler_scripts
 
 
+def test_machine_output_names(batch_context):
+    """A new scheduler header must write the very files Nexus will check."""
+    from ..machines import Machine
+    from ..simulation import Simulation
+    from .workflow_support import WorkflowAndes
+
+    old, script = prepare(batch_context)
+    Simulation.clear_all_sims()
+    machine = WorkflowAndes()
+    try:
+        machine.account = 'ABC123'
+        batch_context.machine = machine
+        sim = make_sim(batch_context, 'A', 3)
+        assert sim.outfile != old.outfile
+        sim.reconstruct_cascade()
+        assert sim.write_job()
+        header = script.read_text().splitlines()
+        assert f'#SBATCH -o {sim.outfile}' in header, \
+            'After a machine change Nexus could wait forever for the wrong output'
+        assert f'#SBATCH -e {sim.errfile}' in header
+    finally:
+        Machine.machines.pop(machine.name)
+#end def test_machine_output_names
+
+
 @pytest.mark.parametrize('object_image', [False, True])
 def test_legacy_checksum(batch_context, object_image):
     """Without a saved checksum the current script may contain manual edits."""

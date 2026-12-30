@@ -262,6 +262,18 @@ def test_replaced_process(monkeypatch):
 #end def test_replaced_process
 
 
+def test_probe_history(workflow_context):
+    """Inspecting a previous run must not publish a completion event."""
+    sim = make_sim(workflow_context, 'A', 1)
+    sim.create_directories()
+    sim.result_path().write_text('{"value": 1}')
+    before = dict(sim.timestamps)
+    assert recovery.outputs_complete(sim)
+    assert not sim.finished and dict(sim.timestamps) == before, \
+        'Only the controller may commit the result of a recovery check'
+#end def test_probe_history
+
+
 def test_process_departure(workflow_context, monkeypatch):
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
     (Path(sim.locdir)/sim.outfile).write_text('partial application output\n')
@@ -314,7 +326,12 @@ def test_workstation_restart(workflow_context, monkeypatch):
     context = workflow_context
     old = make_sim(context, 'A', 5)
     old.create_directories(); old.get_dependencies(); old.write_inputs(); old.send_files()
-    old.submitted                                                      = True; old.process_id                               = 2**30; old.submission_state = 'accepted'
+    old.submitted        = True
+    old.process_id       = 2**30
+    old.submission_state = 'accepted'
+    old.exited_queue     = True
+
+    old.timestamps.exited_queue = '2000-01-01T00:00:00+00:00'
     old.process_identity = identity(
                                     pid          = old.process_id,
                                     execution_id = 'stopped-worker',
@@ -331,6 +348,8 @@ def test_workstation_restart(workflow_context, monkeypatch):
         assert sim.completed() and not sim.failed, \
             f'Restarting the interrupted producer must allow {sim.identifier} to finish'
     assert a.process_id != old.process_id
+    assert a.timestamps.exited_queue != old.timestamps.exited_queue, \
+        'The restarted application must have its own output deadline'
     assert Counter(e['label'] for e in starts(context.root)) == Counter(A=1, B=1), \
         'Restart the lost application once before releasing its consumer'
     assert json.loads(b.result_path().read_text())['value'] == 13, \

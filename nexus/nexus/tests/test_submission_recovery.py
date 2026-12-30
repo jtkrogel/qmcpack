@@ -380,7 +380,10 @@ def test_reset_receipts(batch_context):
     sim = make_sim(batch_context, 'scf', 5)
     receipt = _write_receipt(sim, 10, '2026-12-22T12:00:00Z')
     sim.timestamps.submitted = '2026-12-22T11:59:59+00:00'
+    sim.exited_queue = sim.timed_out = True
     sim.reset_indicators()
+    assert not sim.exited_queue and not sim.timed_out, \
+        'A reset must clear the previous timeout along with its timestamp'
     assert not receipt.exists(), \
         'A reset must prevent the next run from adopting a previous execution'
     assert (Path(sim.imremdir) / 'job-records.archive/reset-1' / receipt.name).is_file(), \

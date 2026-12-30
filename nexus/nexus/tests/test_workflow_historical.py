@@ -75,6 +75,52 @@ def test_historical_resume(tmp_path, case, monkeypatch):
 
 
 @isolate_nexus_core
+def test_cached_system(tmp_path):
+    """Stage pseudos with systems saved before and after binding was supported."""
+    from ..pseudoset import PseudoSet
+    from ..pwscf import generate_pwscf
+    from .test_pwscf_simulation import get_system
+
+    nexus_config.local_directory  = str(tmp_path)
+    nexus_config.remote_directory = str(tmp_path)
+    create_pseudo_files(tmp_path, ['C.BFD.upf'], ['library copy'])
+    for bound in (False, True):
+        system = get_system()
+        if bound:
+            pseudos = PseudoSet(
+                codes    = 'espresso',
+                pseudos  = {'C': tmp_path/'pseudopotentials/C.BFD.upf'},
+                Zeff_map = {'C': 4},
+                )
+            system.update_pseudos(pseudos)
+            # An explicitly bound file need not be in the library.
+            PseudoSet.pseudo_files.clear()
+        else:
+            del system.pseudos
+        restored = NexusUnpickler(BytesIO(pickle.dumps(system))).load()
+        sim = generate_pwscf(
+            identifier  = 'bound' if bound else 'legacy',
+            path        = 'bound' if bound else 'legacy',
+            system      = restored,
+            job         = job(machine='ws1', cores=1),
+            pseudos     = None if bound else ['C.BFD.upf'],
+            calculation = 'scf',
+            ecutwfc     = 20,
+            )
+        sim.create_directories()
+        sim.write_inputs()
+        sim.send_files()
+        staged = Path(sim.remdir)/'C.BFD.upf'
+        assert staged.read_text() == 'library copy'
+        staged.write_text('edited copy')
+        sim.sent_files = False
+        sim.send_files()
+        assert staged.read_text() == 'edited copy', \
+            'Restaging a calculation must preserve its locally edited pseudopotential'
+#end def test_cached_system
+
+
+@isolate_nexus_core
 def test_native_scf(tmp_path):
     """A new density consumer must be able to use an old SCF run even when QE is
     unavailable locally.

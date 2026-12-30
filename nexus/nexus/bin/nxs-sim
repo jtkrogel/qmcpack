@@ -74,7 +74,7 @@ find_nexus_modules()
 from nexus import nexus_version
 from nexus.developer import load, obj
 from nexus.simulation import NexusUnpickler, SimulationImage, save_simulation_image
-from nexus.submission_recovery import archive_receipts, clear_execution_times
+from nexus.submission_recovery import archive_receipts
 
 
 class SimTool:
@@ -207,6 +207,10 @@ class SimTool:
 
 
     def set_indicators(self, inds: Sequence[str], *, val: bool = True) -> None:
+        if not val and 'submitted' in inds:
+            # Older retry commands predate the separate queue and timeout flags.
+            extra = ('exited_queue', 'timed_out')
+            inds = list(inds) + [flag for flag in extra if flag not in inds]
         for i, path in enumerate(self.paths):
             self.vprint(f"./{path.relative_to(Path.cwd(), walk_up=True)}")
             sim = obj(self.sims[i])
@@ -225,14 +229,12 @@ class SimTool:
                     remote_directory = path.parent / os.path.relpath(sim.imremdir, sim.imlocdir)
                 for directory in {path.parent, remote_directory}:
                     archive_receipts(directory)
-                if 'timestamps' in sim:
-                    clear_execution_times(sim.timestamps)
             if "timestamps" not in sim:
                 # We will retrofit old images with a timestamps dict
                 timestamps = {}
                 self.vprint("  Image is missing timestamps, adding...")
             else:
-                timestamps = sim["timestamps"]
+                timestamps = sim.timestamps
 
             for ind in inds:
                 has_timestamp = ind in timestamps
@@ -251,7 +253,7 @@ class SimTool:
                     sim.process_id = None
                 else:
                     msg = f"  {ind + ':':<{spacing}} {old_val} -> {val}"
-                    if val is False and old_val is True and has_timestamp:
+                    if val is False and has_timestamp:
                         msg += " (and removing timestamp)"
                         del timestamps[ind]
                     elif val is True and (not has_timestamp or old_val in {False, None}):
