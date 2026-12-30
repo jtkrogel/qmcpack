@@ -70,7 +70,6 @@ import nexus.numpy_extensions as npe
 import numpy as np
 from nexus import memory
 from nexus.developer import DevBase, obj
-from nexus.estimator_hdf import cartesian_density_geometry, indexed_species, read_estimator_instances
 from nexus.fileio import ChgcarFile, XsfFile
 from nexus.nexus_version import nexus_version
 from nexus.numerics import simplestats, simstats
@@ -92,6 +91,15 @@ def h5_float(val):
 def h5_array(val):
     return np.array(val)
 #end def h5_array
+
+def h5_string(val):
+    # QMCPACK writes both HDF5 strings and character arrays.
+    data = np.asarray(val)
+    if data.dtype.kind in 'iu' and data.dtype.itemsize==1:
+        return data.tobytes().decode('utf-8').rstrip('\0')
+    #end if
+    return ''.join(v.decode('utf-8') if isinstance(v,bytes) else str(v) for v in data.flat).rstrip('\0')
+#end def h5_string
 
 
 def first(d):
@@ -505,8 +513,47 @@ class StatFile(QDBase):
     #end def has_results
 
 
+    def read_spin_histogram(self,name,root):
+        metadata = root['output_metadata']
+        version = np.asarray(metadata['schema_version'])
+        if version.size!=1 or version.dtype.kind not in 'iu' or version.item()!=0:
+            raise ValueError(f'Unsupported SpinDensity schema version for {name!r}')
+        if (h5_string(metadata['representation'])!='cartesian_histogram' or
+            h5_string(metadata['length_units'])!='Bohr' or h5_string(metadata['voxel_order'])!='c_order'):
+            raise ValueError(f'Unsupported SpinDensity grid representation or units for {name!r}')
+        #end if
+
+        grid = np.asarray(metadata['grid'],dtype=int).reshape(-1)
+        cell = np.asarray(metadata['cell'])
+        corner = np.asarray(metadata['corner']).reshape(-1)
+        boundaries = tuple(h5_string(b) for b in metadata['boundary_conditions'][()])
+        if (grid.shape!=(3,) or (grid<=0).any() or cell.shape!=(3,3) or corner.shape!=(3,) or
+            len(boundaries)!=3 or any(b not in ('periodic','open') for b in boundaries)):
+            raise ValueError(f'Invalid SpinDensity grid geometry for {name!r}')
+        #end if
+
+        channels = obj()
+        labels = {}
+        species = metadata['species']
+        for key in sorted(species.keys(),key=int):
+            label = h5_string(species[key]['name'])
+            data = root[f'species/{key}/value'][()]
+            if data.ndim!=2 or data.shape[1]!=np.prod(grid):
+                raise ValueError(f'Invalid SpinDensity history at {name}/species/{key}')
+            channels[label] = obj(value=data)
+            labels[label] = key
+        #end for
+        if len({len(channel.value) for channel in channels.values()})!=1:
+            raise ValueError(f'Inconsistent SpinDensity history lengths for {name!r}')
+        #end if
+        self.histograms[name] = obj(
+            grid=grid, density_cell=convert(cell,'B','A'), density_corner=convert(corner,'B','A'),
+            grid_bconds=tuple(b[0] for b in boundaries), labels=labels)
+        self.spin_density_data[name] = channels
+    #end def read_spin_histogram
+
+
     def read(self,filepath):
-        opt = self.options
         if not os.path.exists(filepath):
             msg = (
                 'attempted to read stat.h5 file that does not exist\n'
@@ -514,37 +561,29 @@ class StatFile(QDBase):
                 )
             raise FileNotFoundError(msg)
         #end if
-        descriptions = read_estimator_instances(filepath)
         self.spin_density_data = obj()
         self.density_data = obj()
+        self.histograms = {}
         self.histogram_source = filepath
-        with h5py.File(filepath, 'r') as archive:
-            for name, description in descriptions.items():
-                root = archive[name]
-                if not description['legacy']:
-                    if description['type'] != 'SpinDensity':
-                        continue
-                    if description['schema_version'] != 0:
-                        raise ValueError(f'Unsupported SpinDensity schema version for {name!r}')
-                    metadata = root['output_metadata']
-                    grid, cell, corner, periodic = cartesian_density_geometry(metadata)
-                    channels = obj()
-                    labels = {}
-                    for key, label in indexed_species(metadata['species']):
-                        data = root[f'species/{key}/value'][()]
-                        if data.ndim != 2 or data.shape[1] != np.prod(grid):
-                            raise ValueError(f'Invalid SpinDensity history at {name}/species/{key}')
-                        channels[label] = obj(value=data)
-                        labels[label] = key
-                    if len({len(channel.value) for channel in channels.values()}) != 1:
-                        raise ValueError(f'Inconsistent SpinDensity history lengths for {name!r}')
-                    self.histograms[name] = obj(
-                        grid=grid, density_cell=convert(cell, 'B', 'A'), density_corner=convert(corner, 'B', 'A'),
-                        grid_bconds=tuple('p' if p else 'o' for p in periodic), labels=labels)
-                    self.spin_density_data[name] = channels
+        with h5py.File(filepath,'r') as archive:
+            for name,root in archive.items():
+                if not isinstance(root,h5py.Group):
                     continue
+                #end if
+                if 'output_metadata' in root:
+                    metadata = root['output_metadata']
+                    if h5_string(metadata['type'])=='SpinDensity':
+                        if h5_string(metadata['name'])!=name:
+                            raise ValueError(f'SpinDensity name disagrees with group {name!r}')
+                        self.read_spin_histogram(name,root)
+                    #end if
+                    continue
+                #end if
 
-                kind = description['type']
+                # Older files may identify an estimator only by its group name.
+                kind = h5_string(root['type']) if 'type' in root else None
+                if 'name' in root and h5_string(root['name'])!=name:
+                    raise ValueError(f'Estimator name disagrees with group {name!r}')
                 lower_name = name.lower()
                 if kind == 'SpinDensity' or (kind is None and 'spin' in lower_name and 'density' in lower_name):
                     self.spin_density_data[name] = obj({

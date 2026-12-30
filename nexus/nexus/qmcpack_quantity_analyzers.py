@@ -80,7 +80,6 @@ from numpy.linalg import LinAlgError, det, eig, inv
 
 from . import numpy_extensions as npe
 from .developer import FileFormatError, NexusError, obj, sorted_generic
-from .estimator_hdf import decode_hdf_string
 from .fileio import XsfFile
 from .hdfreader import HDFgroup, HDFreader
 from .numerics import equilibration_length, ndgrid, simplestats, simstats
@@ -2433,6 +2432,7 @@ class StructureFactorAnalyzer(HDFAnalyzer):
 
     @staticmethod
     def component_rows(group):
+        from .estimator_hdf import decode_hdf_string
         values = np.asarray(group.value)
         labels = [decode_hdf_string(label) for label in group.value_components]
         if values.ndim != 3 or values.shape[1] != len(labels) or len(set(labels)) != len(labels):

@@ -22,7 +22,6 @@ from copy import deepcopy
 
 from .developer import NexusError, obj
 from .hdfreader import HDFreader
-from .estimator_hdf import read_estimator_instances
 from .qmcpack_analyzer_base import Checks, QAanalyzer, QAHDFdata
 from .qmcpack_property_analyzers import WavefunctionAnalyzer
 from .qmcpack_quantity_analyzers import HDFAnalyzer
@@ -180,6 +179,7 @@ class MethodAnalyzer(QAanalyzer):
                 #end for
                 named_operators = set()
                 if 'stat' in files:
+                    from .estimator_hdf import read_estimator_instances
                     instances = read_estimator_instances(os.path.join(source_path, files.stat))
                     self.info.estimator_instances = instances
                     for name, instance in instances.items():
