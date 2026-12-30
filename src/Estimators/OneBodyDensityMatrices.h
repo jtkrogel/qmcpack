@@ -149,6 +149,11 @@ private:
   void generateSampleRatios(ParticleSet& particles, TrialWaveFunction& psi, size_t begin, size_t count,
                             bool individual_ratios, std::vector<Matrix<T>>& ratios);
   bool preferBasisFirst(int particles) const;
+  void setupSpeciesBases(const SpeciesSet& species, const SPOMap& spomap, const ParticleSet& particles);
+  void setupProposalNormalization(const ParticleSet& particles, Communicate* comm, bool numerical);
+  /// Supply missing contributors on private measurement objects and construct the transformation.
+  void completeBasis(Basis& basis, const OrbitalProvenance& native,
+                     const std::vector<orbital_provenance::Normalization>& native_norms) const;
   /// Resolve native contributors, measurement axes and normalization before allocating tiles.
   void prepareSourceBasis(Basis& basis);
   /// Coordinate setup failures and measurement arithmetic across ranks.
@@ -179,7 +184,6 @@ private:
 
   OneBodyDensityMatricesInput input_;
   Lattice lattice_;
-  SpeciesSet species_;
   const bool is_spinor_;
   bool complex_output_ = IsComplex_t<Value>::value;
   size_t samples_ = 0;
@@ -213,7 +217,6 @@ private:
   std::vector<Basis> bases_;
   std::vector<int> species_basis_;
   std::vector<int> species_sizes_, species_firsts_;
-  std::vector<std::string> species_names_;
   std::vector<size_t> data_offsets_;
   struct MatrixBlock
   {

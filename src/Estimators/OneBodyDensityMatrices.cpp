@@ -167,7 +167,7 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
                                                const SpeciesSet& species, const SPOMap& spomap,
                                                const ParticleSet& particles, Communicate* comm)
     : OperatorEstBase(DataLocality::crowd, input.get_name(), std::string(OneBodyDensityMatricesInput::type_tag)),
-      input_(std::move(input)), lattice_(lattice), species_(species), is_spinor_(particles.isSpinor())
+      input_(std::move(input)), lattice_(lattice), is_spinor_(particles.isSpinor())
 {
   setOutputParticles(particles);
   // Check rank-varying configuration before any local validation can throw
@@ -228,30 +228,44 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
     throw UniformCommunicateError("OneBodyDensityMatrices: spinor states require the shared spinor basis input");
   if (is_spinor_ && sampling_ != Sampling::METROPOLIS)
     throw UniformCommunicateError("OneBodyDensityMatrices: spinor states require density sampling");
-  species_names_ = species.speciesName;
+  setupSpeciesBases(species, spomap, particles);
+  const bool numerical = input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::NUMERICAL ||
+      input_.get_check_normalization();
+  if (numerical && !lattice_.getExplicitlyDefined())
+    throw UniformCommunicateError("OneBodyDensityMatrices: numerical normalization/check requires an explicitly defined cell");
+  applySourceNormalization(comm); // Known construction errors are invalid in numerical mode too.
+  setupKpointLayouts(comm);
+  setupProposalNormalization(particles, comm, numerical);
+  allocate();
+}
+
+void OneBodyDensityMatrices::setupSpeciesBases(const SpeciesSet& species, const SPOMap& spomap,
+                                               const ParticleSet& particles)
+{
+  const auto& species_names = species.speciesName;
+  const auto& by_species = input_.get_species_basis_sets();
   const int members = species.getAttribute("membersize");
   int active_species = 0;
   for (int s = 0; s < species.size(); ++s)
   {
-    if (species(members, s) != particles.groupsize(s) || species_names_[s].empty() ||
-        species_names_[s] == "." || species_names_[s] == ".." || species_names_[s].find('/') != std::string::npos)
+    if (species(members, s) != particles.groupsize(s) || species_names[s].empty() ||
+        species_names[s] == "." || species_names[s] == ".." || species_names[s].find('/') != std::string::npos)
       throw UniformCommunicateError("OneBodyDensityMatrices: invalid species population or output name");
     species_sizes_.push_back(particles.groupsize(s));
     species_firsts_.push_back(particles.first(s));
     active_species += particles.groupsize(s) > 0;
   }
-  for (const auto& entry : input_.get_species_basis_sets())
-    if (std::find(species_names_.begin(), species_names_.end(), entry.first) == species_names_.end())
+  for (const auto& entry : by_species)
+    if (std::find(species_names.begin(), species_names.end(), entry.first) == species_names.end())
       throw UniformCommunicateError("OneBodyDensityMatrices: unknown basis species " + entry.first);
   for (int s = 0; s < species.size(); ++s)
   {
-    const auto found = input_.get_species_basis_sets().find(species_names_[s]);
-    const auto& names = input_.get_basis_sets().empty() ?
-        (found == input_.get_species_basis_sets().end() ? input_.get_basis_sets() : found->second) : input_.get_basis_sets();
+    const auto found = by_species.find(species_names[s]);
+    const auto& names = found == by_species.end() ? input_.get_basis_sets() : found->second;
     if (names.empty())
     {
       if (species_sizes_[s] > 0)
-        throw UniformCommunicateError("OneBodyDensityMatrices: missing basis for " + species_names_[s]);
+        throw UniformCommunicateError("OneBodyDensityMatrices: missing basis for " + species_names[s]);
       species_basis_.push_back(-1);
       continue;
     }
@@ -274,12 +288,12 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
       proposal_weights_[index] += Real(1) / active_species;
   }
   basis_size_ = bases_.front().size();
-  const bool numerical = input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::NUMERICAL ||
-      input_.get_check_normalization();
-  if (numerical && !lattice_.getExplicitlyDefined())
-    throw UniformCommunicateError("OneBodyDensityMatrices: numerical normalization/check requires an explicitly defined cell");
-  applySourceNormalization(comm); // Known construction errors are invalid in numerical mode too.
-  setupKpointLayouts(comm);
+}
+
+void OneBodyDensityMatrices::setupProposalNormalization(const ParticleSet& particles, Communicate* comm, bool numerical)
+{
+  // The all-space proposal always uses the source norm, even if a finite window
+  // supplies a different numerical factor for the measured orbitals.
   if (all_space_density_)
     for(auto& basis:bases_) basis.proposal_norms=basis.norms;
 
@@ -326,7 +340,6 @@ OneBodyDensityMatrices::OneBodyDensityMatrices(OneBodyDensityMatricesInput&& inp
     if(failed)
       throw UniformCommunicateError("OneBodyDensityMatrices: effective all-space normalization is nonfinite or fails the requested check; the numerical window may omit orbital weight");
   }
-  allocate();
 }
 namespace
 {
@@ -591,11 +604,11 @@ void OneBodyDensityMatrices::allocate()
     ssamples_.resize(samples_);
 }
 OneBodyDensityMatrices::OneBodyDensityMatrices(const OneBodyDensityMatrices& other)
-    : OperatorEstBase(other), input_(other.input_), lattice_(other.lattice_), species_(other.species_),
+    : OperatorEstBase(other), input_(other.input_), lattice_(other.lattice_),
       is_spinor_(other.is_spinor_), complex_output_(other.complex_output_), samples_(other.samples_), tile_(other.tile_), sampling_(other.sampling_),
       center_(other.center_), rcorner_(other.rcorner_), volume_(other.volume_), metric_(other.metric_),
       density_fraction_(other.density_fraction_), all_space_density_(other.all_space_density_), basis_size_(other.basis_size_), bases_(other.bases_), species_basis_(other.species_basis_),
-      species_sizes_(other.species_sizes_), species_firsts_(other.species_firsts_), species_names_(other.species_names_),
+      species_sizes_(other.species_sizes_), species_firsts_(other.species_firsts_),
       proposal_weights_(other.proposal_weights_), basis_first_(other.basis_first_)
 {
   if (other.proposal_context_)
@@ -658,6 +671,28 @@ void OneBodyDensityMatrices::prepareSourceBasis(Basis& basis)
       native_norms.push_back(function.normalization);
   if (native_norms.size() != native.functions.size())
     throw std::runtime_error("native norm count differs from supplied functions");
+  completeBasis(basis, native, native_norms);
+
+  basis.source_normalizations.clear();
+  for (const auto& function : basis.construction->logical().functions)
+    basis.source_normalizations.push_back(function.normalization);
+  if (basis.source_normalizations.size() != basis.size())
+    throw std::runtime_error("source norm count differs from basis size");
+  if (input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::SOURCE || all_space_density_)
+    for (std::size_t i = 0; i < basis.size(); ++i)
+      basis.norms[i] = basis.source_normalizations[i].factor();
+  complex_output_ = complex_output_ || basis.construction->requiresComplex();
+  if (basis.construction->reconstructed())
+  {
+    basis.transformed_values.resize(basis.size());
+    basis.transformed_gradients.resize(basis.size());
+    basis.transformed_spin_gradients.resize(basis.size());
+  }
+}
+
+void OneBodyDensityMatrices::completeBasis(Basis& basis, const OrbitalProvenance& native,
+                                          const std::vector<orbital_provenance::Normalization>& native_norms) const
+{
   OrbitalProvenance complete;
   complete.sources = native.sources;
   std::vector<orbital_provenance::Normalization> complete_norms;
@@ -773,21 +808,6 @@ void OneBodyDensityMatrices::prepareSourceBasis(Basis& basis)
   basis.spin_gradients.resize(native_count);
   basis.construction =
       std::make_shared<const obdm::BasisConstruction>(std::move(complete), complete_norms, basis.selected_native_axes);
-  basis.source_normalizations.clear();
-  for (const auto& function : basis.construction->logical().functions)
-    basis.source_normalizations.push_back(function.normalization);
-  if (basis.source_normalizations.size() != basis.size())
-    throw std::runtime_error("source norm count differs from basis size");
-  if (input_.get_normalization() == OneBodyDensityMatricesInput::Normalization::SOURCE || all_space_density_)
-    for (std::size_t i = 0; i < basis.size(); ++i)
-      basis.norms[i] = basis.source_normalizations[i].factor();
-  complex_output_ = complex_output_ || basis.construction->requiresComplex();
-  if (basis.construction->reconstructed())
-  {
-    basis.transformed_values.resize(basis.size());
-    basis.transformed_gradients.resize(basis.size());
-    basis.transformed_spin_gradients.resize(basis.size());
-  }
 }
 
 void OneBodyDensityMatrices::applySourceNormalization(Communicate* comm)
