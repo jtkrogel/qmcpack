@@ -282,10 +282,7 @@ void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
   if (continuing)
   {
     geometry_.validateMetadata(file, my_name_, my_type_);
-    if (fixed_)
-      validateSpeciesMetadata(file, *fixed_, true);
-    else if (file.is_group(my_name_ + "/output_metadata/fixed_species"))
-      throw std::runtime_error("EnergyDensity: fixed particle set changed on continuation");
+    validateFixedSpecies(file, fixed_);
     requireOutputField(file, "hamiltonian_term_count", static_cast<int>(term_names_.size()));
     for (std::size_t i = 0; i < term_names_.size(); ++i)
       requireOutputField(file, "hamiltonian_terms/" + std::to_string(i) + "/name", term_names_[i]);
@@ -321,6 +318,12 @@ void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
 
   writeVersionedMetadata(file, input_, schema_version, existing_version, "cartesian_histogram");
   file.push(hdf_path(my_name_) / "output_metadata");
+  writeEnergyMetadata(file, continuing);
+  file.pop();
+}
+
+void NEEnergyDensityEstimator::writeEnergyMetadata(hdf_archive& file, bool continuing)
+{
   geometry_.writeMetadata(file);
   file.write(std::vector<std::string>{"W", "T", "V"}, "fields");
   file.write(std::vector<std::string>{"1", "Ha", "Ha"}, "value_units");
@@ -357,7 +360,6 @@ void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
       file.pop();
     }
   }
-  file.pop();
 }
 
 void NEEnergyDensityEstimator::resumeOutput(hdf_archive& file)

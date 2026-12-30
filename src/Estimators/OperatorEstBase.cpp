@@ -76,6 +76,41 @@ void OperatorEstBase::validateHistoryLayout(hdf_archive& file) const
       throw std::runtime_error(my_type_ + " " + my_name_ + ": out-of-sync block histories");
 }
 
+void OperatorEstBase::writeOutputMetadata(hdf_archive& file, int schema_version, const std::string& representation) const
+{
+  file.push("output_metadata", true);
+  file.write(my_type_, "type");
+  file.write(my_name_, "name");
+  file.write(schema_version, "schema_version");
+  file.write(representation, "representation");
+  if (!output_wavefunction_.empty())
+    file.write(output_wavefunction_, "wavefunction");
+  if (!output_hamiltonian_.empty())
+    file.write(output_hamiltonian_, "hamiltonian");
+  writeParticleContext(file);
+  if (output_particles_)
+  {
+    writeMeasurementCell(file, *output_particles_);
+    writeSpeciesMetadata(file, *output_particles_);
+  }
+  if (output_tile_matrix_)
+  {
+    file.write(*output_tile_matrix_, "tile_matrix");
+    file.write(output_primitive_cell_, "primitive_cell");
+    file.write(std::string("Bohr"), "primitive_cell_units");
+    file.write(std::string("simulation_cell=tile_matrix*primitive_cell"), "tile_matrix_convention");
+  }
+  file.pop();
+}
+
+void OperatorEstBase::validateFixedSpecies(hdf_archive& file, const ParticleSet* fixed) const
+{
+  if (file.is_group(my_name_ + "/output_metadata/fixed_species") != (fixed != nullptr))
+    throw std::runtime_error(my_type_ + " " + my_name_ + ": fixed particle set changed on continuation");
+  if (fixed)
+    validateSpeciesMetadata(file, *fixed, true);
+}
+
 void OperatorEstBase::writeMeasurementCell(hdf_archive& file, const ParticleSet& particles)
 {
   const auto& lattice = particles.getLattice();

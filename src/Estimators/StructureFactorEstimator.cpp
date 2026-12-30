@@ -274,17 +274,12 @@ void StructureFactorEstimator::registerOperatorEstimator(hdf_archive& file)
   const bool continuing        = existing_version.has_value();
   if (continuing)
   {
-    std::vector<KPt> previous_grid;
-    if (!file.readEntry(previous_grid, my_name_ + "/output_metadata/kpoints") ||
-        previous_grid != grid_->cartesian ||
-        file.is_group(my_name_ + "/output_metadata/fixed_species") != (ions_ != nullptr))
-      throw std::runtime_error("StructureFactor: grid or channels changed across output continuation");
+    requireOutputField(file, "kpoints", grid_->cartesian);
+    validateFixedSpecies(file, ions_);
     bool previous_write_rho = false;
     if (!file.readEntry(previous_write_rho, my_name_ + "/input/writerho") ||
         previous_write_rho != input_.get_write_rho())
       throw std::runtime_error("StructureFactor: writerho changed on continuation");
-    if (ions_)
-      validateSpeciesMetadata(file, *ions_, true);
   }
 
   const int nk = getNumKPoints();

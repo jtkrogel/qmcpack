@@ -276,31 +276,14 @@ protected:
       file.pop();
     }
 
-    file.push("output_metadata", true);
-    file.write(my_type_, "type");
-    file.write(my_name_, "name");
-    file.write(existing_version.value_or(schema_version), "schema_version");
-    file.write(representation, "representation");
-    if (!output_wavefunction_.empty())
-      file.write(output_wavefunction_, "wavefunction");
-    if (!output_hamiltonian_.empty())
-      file.write(output_hamiltonian_, "hamiltonian");
-    writeParticleContext(file);
-    if (output_particles_)
-    {
-      writeMeasurementCell(file, *output_particles_);
-      writeSpeciesMetadata(file, *output_particles_);
-    }
-    if (output_tile_matrix_)
-    {
-      file.write(*output_tile_matrix_, "tile_matrix");
-      file.write(output_primitive_cell_, "primitive_cell");
-      file.write(std::string("Bohr"), "primitive_cell_units");
-      file.write(std::string("simulation_cell=tile_matrix*primitive_cell"), "tile_matrix_convention");
-    }
-    file.pop();
+    writeOutputMetadata(file, existing_version.value_or(schema_version), representation);
     file.pop();
   }
+
+  /// Write common metadata with the instance group open.
+  void writeOutputMetadata(hdf_archive& file, int schema_version, const std::string& representation) const;
+  /// Require the same optional fixed particle set, species and positions on append.
+  void validateFixedSpecies(hdf_archive& file, const ParticleSet* fixed) const;
 
   /// With output_metadata open, write resolved context for the measured set.
   static void writeMeasurementCell(hdf_archive& file, const ParticleSet& particles);

@@ -65,6 +65,7 @@ private:
   static void combineActiveReports(const CrowdEnergyValues<Real>& reports,
                                    std::vector<Vector<FullPrecReal>>& result,
                                    const RefVector<MCPWalker>& walkers, std::size_t particles);
+  void writeEnergyMetadata(hdf_archive& file, bool continuing);
   void recordActiveTerms(const CrowdEnergyValues<Real>& reports, std::size_t active, std::size_t field);
   void evaluate(const ParticleSet& particles, FullPrecReal weight, std::size_t walker,
                 const RectilinearGrid::Bounds& bounds);

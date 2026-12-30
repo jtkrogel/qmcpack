@@ -306,10 +306,7 @@ void PairCorrelationEstimator::registerOperatorEstimator(hdf_archive& file)
   {
     requireOutputField(file, "bin_edges", edges);
     requireOutputField(file, "normalization_volume", volume_);
-    if (fixed_)
-      validateSpeciesMetadata(file, *fixed_, true);
-    else if (file.is_group(my_name_ + "/output_metadata/fixed_species"))
-      throw std::runtime_error("PairCorrelation: fixed particle set changed on continuation");
+    validateFixedSpecies(file, fixed_);
   }
 
   h5desc_.clear();
