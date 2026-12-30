@@ -184,8 +184,14 @@ def default_submission_query(machine):
                 raise ValueError('Unrecognized Slurm job ID')
             if len(name)==0 or len(user)==0:
                 raise ValueError('Missing Slurm identity field')
-            jobs.append(QueueJob(int(native), native, name,
-                                 canonical_directory(directory), user))
+            job = QueueJob(
+                system_id = int(native),
+                native_id = native,
+                name      = name,
+                directory = canonical_directory(directory),
+                user      = user,
+                )
+            jobs.append(job)
         return tuple(jobs)
 
     def parse_pbs_identity(output):
@@ -225,8 +231,14 @@ def default_submission_query(machine):
             else:
                 match = re.search(r'(?:^|,)PBS_O_WORKDIR=(.*?)(?=,[A-Za-z_]\w*=|$)', variables)
                 directory = match.group(1) if match is not None else None
-            jobs.append(QueueJob(scalar_job_id('qstat', native), native, fields['Job_Name'],
-                                 canonical_directory(directory), owner))
+            job = QueueJob(
+                system_id = scalar_job_id('qstat', native),
+                native_id = native,
+                name      = fields['Job_Name'],
+                directory = canonical_directory(directory),
+                user      = owner,
+                )
+            jobs.append(job)
         return tuple(jobs)
 
     def parse_lsf_identity(output):
@@ -253,8 +265,14 @@ def default_submission_query(machine):
                 directory = str(Path(home) / directory.split('/', 1)[1])
             if '$' in directory or directory.startswith('~'):
                 raise ValueError('Unresolved variable in scheduler working directory')
-            jobs.append(QueueJob(int(native.group(1)), native.group(1), field('Job Name'),
-                                 canonical_directory(directory), user))
+            job = QueueJob(
+                system_id = int(native.group(1)),
+                native_id = native.group(1),
+                name      = field('Job Name'),
+                directory = canonical_directory(directory),
+                user      = user,
+                )
+            jobs.append(job)
         return tuple(jobs)
 
     def parse_loadleveler_identity(output):
@@ -272,8 +290,14 @@ def default_submission_query(machine):
             native = fields.get('Job Step Id', fields.get('Job Step ID'))
             if native is None:
                 raise ValueError('Missing LoadLeveler step identity')
-            jobs.append(QueueJob(scalar_job_id('llq', native), native, fields['Job Name'],
-                                 canonical_directory(fields['Initial Working Dir']), fields['Owner']))
+            job = QueueJob(
+                system_id = scalar_job_id('llq', native),
+                native_id = native,
+                name      = fields['Job Name'],
+                directory = canonical_directory(fields['Initial Working Dir']),
+                user      = fields['Owner'],
+                )
+            jobs.append(job)
         return tuple(jobs)
 
     def parse_flux_identity(output):
@@ -289,8 +313,14 @@ def default_submission_query(machine):
             user = row.get('username')
             if user is None:
                 user = pwd.getpwuid(row['userid']).pw_name
-            jobs.append(QueueJob(pid, str(pid), row['name'],
-                                 canonical_directory(row['cwd']), user))
+            job = QueueJob(
+                system_id = pid,
+                native_id = str(pid),
+                name      = row['name'],
+                directory = canonical_directory(row['cwd']),
+                user      = user,
+                )
+            jobs.append(job)
         return tuple(jobs)
 
     backend = machine.queue_querier
@@ -314,12 +344,18 @@ def lookup_submissions(machine, execute):
     # Empty accounting is not proof of an empty live queue. In particular, held
     # or recently accepted jobs can be absent until their allocation is recorded.
     if len(active_ids)==0 and backend != 'sacct':
-        return LookupResult(LookupStatus.COMPLETE)
+        lookup = LookupResult(
+            status = LookupStatus.COMPLETE,
+            )
+        return lookup
     try:
         reader = machine.submission_query()
         if reader is None:
-            return LookupResult(LookupStatus.UNSUPPORTED,
-                                message=f'{backend} does not expose verified submission-directory metadata')
+            lookup = LookupResult(
+                status  = LookupStatus.UNSUPPORTED,
+                message = f'{backend} does not expose verified submission-directory metadata',
+                )
+            return lookup
         command, parser = reader
         output, error, rc = execute(command)
         output = machine.process_queue_response(output, error, rc)
@@ -333,10 +369,22 @@ def lookup_submissions(machine, execute):
         # A successful but empty detail view cannot disprove the ordinary queue.
         required = active_ids if machine.query_with_username else active_ids & machine.processes.keys()
         if backend!='sacct' and len(required-represented)>0:
-            return LookupResult(LookupStatus.UNAVAILABLE, message='Identity query disagrees with the current queue')
-        return LookupResult(LookupStatus.COMPLETE, jobs)
+            lookup = LookupResult(
+                status  = LookupStatus.UNAVAILABLE,
+                message = 'Identity query disagrees with the current queue',
+                )
+            return lookup
+        lookup = LookupResult(
+            status = LookupStatus.COMPLETE,
+            jobs   = jobs,
+            )
+        return lookup
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as error:
-        return LookupResult(LookupStatus.UNAVAILABLE, message=f'{backend} identity metadata unavailable: {error}')
+        lookup = LookupResult(
+            status  = LookupStatus.UNAVAILABLE,
+            message = f'{backend} identity metadata unavailable: {error}',
+            )
+        return lookup
 
 
 def prepare_recorder(sim):
@@ -379,7 +427,12 @@ printf '%s\\n' \\
     temporary = None
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode='w', dir=target.parent, prefix='.record_job.', delete=False) as stream:
+        with tempfile.NamedTemporaryFile(
+            mode   = 'w',
+            dir    = target.parent,
+            prefix = '.record_job.',
+            delete = False,
+            ) as stream:
             temporary = Path(stream.name)
             stream.write(text); stream.flush()
         os.replace(temporary, target)
@@ -547,10 +600,23 @@ def reconcile_submissions(manager):
                 started = datetime.fromisoformat(fields['started_at'].replace('Z', '+00:00'))
                 if started.tzinfo is None:
                     raise ValueError('Receipt start time lacks timezone')
-                records.append(Receipt(pid, native, started.timestamp(), path))
+                receipt = Receipt(
+                    system_id = pid,
+                    native_id = native,
+                    started   = started.timestamp(),
+                    path      = path,
+                    )
+                records.append(receipt)
         except (OSError, ValueError, KeyError, TypeError) as error:
-            return ReceiptScan(tuple(records), f'Could not validate submission receipts: {error}')
-        return ReceiptScan(tuple(records))
+            scan = ReceiptScan(
+                records = tuple(records),
+                problem = f'Could not validate submission receipts: {error}',
+                )
+            return scan
+        scan = ReceiptScan(
+            records = tuple(records),
+            )
+        return scan
 
     def newest_receipt(sim, scan):
         """Choose a strictly ordered execution; ambiguous same-time records require review."""
@@ -600,7 +666,9 @@ def reconcile_submissions(manager):
             continue
         unowned = frozenset(set(machine.system_queue) - known_by_machine[machine.name])
         if passive and len(unowned)==0:
-            lookup = LookupResult(LookupStatus.COMPLETE)
+            lookup = LookupResult(
+                status = LookupStatus.COMPLETE,
+                )
         else:
             if machine.name not in lookups:
                 lookups[machine.name] = machine.lookup_submissions()
