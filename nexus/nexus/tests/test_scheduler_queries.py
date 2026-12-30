@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from ..developer import NexusError
+from ..project_manager import ProjectManager
 from . import NexusTestOrder
 from .workflow_support import WorkflowInput, WorkflowSimulation
 
@@ -52,6 +53,27 @@ def test_query_failure(queue_job, monkeypatch, returncode):
     assert request.internal_id in machine.running
     assert request.system_id in machine.processes
 #end def test_query_failure
+
+
+def test_poll_retry(queue_job, monkeypatch):
+    """Keep the queue slot occupied through an outage until a good poll arrives."""
+    manager = ProjectManager()
+    machine, job = queue_job('squeue')
+    manager.machine = machine
+    replies = iter([('', 'busy', 1), ('101 generic task user R 0:01 1 node1\n', '', 0)])
+    def query(command):
+        assert not job.finished and 101 in machine.processes
+        return next(replies)
+    monkeypatch.setattr('time.sleep', lambda seconds: None)
+    monkeypatch.setattr('nexus.machines.execute', query)
+    manager.query_queue()
+    assert machine.system_queue[101] == 'running'
+    monkeypatch.setattr('nexus.machines.execute', lambda command: ('', 'offline', 1))
+    with pytest.raises(RuntimeError, match='offline'):
+        manager.query_queue()
+    assert not job.finished and 101 in machine.processes, \
+        'An extended outage must not be interpreted as job completion'
+#end def test_poll_retry
 
 
 @pytest.mark.parametrize('state,meaning', [

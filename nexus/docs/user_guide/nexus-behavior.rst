@@ -21,6 +21,9 @@ queue-size limit remain eligible for submission as space opens.
 Queue departure alone does not establish success: Nexus checks the simulation
 output before allowing dependent calculations to proceed.
 
+If a queue check fails, Nexus pauses new submissions and tries twice more.
+If the problem persists, rerun the script once the queue is accessible again.
+
 If Nexus says a submission **requires review**, check the scheduler's queue
 and job history for the job name and run directory. Compare the job IDs
 with any ``sim_*/job-*.started`` files. If the job is active or you are
@@ -84,9 +87,12 @@ records there. Workstation jobs store process details in ``sim.p``.
       - Purpose
     * - ``sim.p``
       - Saved progress and launch details. Inspect them with :ref:`nxs-sim-showall`.
-    * - ``input.p`` and ``analyzer.p``
-      - Nexus saves the input during setup and the analyzer after analysis.
-        Keep the results directory too if Nexus stores the analyzer there.
+    * - ``input.p``
+      - Optional copy of the input for inspection. The calculation uses the
+        application input file in the run directory.
+    * - ``analyzer.p``
+      - Saved analysis used by later calculations. Keep the results directory
+        too if Nexus stores the analyzer there.
     * - ``record_job.sh``
       - Optional helper that the batch script runs when the job starts.
     * - ``job-<job-ID>.started``
@@ -110,7 +116,9 @@ those files have stopped.
 Internal Nexus Errors
 ---------------------
 
-If a simulation fails due to an exception in Nexus, the error is reported on screen. Nexus also tries to write a file ending in ``.nexus.log`` in the simulation run directory. If that file cannot be written, Nexus still reports the original error.
+If Nexus cannot write a log or display progress, calculations can continue.
+If a simulation fails, look for the error in its ``.nexus.log`` file in the
+run directory or in the terminal output.
 
 .. dropdown:: For Developers
     :color: info

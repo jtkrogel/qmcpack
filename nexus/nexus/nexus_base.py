@@ -30,6 +30,7 @@ import os
 import pickle
 import sys
 import textwrap
+import time
 from collections.abc import Collection
 from enum import Flag, auto
 from logging.handlers import RotatingFileHandler
@@ -39,6 +40,7 @@ from typing import Literal, TypeAlias
 
 from .basisset import BasisSets
 from .developer import DevBase, nxs_print, obj
+from .generic import write_report
 from .nexus_version import nexus_version
 from .utilities import path_string
 
@@ -88,6 +90,37 @@ class SimStage(Flag):
             stages |= cls[st_up]
         return stages
 #end class SimStage
+
+
+class NexusLog(RotatingFileHandler):
+    """Keep a failed log destination out of subsequent workflow polls."""
+
+    disabled = False
+
+    def disable(self, error):
+        if not self.disabled:
+            self.disabled = True
+            write_report(f"Disabled Nexus log '{self.baseFilename}': {error}\n",
+                         sys.stderr)
+
+    def handleError(self, record):
+        # Logging routes open, write and flush failures through this hook.
+        error = sys.exception()
+        if isinstance(error, (OSError, ValueError)):
+            self.disable(error)
+        else:
+            super().handleError(record)
+
+    def emit(self, record):
+        if not self.disabled:
+            super().emit(record)
+
+    def close(self):
+        try:
+            super().close()
+        except (OSError, ValueError) as error:
+            self.disable(error)
+#end class NexusLog
 
 
 class NexusConfig:
@@ -223,7 +256,7 @@ class NexusConfig:
     logfile_num_backups: int
     """Number of log files to keep when running the same script several times."""
 
-    main_log_handler: RotatingFileHandler
+    main_log_handler: NexusLog
     """Primary log handler for Nexus. Controls log file rollover."""
 
     indent: str
@@ -326,7 +359,7 @@ class NexusConfig:
         self.basis_dir        = None
         self.basissets        = None
         self.pseudo_dir       = None
-        self.main_log_handler = RotatingFileHandler(
+        self.main_log_handler = NexusLog(
             filename=f"{self.logger_name}.nexus.log",
             backupCount=self.logfile_num_backups,
             delay=True,
@@ -402,6 +435,28 @@ _____________________________________________________
 #end def write_splash
 
 
+def retry_observation(query, *args):
+    """Retry read-only observations, never job submission or state changes."""
+    for attempt in range(3):
+        try:
+            return query(*args)
+        except (OSError, RuntimeError, ValueError, KeyError) as error:
+            if attempt==2:
+                raise
+            if attempt==0:
+                write_report(f"Nexus will retry the status query: {error}\n", sys.stderr)
+            time.sleep(max(1, min(nexus_config.sleep, 30)))
+#end def retry_observation
+
+
+def is_terminal(stream):
+    try:
+        return stream.isatty()
+    except (AttributeError, OSError, ValueError):
+        return False
+#end def is_terminal
+
+
 class NexusCore(DevBase):
 
     # mutable/dynamic nexus core data
@@ -424,14 +479,9 @@ class NexusCore(DevBase):
         if not nexus_config.quiet:
             text = ' '.join(str(t) for t in texts)
             output_text = textwrap.indent(text, n * nexus_config.indent)
-            if nexus_config.progress_tty and progress and sys.stdout.isatty():
-                # Line up + Line clear ANSI sequence
-                sys.stdout.write('\033[1A'+'\x1b[2K')
-                sys.stdout.write(output_text+"\n")
-                sys.stdout.flush()
-            else:
-                sys.stdout.write(output_text+'\n')
-                sys.stdout.flush()
+            if nexus_config.progress_tty and progress and is_terminal(sys.stdout):
+                output_text = '\033[1A'+'\x1b[2K'+output_text
+            write_report(output_text+'\n', sys.stdout)
 
         NexusCore.wrote_something = True
     #end def log

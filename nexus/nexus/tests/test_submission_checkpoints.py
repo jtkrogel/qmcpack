@@ -174,6 +174,28 @@ def test_image_save_failure(workflow_context, monkeypatch, existing, failure):
 #end def test_image_save_failure
 
 
+def test_analyzer_save(workflow_context, monkeypatch):
+    """A partial reanalysis must leave the previous scientific results usable."""
+    sim = make_sim(workflow_context, 'A', 1)
+    sim.create_directories()
+    sim.finished = True
+    sim.result_path().write_text('{"value": 7}')
+    sim.analyze()
+    sim.analyzed = False
+    sim.save_image()
+    def interrupt(analyzer, path):
+        Path(path).write_bytes(b'partial')
+        raise OSError('interrupted save')
+    with monkeypatch.context() as patch:
+        patch.setattr(sim.analyzer_type, 'save', interrupt)
+        with pytest.raises(OSError, match='interrupted save'):
+            sim.analyze()
+    assert sim.load_analyzer_image().result['value'] == 7
+    assert not read_simulation_state(Path(sim.imlocdir)/sim.sim_image).analyzed, \
+        'Only a fully saved analysis may release downstream calculations'
+#end def test_analyzer_save
+
+
 def test_image_symlink(workflow_context):
     sim = make_sim(workflow_context, 'save', 1); sim.create_directories()
     image = Path(sim.imlocdir) / sim.sim_image

@@ -172,12 +172,20 @@ def test_invalid_job_ids():
 #end def test_invalid_job_ids
 
 
-def test_empty_snapshot(batch_context):
+def test_empty_snapshot(batch_context, monkeypatch):
+    def no_username():
+        raise OSError('local account unavailable')
+    monkeypatch.setattr(getpass, 'getuser', no_username)
     machine = batch_context.machine
+    machine.user = None
     def unexpected(command):
         pytest.fail('Empty valid queue should not require metadata: ' + command)
     result = recovery.lookup_submissions(machine, unexpected)
     assert result.status is recovery.LookupStatus.COMPLETE and result.jobs == ()
+    machine.system_queue[101] = 'running'
+    result = recovery.lookup_submissions(machine, unexpected)
+    assert result.status is recovery.LookupStatus.UNAVAILABLE, \
+        'Missing user information cannot rule out existing submissions'
 #end def test_empty_snapshot
 
 

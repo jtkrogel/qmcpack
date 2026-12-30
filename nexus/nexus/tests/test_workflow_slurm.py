@@ -94,6 +94,35 @@ def test_bundle_results(batch_context, emulated_queue, serial):
 #end def test_bundle_results
 
 
+def test_bundle_analysis(batch_context, emulated_queue, monkeypatch):
+    """One failed analysis must not strand the next member or its consumers."""
+    from unittest.mock import Mock
+
+    a = make_sim(batch_context, 'A', 5)
+    b = make_sim(batch_context, 'B', 7)
+    group = bundle(a, b, identifier='group', path='group')
+    child = make_sim(batch_context, 'child', 3, [(b, 'value')])
+    join = make_sim(batch_context, 'join', 1, [(a, 'value'), (b, 'value')])
+    after = make_sim(batch_context, 'after', 1, [(group, 'other')])
+    analyze = Mock(side_effect=RuntimeError('analysis failed'))
+    monkeypatch.setattr(a, 'post_analyze', analyze)
+
+    def check_progress():
+        assert not group.failed, 'An analysis exception belongs to its bundle member'
+        assert analyze.call_count <= 1, 'Do not repeat a failed analysis on each poll'
+
+    run_project(batch_context, [a, b, group, child, join, after], check_progress)
+    analyze.assert_called_once()
+    assert a.failed and not a.analyzed
+    assert not join.submitted and not after.submitted, \
+        'Consumers of the failed member or the whole bundle need successful analysis'
+    assert b.completed() and child.completed()
+    assert json.loads(child.result_path().read_text())['value'] == 10
+    assert len(emulated_queue('inspect')['jobs']) == 2, \
+        'Only the original bundle and the healthy consumer should be submitted'
+#end def test_bundle_analysis
+
+
 @pytest.mark.parametrize('with_parent', [False, True])
 def test_bundle_ownership(batch_context, with_parent):
     """Selecting a member must never submit it outside its bundle."""

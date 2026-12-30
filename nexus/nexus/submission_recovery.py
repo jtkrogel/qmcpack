@@ -359,7 +359,6 @@ def default_submission_query(machine):
 def lookup_submissions(machine, execute):
     """Read optional full identity metadata without modifying the ordinary queue."""
     backend = machine.queue_querier
-    user = machine.user if isinstance(machine.user, str) else getpass.getuser()
     active_ids = {pid for pid in machine.system_queue if machine.queue_job_active(pid)}
     # Empty accounting is not proof of an empty live queue. In particular, held
     # or recently accepted jobs can be absent until their allocation is recorded.
@@ -369,6 +368,9 @@ def lookup_submissions(machine, execute):
             )
         return lookup
     try:
+        # A container or compute node may lack a local username mapping.
+        # This is a limitation of the optional lookup, not the primary queue.
+        user = machine.user if isinstance(machine.user, str) else getpass.getuser()
         reader = machine.submission_query()
         if reader is None:
             lookup = LookupResult(
@@ -536,7 +538,7 @@ def submission_owners(manager):
 
 def reconcile_submissions(manager):
     """Reconcile restored owners before progression can submit or rewrite files."""
-    from .nexus_base import nexus_config
+    from .nexus_base import nexus_config, retry_observation
     if not nexus_config.submit_enabled:
         return
 
@@ -592,7 +594,7 @@ def reconcile_submissions(manager):
         if machine.queue_querier=='sacct' and sim.process_id is not None:
             accounting.setdefault(machine.name,(machine,set()))[1].add(sim.process_id)
     for machine,ids in accounting.values():
-        machine.observe_accounting_jobs(ids)
+        retry_observation(machine.observe_accounting_jobs, ids)
     from .developer import obj
     from .machines import execute
 

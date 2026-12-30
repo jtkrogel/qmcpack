@@ -68,6 +68,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import pickle
 import shutil
 import stat
 import sys
@@ -88,11 +89,13 @@ from subprocess import Popen
 from typing import TYPE_CHECKING, ClassVar
 
 from .developer import DevBase, FileFormatError, NexusError, obj, save
+from .generic import write_report
 from . import submission_recovery
 from . import workstation_recovery
 from .machines import Job, Workstation, get_machine
 from .nexus_base import (
     NexusCore,
+    NexusLog,
     NexusUnpickler,
     SimStage,
     dynamic_storage,
@@ -109,6 +112,10 @@ type StrPath = str
 
 
 def save_simulation_image(image, imagefile):
+    publish_image(imagefile, partial(save, image))
+
+
+def publish_image(imagefile, writer):
     """Publish a complete pickle without truncating the previous checkpoint."""
     target = Path(imagefile)
     if target.is_symlink():
@@ -125,7 +132,7 @@ def save_simulation_image(image, imagefile):
             except FileExistsError:
                 continue
             temporary = candidate
-        save(image, temporary)
+        writer(temporary)
         if mode is not None:
             temporary.chmod(mode)
         os.replace(temporary, target)
@@ -571,8 +578,9 @@ class Simulation(NexusCore):
             #end if
         #end if
 
-        self.input_image = self.input_imagefile
-        self.analyzer_image = self.analyzer_imagefile
+        self.input_image            = self.input_imagefile
+        self._input_image_available = True
+        self.analyzer_image         = self.analyzer_imagefile
         self.image_dir = self.image_directory
         self.image_dir = self.image_dir+'_'+self.identifier
         self.imlocdir = os.path.join(self.locdir,self.image_dir)
@@ -591,24 +599,22 @@ class Simulation(NexusCore):
         self.init_job_extra()
         self.job.initialize(self)
         self.post_init()
-        self.logger = logging.getLogger(f"{self.identifier}{self.simid}")
-        if not nexus_config.disable_logging:
-            self.file_handler = None
-            self.logfile = None
-            self.logger_initialized = False
-            self.logger.setLevel(
-                logging.DEBUG if nexus_config.debug else logging.INFO
-            )
-            # Memory handler will buffer all records until the simulation directories have been created
-            # This means we can store logs and then flush them once we have a spot to flush to
-            memory_handler = MemoryHandler(capacity=1e12)
-            memory_handler.setLevel(
-                logging.DEBUG if nexus_config.debug else logging.INFO
-            )
-            memory_handler.shouldFlush = lambda _: False # Override to always be false
-            self.logger.addHandler(memory_handler)
+        self.logger             = logging.getLogger(f"{self.identifier}{self.simid}")
+        self.logfile            = None
+        self.file_handler       = None
+        self.logger_initialized = False
+        # A new project can reuse a logger name. Discard only Nexus handlers
+        # left by the previous simulation, including its buffered messages.
+        for handler in self.logger.handlers[:]:
+            if isinstance(handler, SimulationLogBuffer):
+                self.logger.removeHandler(handler)
+        if nexus_config.disable_logging:
+            if not any(isinstance(h, logging.NullHandler) for h in self.logger.handlers):
+                self.logger.addHandler(logging.NullHandler())
         else:
-            self.logger.addHandler(logging.NullHandler())
+            self.logger.setLevel(logging.DEBUG if nexus_config.debug else logging.INFO)
+            # Buffer events until the simulation directory exists.
+            self.logger.addHandler(SimulationLogBuffer(capacity=100))
 
         Simulation.all_sims.append(self)
 
@@ -1254,7 +1260,9 @@ class Simulation(NexusCore):
 
 
     def save_analyzer_image(self,analyzer):
-        analyzer.save(os.path.join(self.imresdir,self.analyzer_image))
+        # A later update can be interrupted while other simulations still
+        # need the last complete analysis.
+        publish_image(Path(self.imresdir)/self.analyzer_image, analyzer.save)
     #end def save_analyzer_image
 
 
@@ -1275,18 +1283,15 @@ class Simulation(NexusCore):
         if len(filepaths)>0:
             prefix = self.identifier+'_attempt'
             n=0
-            for dir in os.listdir(self.locdir):
-                if dir.startswith(prefix):
-                    n=max(n,int(dir.replace(prefix,'')))
-                #end if
-            #end for
-            n+=1
-            attempt_dir = os.path.join(self.locdir,prefix+str(n))
+            # User backups such as scf_attempt1.bak are not numbered attempts.
+            for name in os.listdir(self.locdir):
+                suffix = name.removeprefix(prefix)
+                if name.startswith(prefix) and suffix.isdecimal():
+                    n = max(n, int(suffix))
+            attempt_dir = os.path.join(self.locdir,prefix+str(n+1))
             os.makedirs(attempt_dir)
             for filepath in filepaths:
-                os.system(f'mv {filepath} {attempt_dir}')
-            #end for
-        #end if
+                shutil.move(filepath,attempt_dir)
     #end def save_attempt
 
 
@@ -1311,7 +1316,16 @@ class Simulation(NexusCore):
         self.setup = True
         if save_image:
             self.save_image()
-            self.input.save(os.path.join(self.imlocdir,self.input_image))
+            # input.p is a convenience snapshot. The application reads the
+            # input written above and resumption relies on sim.p.
+            try:
+                publish_image(Path(self.imlocdir)/self.input_image, self.input.save)
+                self._input_image_available = True
+            except (OSError, pickle.PickleError, TypeError, AttributeError,
+                    ValueError, RuntimeError) as error:
+                self._input_image_available = False
+                write_report(f"Could not save {self.identifier} input snapshot: "
+                             f"{error}\n", sys.stderr)
         #end if
         #try to also write structure information
         if self.system is not None:
@@ -1464,14 +1478,7 @@ class Simulation(NexusCore):
         #end for
         self.sent_files = True
         self.save_image()
-        send_imfiles=[self.sim_image,self.input_image]
-        remote = self.imremdir
-        for imfile in send_imfiles:
-            local = os.path.join(self.imlocdir,imfile)
-            if os.path.exists(local):
-                self.copy_file(local,remote)
-            #end if
-        #end for
+        self.copy_images(self.imlocdir,self.imremdir)
     #end def send_files
 
 
@@ -1584,6 +1591,22 @@ class Simulation(NexusCore):
     #end def check_status
 
 
+    def copy_images(self, source, destination):
+        image = os.path.join(source,self.sim_image)
+        if os.path.exists(image):
+            self.copy_file(image,destination)
+        if self._input_image_available:
+            snapshot = os.path.join(source,self.input_image)
+            try:
+                if os.path.exists(snapshot):
+                    self.copy_file(snapshot,destination)
+            except OSError as error:
+                # A failed copy must not promote an older snapshot at the next stage.
+                self._input_image_available = False
+                write_report(f"Could not copy {snapshot}: {error}\n", sys.stderr)
+    #end def copy_images
+
+
     def get_output(self):
         if nexus_config.generate_only:
             return
@@ -1593,13 +1616,7 @@ class Simulation(NexusCore):
         if not os.path.exists(self.imresdir):
             os.makedirs(self.imresdir)
         #end if
-        images = [self.sim_image,self.input_image]
-        for image in images:
-            remote_image = os.path.join(self.imremdir,image)
-            if os.path.exists(remote_image):
-                self.copy_file(remote_image,self.imresdir)
-            #end if
-        #end for
+        self.copy_images(self.imremdir,self.imresdir)
         results_image = os.path.join(self.imresdir,self.sim_image)
         if nexus_config.dynamic and os.path.exists(results_image):
             self.load_image(results_image)
@@ -1658,7 +1675,7 @@ class Simulation(NexusCore):
                 analyzer = self.analyzer_type(self)
                 analyzer.analyze()
                 self.post_analyze(analyzer)
-                analyzer.save(os.path.join(self.imresdir,self.analyzer_image))
+                self.save_analyzer_image(analyzer)
                 del analyzer
             #end if
             self.analyzed = True
@@ -1777,9 +1794,19 @@ class Simulation(NexusCore):
                 self.get_output()
 
             if not self.analyzed and SimStage.analyze in stages:
-                self.analyze()
+                if self.bundled:
+                    # A member's analysis can fail after a successful shared
+                    # submission. Let the remaining members process their results.
+                    with sim_err_handler(self), sim_log_handler(self):
+                        self.analyze()
+                else:
+                    self.analyze()
 
         if progress and not (self.block_subcascade or self.failed):
+            # A restored bundle may already be marked analyzed when a member
+            # needs reanalysis. Its own consumers require every member to succeed.
+            if self.is_bundle and any(sim.failed for sim in self.sims):
+                return
             for sim in self.dependents.values():
                 if not sim.bundled:
                     # A consumer error must not mark its producer as failed.
@@ -2818,7 +2845,7 @@ class sim_err_handler:
     """Context manager for simulation-specific error handling/reporting."""
     def __init__(self, sim: Simulation):
         self.sim = sim
-        self.logfile = Path(sim.remdir).resolve() / sim.nexus_logfile
+        self.logfile = Path(sim.remdir).absolute() / sim.nexus_logfile
 
     def __enter__(self):
         pass
@@ -2837,113 +2864,95 @@ class sim_err_handler:
             self.sim.failed = True
             self.sim.finished = True
 
-            exc_msg = traceback.format_exception(exc_type, exc_value, exc_tb)
-            try:
-                with open(self.logfile, "a") as errf:
-                    errf.write("".join(exc_msg))
-                    errf.flush()
-            except OSError as log_error:
-                # Logging may fail before directories exist or on a full or
-                # unwritable filesystem. Preserve the simulation exception.
-                print("".join(exc_msg),end="",file=sys.stderr)
-                print(f"Unable to write simulation log '{self.logfile}': "
-                      f"{log_error}",file=sys.stderr)
-                loc = "The original traceback was written to stderr."
+            traceback_text = "".join(traceback.format_exception(exc_value))
+            loc = "The original traceback was written to stderr."
+            if nexus_config.disable_logging:
+                write_report(traceback_text, sys.stderr)
             else:
-                loc = (f"See the simulation log file at "
-                       f"'{self.sim.locdir}/{self.sim.nexus_logfile}'")
+                try:
+                    with open(self.logfile, "a") as errf:
+                        errf.write(traceback_text)
+                        errf.flush()
+                except (OSError, ValueError) as log_error:
+                    # A missing directory or full disk must not hide the cause.
+                    write_report(traceback_text, sys.stderr)
+                    write_report(f"Unable to write simulation log '{self.logfile}': "
+                                 f"{log_error}\n", sys.stderr)
+                else:
+                    loc = f"See the simulation log file at '{self.logfile}'"
 
             err = f"Error occurred in simulation '{self.sim.identifier}'."
             lenloc = len(loc) + 4 # Padding around error message
-            print(
+            write_report(
                 f"\n{'':!^{lenloc}}\n"
                 f"{err:^{lenloc}}\n"
                 f"{loc:^{lenloc}}\n"
-                f"{'':!^{lenloc}}\n"
+                f"{'':!^{lenloc}}\n\n", sys.stdout
                 )
 
         return True
 #end class sim_err_handler
 
 
-class sim_log_handler:
-    """Context manager for simulation-specific logging."""
+class SimulationLogBuffer(MemoryHandler):
+    """Distinguish buffered simulation events from a user's logging handlers."""
+#end class SimulationLogBuffer
 
-    stream_handler: ClassVar = logging.StreamHandler(sys.stdout)
+
+class ConsoleLog(logging.Handler):
+    def emit(self, record):
+        write_report(self.format(record)+'\n', sys.stdout)
+#end class ConsoleLog
+
+
+class sim_log_handler:
+    """Route simulation events only while processing this simulation."""
+
     log_fmt: ClassVar = (
         "{asctime}  {filename:>16}:{lineno:<5} - {levelname:<8} {name}: {message}"
     )
-    stream_handler.setFormatter(
-        logging.Formatter("    " + log_fmt, style="{")
-    )
+    stream_handler: ClassVar = ConsoleLog()
+    stream_handler.setFormatter(logging.Formatter("    " + log_fmt, style="{"))
 
     def __init__(self, sim: Simulation):
-        if nexus_config.disable_logging:
-            return
-
-        self.sim = sim
-
-        if sim.created_directories and not self.sim.logger_initialized:
-            self.sim.logfile = Path(sim.remdir).resolve() / sim.nexus_logfile
-            if not self.sim.logfile.exists():
-                self.sim.logfile.touch()
-
-            self.sim.file_handler = logging.FileHandler(filename=self.sim.logfile)
-            self.sim.file_handler.setFormatter(
-                logging.Formatter(sim_log_handler.log_fmt, style="{")
-            )
-
-            self.sim.logger_initialized = True
-        else:
-            self.sim.logger_initialized = False
+        self.sim            = sim
+        self.memory_handler = None
 
     def __enter__(self):
-        if nexus_config.disable_logging or not self.sim.logger_initialized:
+        sim = self.sim
+        if nexus_config.disable_logging or not sim.created_directories:
             return
+        self.memory_handler = next((h for h in sim.logger.handlers
+                                    if isinstance(h, SimulationLogBuffer)), None)
+        if self.memory_handler is None:
+            return
+        if not sim.logger_initialized:
+            # Opening the log eagerly can turn a read-only log into a failed
+            # calculation before the manager even checks for completed work.
+            sim.logfile = Path(sim.remdir).absolute() / sim.nexus_logfile
+            sim.file_handler = NexusLog(filename=sim.logfile, delay=True)
+            sim.file_handler.setFormatter(logging.Formatter(self.log_fmt, style="{"))
+            sim.logger_initialized = True
 
-        self.original_log_level = self.sim.logger.getEffectiveLevel()
-
-        self.memory_handler = self.sim.logger.handlers[0]
-        if not isinstance(self.memory_handler, MemoryHandler):
-            msg = (
-                "Expected only a MemoryHandler in the logger!\n"
-                "This is a developer error, please report it!"
-            )
-            raise NexusError(msg)
-        else:
-            self.sim.logger.removeHandler(self.memory_handler)
-
-        if nexus_config.debug:
-            self.sim.logger.setLevel(logging.DEBUG)
-            sim_log_handler.stream_handler.setLevel(logging.DEBUG)
-            self.sim.file_handler.setLevel(logging.DEBUG)
-        # Disabled since currently Nexus does not have a proper verbose setting
-        # elif nexus_config.verbose:
-        #     self.sim.logger.setLevel(logging.INFO)
-        #     sim_log_handler.stream_handler.setLevel(logging.INFO)
-        #     self.sim.file_handler.setLevel(logging.INFO)
-        else:
-            self.sim.logger.setLevel(logging.INFO)
-            sim_log_handler.stream_handler.setLevel(logging.WARNING)
-            self.sim.file_handler.setLevel(logging.INFO)
-
-        self.sim.logger.addHandler(sim_log_handler.stream_handler)
-        self.sim.logger.addHandler(self.sim.file_handler)
-        self.sim.logger.addHandler(nexus_config.main_log_handler)
-
-        # Handle anything that predates the existence of the logger
-        if len(self.memory_handler.buffer) > 0:
-            for record in self.memory_handler.buffer:
-                self.sim.logger.handle(record)
-            self.memory_handler.buffer.clear()
+        self.stream_handler.setLevel(logging.DEBUG if nexus_config.debug
+                                     else logging.WARNING)
+        sim.logger.removeHandler(self.memory_handler)
+        sim.logger.addHandler(self.stream_handler)
+        sim.logger.addHandler(sim.file_handler)
+        sim.logger.addHandler(nexus_config.main_log_handler)
+        for record in self.memory_handler.buffer:
+            sim.logger.handle(record)
+        self.memory_handler.buffer.clear()
 
     def __exit__(self, *exc_details):
-        if nexus_config.disable_logging or not self.sim.logger_initialized:
+        if self.memory_handler is None:
             return
-
-        for handler in self.sim.logger.handlers[:]:
-            self.sim.logger.removeHandler(handler)
-
-        self.sim.logger.setLevel(self.original_log_level)
-        self.sim.logger.addHandler(self.memory_handler)
+        sim = self.sim
+        sim.logger.removeHandler(self.stream_handler)
+        sim.logger.removeHandler(sim.file_handler)
+        sim.logger.removeHandler(nexus_config.main_log_handler)
+        sim.logger.addHandler(self.memory_handler)
+        # Large DAGs must leave descriptors available for application output.
+        # Append-mode handlers reopen on the next event, not on every poll.
+        sim.file_handler.close()
 #end class sim_log_handler

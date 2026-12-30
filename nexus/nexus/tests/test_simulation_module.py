@@ -1736,6 +1736,8 @@ def test_save_attempt(tmp_path):
     #end for
 
     attempt_dir = Path(sim.locdir).resolve() / f'{sim.identifier}_attempt1'
+    # User backups must not break automatic application restarts.
+    attempt_dir.with_suffix('.bak').mkdir()
     assert(not attempt_dir.exists())
     sim.save_attempt()
     assert(attempt_dir.exists())

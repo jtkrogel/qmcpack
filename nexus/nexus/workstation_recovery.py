@@ -12,13 +12,48 @@ import subprocess
 import time
 import uuid
 
+from .nexus_base import retry_observation
+
 EXECUTION_ENV = 'NEXUS_WORKSTATION_EXECUTION'
 
 
 def host_identity():
-    boot = Path('/proc/sys/kernel/random/boot_id')
-    return {'host': socket.gethostname(),
-            'boot': boot.read_text().strip() if boot.is_file() else None}
+    # Restricted /proc mounts can expose the file but deny reads. A missing
+    # boot ID is not evidence of a reboot or permission to repeat a live job.
+    try:
+        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    except (OSError, UnicodeError):
+        boot = None
+    return {'host': socket.gethostname(), 'boot': boot}
+
+
+def process_listing(pid=None):
+    if pid is None:
+        command = ['ps', '-axo', 'pid=']
+    else:
+        command = ['ps', '-p', str(pid), '-o', 'stat=', '-o', 'lstart=',
+                   '-o', 'uid=', '-o', 'command=']
+    result = subprocess.run(
+        command,
+        capture_output = True,
+        text           = True,
+        env            = dict(os.environ, LC_ALL='C')
+        )
+    # Only a clean no-match for a specific PID establishes departure.
+    # Accepting empty output on error could launch a duplicate calculation.
+    empty = len(result.stdout.strip())==0
+    if (pid is not None and result.returncode==1 and empty
+            and len(result.stderr.strip())==0):
+        return None
+    if result.returncode!=0 or empty or len(result.stderr.strip())>0:
+        raise RuntimeError(f'Cannot inspect processes (ps {result.returncode}): '
+                           + result.stderr)
+    if pid is None:
+        return [int(value) for value in result.stdout.split()]
+    fields = result.stdout.split(None, 7)
+    if len(fields)!=8:
+        raise RuntimeError('Incomplete process identity from ps')
+    return fields
 
 
 def observe_process(pid):
@@ -64,20 +99,8 @@ def observe_process(pid):
         except (FileNotFoundError, ProcessLookupError):
             return None
     # Portable POSIX fallback; lstart, unlike elapsed time, survives reattachment.
-    result = subprocess.run(['ps', '-p', str(pid), '-o', 'stat=', '-o', 'lstart=',
-                             '-o', 'uid=', '-o', 'command='],
-                            capture_output = True,
-                            text           = True,
-                            env            = dict(os.environ, LC_ALL='C')
-                            )
-    if result.returncode == 1 or len(result.stdout.strip())==0:
-        return None
-    if result.returncode!=0:
-        raise RuntimeError('Cannot inspect saved Workstation process: '+result.stderr)
-    fields = result.stdout.split(None, 7)
-    if len(fields) != 8:
-        raise RuntimeError('Incomplete process identity from ps')
-    if fields[0].startswith(('Z', 'X')):
+    fields = retry_observation(process_listing, pid)
+    if fields is None or fields[0].startswith(('Z', 'X')):
         return None
     environment = subprocess.run(['ps', 'eww', '-p', str(pid), '-o', 'command='],
                                  capture_output = True,
@@ -100,8 +123,13 @@ def observe_process(pid):
 # A hostname can change during a run. A reused PID, even on the same
 # host, must not be mistaken for the surviving process.
 def same_execution(saved, observed):
-    return (observed is not None and all(saved.get(key) == observed.get(key)
-            for key in ('boot', 'pid', 'start', 'uid')))
+    if observed is None:
+        return False
+    for key in ('boot', 'execution_id'):
+        if (saved.get(key) is not None and observed.get(key) is not None
+                and saved[key]!=observed[key]):
+            return False
+    return all(saved.get(key)==observed[key] for key in ('pid', 'start', 'uid'))
 
 
 def matches_job(job, observed):
@@ -136,12 +164,7 @@ def discover_execution(job, saved):
     if Path('/proc/self/stat').is_file():
         pids = [int(path.name) for path in Path('/proc').iterdir() if path.name.isdigit()]
     else:
-        result = subprocess.run(['ps', '-axo', 'pid='],
-                                capture_output = True,
-                                text           = True,
-                                check          = True
-                                )
-        pids = [int(value) for value in result.stdout.split()]
+        pids = retry_observation(process_listing)
     matches = {}
     for pid in pids:
         if Path('/proc/self/stat').is_file():
@@ -231,8 +254,9 @@ def restore(sim, *, observe_only=False):
     """Adopt a verified execution or completed outputs; otherwise retain rerun."""
     machine, job = sim.job.get_machine(), sim.job
     saved = {} if sim.process_identity is None else sim.process_identity
-    different_boot = (saved.get('boot') is not None
-                      and saved['boot'] != host_identity()['boot'])
+    boot = host_identity()['boot']
+    different_boot = (saved.get('boot') is not None and boot is not None
+                      and saved['boot'] != boot)
     current = None if different_boot else observe_process(sim.process_id)
     if saved.get('start') is not None:
         observed = current if same_execution(saved, current) else None

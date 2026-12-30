@@ -170,14 +170,36 @@ def test_posix_fallback(monkeypatch):
 #end def test_posix_fallback
 
 
+def test_failed_process_query(monkeypatch):
+    """A failed query cannot establish that a surviving process exited."""
+    monkeypatch.setattr(Path, 'is_file', lambda path: False)
+    monkeypatch.setattr('time.sleep', lambda seconds: None)
+    reply = SimpleNamespace(returncode=2, stdout='', stderr='ps failed')
+    monkeypatch.setattr(subprocess, 'run', lambda *args, **kwargs: reply)
+    with pytest.raises(RuntimeError, match='ps failed'):
+        recovery.observe_process(101)
+    reply.returncode = 1
+    reply.stderr = ''
+    assert recovery.observe_process(101) is None
+#end def test_failed_process_query
+
+
 def test_unreadable_environment(workflow_context, monkeypatch):
     sim = make_sim(workflow_context, 'A', 1); sim.create_directories()
+    original = Path.read_text
+    def read(path, *args, **kwargs):
+        if path.name == 'boot_id':
+            raise PermissionError('restricted boot ID')
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'read_text', read)
     recovery.checkpoint(sim, 'attempting', directory=str(workflow_context.root))
     token = sim.process_identity['execution_id']
     monkeypatch.setattr(recovery, 'observe_process', lambda pid: identity(execution_id=None))
     recovery.checkpoint(sim, 'accepted', 101, directory=str(workflow_context.root))
     assert sim.process_identity['execution_id'] == token, \
         'Keep the execution tag for later identification when process data is restricted'
+    assert recovery.same_execution(sim.process_identity, identity(boot='visible')), \
+        'Changing access to boot metadata must not restart a surviving job'
 #end def test_unreadable_environment
 
 

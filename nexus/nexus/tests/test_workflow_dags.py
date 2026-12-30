@@ -568,3 +568,31 @@ def test_log_failure(workflow_context, monkeypatch, capsys, failure):
     assert 'Unable to write simulation log' in captured.err
     assert simulation.failed and simulation.finished
 #end def test_log_failure
+
+
+def test_optional_files(workflow_context, capsys):
+    """Unwritable logs and snapshots must leave the dependency chain runnable."""
+    root = workflow_context.root/'runs'
+    (root/'A/A.nexus.log').mkdir(parents=True)
+    (root/'B/sim_B/input.p').mkdir(parents=True)
+    exercise_graph(workflow_context, SHAPES['chain'])
+    errors = capsys.readouterr().err
+    assert 'A.nexus.log' in errors and 'input.p' in errors
+    assert (root/'C/C.nexus.log').stat().st_size > 0, \
+        'Losing one log must not disable reporting for other simulations'
+#end def test_optional_files
+
+
+def test_lost_console(workflow_context, monkeypatch):
+    """Disconnecting a progress display must not stop the workflow monitor."""
+    import sys
+    from unittest.mock import Mock
+
+    from ..nexus_base import nexus_config
+    nexus_config.quiet = False
+    stream = Mock()
+    stream.flush.side_effect = BrokenPipeError('reader exited')
+    monkeypatch.setattr(sys, 'stdout', stream)
+    exercise_graph(workflow_context, {'A': [], 'B': ['A']})
+    assert stream.flush.call_count == 1, 'Stop writing to the disconnected display'
+#end def test_lost_console

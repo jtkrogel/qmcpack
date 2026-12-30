@@ -26,8 +26,11 @@ from typing import ClassVar, Literal, TextIO
 
 from . import memory, submission_recovery
 from .developer import NexusError, obj
-from .machines import Job, Machine
-from .nexus_base import NexusCore, ShowStatusMode, dynamic_storage, nexus_config
+from .machines import Job, Machine, Supercomputer
+from .nexus_base import (
+    NexusCore, ShowStatusMode, dynamic_storage, is_terminal, nexus_config,
+    retry_observation,
+)
 from .simulation import Simulation, sim_err_handler, sim_log_handler
 
 
@@ -39,7 +42,7 @@ def color_status_result(result: Literal['SUCCESS','FAILURE'] | str,logfile: Text
     if 'NO_COLOR' in os.environ:
         return result
     #end if
-    if not hasattr(logfile,'isatty') or not logfile.isatty():
+    if not is_terminal(logfile):
         return result
     #end if
     if result=='SUCCESS':
@@ -69,6 +72,7 @@ class ProjectManager(NexusCore):
         self.simulations = obj()
         self.cascades = obj()
         self.progressing_cascades = obj()
+        self.report_memory = True
     #end def __init__
 
 
@@ -118,14 +122,15 @@ class ProjectManager(NexusCore):
             if nexus_config.monitor:
                 ipoll = 0
                 while len(self.progressing_cascades)>0:
-                    self.nxs_print(
-                        self.progress_line(start_time),
-                        n=1,
-                        progress=True,
-                        )
+                    if not nexus_config.quiet:
+                        self.nxs_print(
+                            self.progress_line(start_time),
+                            n        = 1,
+                            progress = True,
+                            )
                     NexusCore.wrote_something = False
                     ipoll+=1
-                    self.machine.query_queue()
+                    self.query_queue()
                     self.reconcile_submissions()
                     self.progress_cascades()
                     self.machine.submit_jobs()
@@ -139,7 +144,7 @@ class ProjectManager(NexusCore):
                     #end if
                 #end while
             elif len(self.progressing_cascades)>0:
-                self.machine.query_queue()
+                self.query_queue()
                 self.reconcile_submissions()
                 self.progress_cascades()
                 self.machine.submit_jobs()
@@ -406,9 +411,11 @@ class ProjectManager(NexusCore):
             pid = sim.process_id
         #end if
         result = ''
-        if sim.finished:
-            result = 'FAILURE' if sim.failed else 'SUCCESS'
-        #end if
+        # Analysis can still reveal a scientific failure after the job finishes.
+        if sim.failed:
+            result = 'FAILURE'
+        elif sim.completed():
+            result = 'SUCCESS'
         result = color_status_result(result,sys.stdout)
         sline = f'{status}  {result:<7}  {pid:<8}  {sim.identifier:<6}  {sim.locdir}'
         self.nxs_print(sline,extra,n=2)
@@ -416,17 +423,31 @@ class ProjectManager(NexusCore):
 
 
     def progress_line(self, start_time: dt.datetime) -> str:
-        self_mem, child_mem = memory.resident(children=True)
         now = dt.datetime.now().astimezone()
         elapsed_time = (now - start_time).total_seconds()
-        msg = (
-            f"{now.strftime('%b %d %H:%M')} - "
-            f"Elapsed time {elapsed_time:.1f} s - "
-            f"Memory {self_mem / 1024.0**2:3.2f} MB (Nexus) - "
-            f"{child_mem / 1024.0**2:3.2f} MB (Subprocesses)"
-        )
+        msg = f"{now.strftime('%b %d %H:%M')} - Elapsed time {elapsed_time:.1f} s"
+        if self.report_memory:
+            try:
+                self_mem, child_mem = memory.resident(children=True)
+            except (OSError, ValueError, RecursionError):
+                # Progress reporting must not interrupt job monitoring.
+                self.report_memory = False
+                msg += " - Memory unavailable"
+            else:
+                msg += (f" - Memory {self_mem / 1024.0**2:3.2f} MB (Nexus) - "
+                        f"{child_mem / 1024.0**2:3.2f} MB (Subprocesses)")
         return msg
     #end def progress_line
+
+
+    def query_queue(self):
+        # A scheduler outage is not an empty queue. Keep submissions paused
+        # until a complete response arrives. Local waitpid cannot be replayed.
+        if isinstance(self.machine, Supercomputer):
+            retry_observation(self.machine.query_queue)
+        else:
+            self.machine.query_queue()
+    #end def query_queue
 
 
     def reconcile_submissions(self):
@@ -441,7 +462,7 @@ class ProjectManager(NexusCore):
                 delay = max(max(0.0,sim._submission_retry_at-now)
                             for sim in pending)
                 time.sleep(delay)
-                self.machine.query_queue()
+                self.query_queue()
                 submission_recovery.reconcile_submissions(self)
     #end def reconcile_submissions
 
@@ -503,6 +524,10 @@ class ProjectManager(NexusCore):
                 continue
             inactive.add(sim.simid)
             failed.extend(sim.dependents.values())
+            if sim.bundled:
+                # A dependency on the entire bundle needs all members. Keep
+                # the owner active to finish the healthy members' branches.
+                failed.extend(sim.bundler.dependents.values())
         return inactive
     #end def failed_dependency_closure
 
