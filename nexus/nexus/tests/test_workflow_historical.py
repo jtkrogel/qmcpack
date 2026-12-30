@@ -109,6 +109,12 @@ def test_cached_system(tmp_path):
             )
         sim.create_directories()
         sim.write_inputs()
+        # A setup-only image copied from another host names its old library.
+        current_files = sim.files
+        sim.files = {str(tmp_path/'old-library/C.BFD.upf')}
+        sim.save_image()
+        sim.files = current_files
+        sim.reconstruct_cascade()
         sim.send_files()
         staged = Path(sim.remdir)/'C.BFD.upf'
         assert staged.read_text() == 'library copy'

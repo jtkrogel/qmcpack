@@ -1205,6 +1205,15 @@ class Simulation(NexusCore):
                 if not sim_img.setup:
                     # A full reset may also select new pseudopotentials.
                     preserved.update(('infile', 'outfile', 'errfile', 'files'))
+                elif not sim_img.sent_files:
+                    # A copied input still names the same pseudos, but the
+                    # original machine's library may be inaccessible here.
+                    pseudos = {os.path.basename(f): f for f in self.files
+                               if self._is_pseudopotential(f)}
+                    sim_img.files = {
+                        pseudos.get(os.path.basename(f), f) if os.path.isabs(f) else f
+                        for f in sim_img.files
+                        }
         for key in Simulation.save_fields:
             if key in preserved and key in self:
                 continue
