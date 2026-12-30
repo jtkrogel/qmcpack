@@ -8,6 +8,7 @@
 #include "EstimatorKSpaceGrid.h"
 #include "Message/UniformCommunicateError.h"
 #include <limits>
+#include <set>
 
 namespace qmcplusplus
 {
