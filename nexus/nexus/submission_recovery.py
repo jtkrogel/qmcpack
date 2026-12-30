@@ -78,10 +78,8 @@ def normalize_queue_response(backend, output, error, returncode):
 
 
 def checkpoints_enabled(sim):
-    from .nexus_base import SimStage, nexus_config
-    return (sim.job.batch_mode and not sim.job.local and not sim.bundled
-            and not nexus_config.dynamic and not nexus_config.generate_only
-            and SimStage.submit in nexus_config.stages)
+    from .nexus_base import nexus_config
+    return sim.job.batch_submission and not sim.bundled and nexus_config.submit_enabled
 
 
 def checkpoint_submission(sim, state, system_id=None, *, directory):
@@ -110,9 +108,9 @@ class LookupStatus(Enum):
 class QueueJob:
     system_id: int
     native_id: str
-    name: str
+    name     : str
     directory: str
-    user: str
+    user     : str
 
     def __post_init__(self):
         if (not isinstance(self.system_id, int) or isinstance(self.system_id, bool)
@@ -124,17 +122,17 @@ class QueueJob:
 
 @dataclass(frozen=True)
 class LookupResult:
-    status: LookupStatus
-    jobs: tuple[QueueJob, ...] = ()
-    message: str               = ''
+    status : LookupStatus
+    jobs   : tuple[QueueJob, ...] = ()
+    message: str                  = ''
 
 
 @dataclass(frozen=True)
 class Receipt:
     system_id: int
     native_id: str
-    started: float
-    path: Path
+    started  : float
+    path     : Path
 
 
 @dataclass(frozen=True)
@@ -388,7 +386,7 @@ def lookup_submissions(machine, execute):
 
 
 def prepare_recorder(sim):
-    if (not sim.job.batch_mode or sim.job.local or sim.bundled):
+    if not sim.job.batch_submission or sim.bundled:
         return
     machine = sim.job.get_machine()
     variables = {'squeue': 'SLURM_JOB_ID', 'sacct': 'SLURM_JOB_ID',
@@ -504,16 +502,15 @@ def submission_owners(manager):
         pending.extend(sim.dependents.values())
         if sim.is_bundle:
             pending.extend(sim.sims)
-        if not sim.bundled and sim.job.batch_mode and not sim.job.local and not sim.block:
+        if not sim.bundled and sim.job.batch_submission and not sim.block:
             owners.append(sim)
     return owners
 
 
 def reconcile_submissions(manager):
     """Reconcile restored owners before progression can submit or rewrite files."""
-    from .nexus_base import SimStage, nexus_config
-    if (nexus_config.dynamic or nexus_config.generate_only
-            or SimStage.submit not in nexus_config.stages):
+    from .nexus_base import nexus_config
+    if not nexus_config.submit_enabled:
         return
 
     def _receipt_directory_stamp(sim):

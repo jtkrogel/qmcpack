@@ -1258,7 +1258,7 @@ class Simulation(NexusCore):
     def write_job(self, *, force=False):
         """Prepare only Nexus-generated job files; retain manual overrides."""
         machine = self.job.get_machine()
-        if nexus_config.dynamic or not self.job.batch_mode or self.job.local:
+        if nexus_config.dynamic or not self.job.batch_submission:
             if force:
                 self.job.write(file=True)
             return False
@@ -1272,8 +1272,7 @@ class Simulation(NexusCore):
             # checksum we cannot safely regenerate it, even for an older image.
             if digest != self.submission_script_hash:
                 return False
-        if not nexus_config.dynamic:
-            submission_recovery.prepare_recorder(self)
+        submission_recovery.prepare_recorder(self)
         rendering = copy(self.job)
         # Header writers may supply defaults on the Job being rendered.
         rendering.env = None if self.job.env is None else self.job.env.copy()
@@ -1695,10 +1694,7 @@ class Simulation(NexusCore):
         imagefile = os.path.join(self.imlocdir,self.sim_image)
         if os.path.exists(imagefile) and not self.loaded:
             loaded_image = self.load_image(preserve_paths=True)
-            batch_recovery = (loaded_image and self.job.batch_mode and not self.job.local
-                              and not nexus_config.dynamic and not nexus_config.generate_only
-                              and SimStage.submit in nexus_config.stages)
-            if batch_recovery:
+            if loaded_image and self.job.batch_submission and nexus_config.submit_enabled:
                 if not self.bundled:
                     submission_recovery.bind_checkpoint(self)
                 # A member's external execution is owned by its bundle. Only

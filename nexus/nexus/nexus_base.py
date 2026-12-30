@@ -287,6 +287,11 @@ class NexusConfig:
         return self.stages & SimStage.setup if self.generate_only else self.stages
 
     @property
+    def submit_enabled(self) -> bool:
+        """Whether the static workflow includes an active submission stage."""
+        return not self.dynamic and SimStage.submit in self.effective_stages
+
+    @property
     def preparation_only(self) -> bool:
         return not self.effective_stages & (SimStage.submit | SimStage.get_output | SimStage.analyze)
 

@@ -774,6 +774,12 @@ class Job(NexusCore):
     #end def max_time
 
 
+    @property
+    def batch_submission(self) -> bool:
+        """Whether this job runs through a batch scheduler."""
+        return self.batch_mode and not self.local
+
+
     def serial_only(self):
         return 'serial' in self.app_props and len(self.app_props)==1
     #end if
