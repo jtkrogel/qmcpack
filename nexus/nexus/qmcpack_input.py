@@ -913,6 +913,9 @@ class Names(QIobj):
 
 class QIxml(Names):
 
+    # Accept either XML form on read. The declarations still determine how fields are written.
+    params_or_attributes = False
+
     def init_from_args(self,args):
         print()
         print('In init from args (not implemented).')
@@ -1118,8 +1121,14 @@ class QIxml(Names):
     def init_from_xml(self,xml):
         al,el = self.condense_names(xml._attributes.keys(),xml._elements.keys())
         xa,sa = set(al.keys()) , set(self.attributes)
-        attr = xa & sa
-        junk = xa-attr
+        attr = {a:xml._attributes[al[a]] for a in xa & sa}
+        junk = xa-sa
+        if self.params_or_attributes:
+            for name in junk.intersection(self.parameters)-{'type','name'}:
+                self[name] = param.read_text(xml._attributes[al[name]])
+                junk.remove(name)
+            #end for
+        #end if
         junk_elem = []
         for e,ecap in el.items():
             value = xml._elements[ecap]
@@ -1146,6 +1155,14 @@ class QIxml(Names):
                 #end if
                 for p in value:
                     name = self.condense_name(p.name)
+                    if self.params_or_attributes and e=='parameter' and name not in ('type','name'):
+                        if name in attr or name in self:
+                            raise ValueError(f'Duplicate {self.tag} parameter {name!r}')
+                        if name in sa:
+                            attr[name] = p.text.strip()
+                            continue
+                        #end if
+                    #end if
                     if name in self.params:
                         self[name] = param(p)
                     else:
@@ -1163,16 +1180,10 @@ class QIxml(Names):
         if not QIobj.permissive_read:
             self.check_junk(junk)
         #end if
-        if self.attr_types is not None:
-            typed_attr = attr & set(self.attr_types.keys())
-            attr -= typed_attr
-            for a in typed_attr:
-                self[a] = self.attr_types[a](xml._attributes[al[a]])
-            #end for
-        #end if
-        for a in attr:
-            if a in self.write_types and self.write_types[a] in bool_write_types:
-                aval = xml._attributes[al[a]]
+        for a,aval in attr.items():
+            if self.attr_types is not None and a in self.attr_types:
+                self[a] = self.attr_types[a](aval)
+            elif a in self.write_types and self.write_types[a] in bool_write_types:
                 if aval in boolmap:
                     self[a] = boolmap[aval]
                 else:
@@ -1183,7 +1194,7 @@ class QIxml(Names):
                     raise ValueError(msg)
                 #end if
             else:
-                self[a] = attribute_to_value(xml._attributes[al[a]])
+                self[a] = attribute_to_value(aval)
             #end if
         #end for
         if self.text is not None:
@@ -1998,7 +2009,6 @@ class Param(Names):
     #end def __call__
 
     def read(self,xml):
-        val = None
         attr = set(xml._attributes.keys())
         other_attr = attr-{'name'}
         if 'name' in attr and len(other_attr)>0:
@@ -2008,8 +2018,13 @@ class Param(Names):
             #end for
             self.metadata[xml.name] = oa
         #end if
-        if 'text' in xml:
-            text = xml.text.strip()
+        return self.read_text(xml.text if 'text' in xml else None)
+    #end def read
+
+    def read_text(self,text):
+        val = None
+        if text is not None:
+            text = text.strip()
             # nothing in text
             if len(text)==0:
                 return text
@@ -2048,7 +2063,7 @@ class Param(Names):
         if val is None:
             val = ''
         return val
-    #end def read
+    #end def read_text
 
 
     def write(self,value,mode='attr',tag='parameter',name=None,pad='   ',write_type=None,*,normal_elem=False):
@@ -2763,12 +2778,8 @@ class skall(QIxml):
 
 class gofr(QIxml):
     tag = 'estimator'
-    write_types = obj(spin_resolved=yesno)
-    attributes = ('spin_resolved','type','name','num_bin','rmax','dr','sources','source')
+    attributes = ('type','name','num_bin','rmax','dr','sources','source')
     identifier = 'name'
-
-    def init_from_xml(self,xml):
-        QIxml.init_from_xml(self,_canonical_attribute_parameters(xml,{'spin_resolved'}))
 #end class gofr
 
 class paircorrelation(QIxml):
@@ -2805,39 +2816,11 @@ class momentum(QIxml): # legacy
     write_types = obj(hdf5=yesno)
 #end class momentum
 
-def _canonical_attribute_parameters(xml,names):
-    """Canonicalize estimator parameters whose native schema also accepts attributes."""
-    xml = deepcopy(xml)
-    names_object = Names()
-    for key in list(xml._elements.keys()):
-        if names_object.condense_name(key)!='parameter':
-            continue
-        nodes = xml._elements[key]
-        if not isinstance(nodes,(list,tuple)):
-            nodes = [nodes]
-        remaining = []
-        for node in nodes:
-            name = names_object.condense_name(node.name)
-            if name in names:
-                if name in xml._attributes:
-                    raise ValueError(f'Duplicate estimator parameter {name!r}')
-                xml._attributes[name] = node.text.strip()
-            else:
-                remaining.append(node)
-        if remaining:
-            xml._elements[key] = remaining
-        else:
-            del xml._elements[key]
-    return xml
-
-
 class momentumdistribution(QIxml): # batched
+    params_or_attributes = True
     tag = 'estimator'
     attributes = ('type','name','samples','kmax','kmax0','kmax1','kmax2')
     identifier = 'name'
-
-    def init_from_xml(self,xml):
-        QIxml.init_from_xml(self,_canonical_attribute_parameters(xml,set(self.attributes)-{'type','name'}))
 #end class momentumdistribution
 
 class dm1b(QIxml): # legacy
@@ -2858,6 +2841,7 @@ class density_matrix_basis(QIxml):
 
 
 class onebodydensitymatrices(QIxml): # batched
+    params_or_attributes = True
     tag = 'estimator'
     identifier = 'name'
     attributes = ('species_summed','kpoint_resolved','type','name','reuse') # reuse is consumed during SPO-object generation
@@ -2867,7 +2851,7 @@ class onebodydensitymatrices(QIxml): # batched
     write_types = obj(kpoint_resolved=yesno,check_normalization=yesno,species_summed=yesno,use_drift=yesno,acceptance_ratio=yesno,rstats=yesno,normalized=yesno,volume_normed=yesno)
 
     def init_from_xml(self,xml):
-        xml = deepcopy(_canonical_attribute_parameters(xml,{'species_summed','kpoint_resolved'}))
+        xml = deepcopy(xml)
         shared = None
         for key in list(xml._elements.keys()):
             if self.condense_name(key)=='basis':

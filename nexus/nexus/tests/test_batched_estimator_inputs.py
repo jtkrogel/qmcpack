@@ -79,6 +79,11 @@ def test_attribute_parameter_forms_are_canonical():
     root = ET.fromstring(est.write())
     assert root.get('samples')=='8'
     assert not root.findall('parameter')
+    est = parse(onebodydensitymatrices,"<estimator type='OneBodyDensityMatrices' basis='a b' samples='8'/>")
+    root = ET.fromstring(est.write())
+    assert root.find("parameter[@name='basis']").text.split()==['a','b']
+    assert root.find("parameter[@name='samples']").text.strip()=='8'
+    assert 'basis' not in root.attrib and 'samples' not in root.attrib
     est = parse(structurefactor,"<estimator type='StructureFactor' name='sf'>"
                 "<parameter name='kmax'>2.5</parameter></estimator>")
     root = ET.fromstring(est.write())
@@ -177,16 +182,11 @@ def test_named_bspline_builders_preserve_1rdm_trial_and_measurement_bases():
     ]
     assert wf.sposet_builders.bspline.href == 'trial.h5'
 
-@pytest.mark.parametrize('estimator', [spindensity, paircorrelation, energydensity,
+@pytest.mark.parametrize('estimator', [gofr, spindensity, paircorrelation, energydensity,
                                       momentumdistribution, structurefactor])
-def test_batched_estimators_reject_removed_spin_resolution(estimator):
+def test_estimators_reject_removed_spin_resolution(estimator):
     with pytest.raises(ValueError, match='spin_resolved'):
         estimator(name='physical_observable', spin_resolved=True)
-
-
-def test_legacy_gofr_preserves_spin_resolution():
-    estimator = parse(gofr, "<estimator type='gofr' spin_resolved='no'/>")
-    assert ET.fromstring(estimator.write()).get('spin_resolved') == 'no'
 
 
 @pytest.mark.parametrize('selection', ['yes', 'no'])
