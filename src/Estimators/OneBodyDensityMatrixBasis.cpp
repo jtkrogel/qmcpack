@@ -25,11 +25,13 @@ BasisConstruction::BasisConstruction(OrbitalProvenance native,
     logical_.functions[i].normalization = norms[i];
     rows_[i]                            = {{i, {1, 0}}};
   }
+
   const auto paired = reconstructPairs(norms, selected_axes);
   for (std::size_t i = 0; i < norms.size(); ++i)
     if (!paired[i])
       reconstructSingle(i, norms[i]);
 
+  // Select matrix axes after reconstruction. An auxiliary contributor can enter a row without becoming an axis.
   if (!selected_axes.empty())
   {
     std::set<std::size_t> distinct;
@@ -39,6 +41,7 @@ BasisConstruction::BasisConstruction(OrbitalProvenance native,
     logical_.functions.clear();
     rows_.clear();
     roles_.clear();
+
     for (std::size_t index : selected_axes)
     {
       if (!distinct.insert(index).second)
@@ -48,6 +51,7 @@ BasisConstruction::BasisConstruction(OrbitalProvenance native,
       roles_.push_back(all_roles.at(index));
     }
   }
+
   logical_.validate(selected_axes.empty() ? norms.size() : selected_axes.size());
 }
 
@@ -60,6 +64,7 @@ std::vector<bool> BasisConstruction::reconstructPairs(const std::vector<Normaliz
     const auto first = realSource(native_, native_.functions[i]);
     if (used[i] || !first)
       continue;
+
     for (std::size_t j = i + 1; j < norms.size(); ++j)
     {
       if (used[j])
@@ -69,6 +74,7 @@ std::vector<bool> BasisConstruction::reconstructPairs(const std::vector<Normaliz
           native_.functions[i].sposet != native_.functions[j].sposet ||
           native_.functions[i].storage_index != native_.functions[j].storage_index)
         continue;
+
       // Reader-produced Re/Im helpers have the same scale, with their source
       // coefficients differing by +/-i. Keep the actual construction phase.
       const Complex minus_i(0, -1);
@@ -76,11 +82,13 @@ std::vector<bool> BasisConstruction::reconstructPairs(const std::vector<Normaliz
       const bool imag_first  = close(second->coefficient, -minus_i * first->coefficient);
       if (!imag_second && !imag_first)
         continue;
+
       const Complex phase = 2.0 * first->coefficient;
       if (!close(std::norm(phase), 1.0))
         continue;
       if (!norms[i].squared_norm || !norms[j].squared_norm)
         throw std::runtime_error("1RDM basis: real-pair source norms are unavailable");
+
       const auto selected = [&](std::size_t index) {
         return selected_axes.empty() ||
             std::find(selected_axes.begin(), selected_axes.end(), index) != selected_axes.end();
@@ -96,6 +104,8 @@ std::vector<bool> BasisConstruction::reconstructPairs(const std::vector<Normaliz
       norm.squared_norm = *norms[i].squared_norm + *norms[j].squared_norm;
       norm.derivation   = "source complex function: sum of squared norms of the native real/imaginary contributors";
       norm.validate();
+
+      // Undo the reader phase for the source row and conjugate the same combination for its partner.
       const Complex imaginary(0, imag_second ? 1 : -1);
       rows_[i] = {{i, std::conj(phase)}, {j, imaginary * std::conj(phase)}};
       rows_[j] = {{i, phase}, {j, -imaginary * phase}};
@@ -114,6 +124,7 @@ std::vector<bool> BasisConstruction::reconstructPairs(const std::vector<Normaliz
 void BasisConstruction::reconstructSingle(std::size_t i, const Normalization& native_norm)
 {
   const auto& function = native_.functions[i];
+
   // A direct complex spline can also contain a reader construction phase.
   // Remove that implementation phase, retaining the referenced file band.
   if (function.complex_valued && !function.spinor && function.storage_index >= 0 && function.expansion.size() == 1 &&
@@ -122,6 +133,7 @@ void BasisConstruction::reconstructSingle(std::size_t i, const Normalization& na
     const auto& term = function.expansion.front();
     if (std::abs(term.coefficient) == 0)
       throw std::runtime_error("1RDM basis: zero complex spline construction coefficient");
+
     const Complex inverse = 1.0 / term.coefficient;
     rows_[i]              = {{i, inverse}};
     auto norm             = native_norm;
@@ -132,6 +144,7 @@ void BasisConstruction::reconstructSingle(std::size_t i, const Normalization& na
     reconstructed_ = reconstructed_ || !close(inverse, {1, 0});
     return;
   }
+
   const auto source = realSource(native_, function);
   if (!source)
     return;
@@ -142,6 +155,7 @@ void BasisConstruction::reconstructSingle(std::size_t i, const Normalization& na
       }))
     throw std::runtime_error("1RDM basis: selected complex ES-HDF band is missing its real/imaginary partner; "
                              "additional measurement-component support is required");
+
   // For a self-conjugate sector a single real component is sufficient only
   // if the source is real up to a global phase. Cauchy-Schwarz equality,
   // |integral(phi^2)|=integral(|phi|^2), determines that phase analytically.
@@ -151,10 +165,12 @@ void BasisConstruction::reconstructSingle(std::size_t i, const Normalization& na
   if (std::abs(std::abs(*record.square_per_volume) - magnitude) > 1e-10 * magnitude)
     throw std::runtime_error("1RDM basis: the selected self-conjugate complex band has independent real/imaginary "
                              "components but only one native contributor is available");
+
   const Complex conjugation = std::conj(*record.square_per_volume) / magnitude;
   const Complex denominator = source->coefficient + std::conj(source->coefficient) * conjugation;
   if (std::abs(denominator) < 1e-10)
     throw std::runtime_error("1RDM basis: the stored real contributor vanishes for the requested source orbital");
+
   const Complex inverse = 1.0 / denominator;
   rows_[i]              = {{i, inverse}};
   auto norm             = native_norm;
@@ -185,6 +201,8 @@ std::optional<orbital_provenance::Function> BasisConstruction::independentImagin
       (!force &&
        std::abs(std::abs(*record.square_per_volume) - *record.norm_per_volume) <= 1e-10 * *record.norm_per_volume))
     return {};
+
+  // To recover Im(phi), multiply the phi term by -i and the conjugate term by +i.
   auto imaginary                  = function;
   imaginary.local_index           = -1; // a recovered channel, not another selected SPO
   imaginary.measurement_auxiliary = true;
@@ -205,6 +223,7 @@ std::optional<orbital_provenance::Function> BasisConstruction::omittedImaginaryP
         return std::abs(2 * value - std::round(2 * value)) <= 1e-8;
       }))
     return {};
+
   auto imaginary = last;
   ++imaginary.local_index;
   imaginary.measurement_auxiliary = true;
@@ -219,6 +238,8 @@ std::vector<BasisConstruction::Term> BasisConstruction::normalizedRow(std::size_
 {
   if (!orbital_provenance::finite(output_factor) || output_factor <= 0)
     throw std::invalid_argument("1RDM basis: invalid effective normalization factor");
+
+  // Convert the row from native SPO values to individually normalized contributors.
   auto result = rows_.at(orbital);
   for (auto& term : result)
     term.coefficient *= output_factor / native_.functions[term.contributor].normalization.factor();
@@ -230,10 +251,12 @@ std::optional<BasisConstruction::RealSource> BasisConstruction::realSource(const
 {
   if (function.complex_valued || function.spinor || function.storage_index < 0 || function.expansion.size() != 2)
     return {};
+
   const auto* a = &function.expansion[0];
   const auto* b = &function.expansion[1];
   if (native.sources[a->source].conjugated)
     std::swap(a, b);
+
   const auto& source    = native.sources[a->source];
   const auto& conjugate = native.sources[b->source];
   if ((source.format != "eshdf_plane_wave" && source.format != "gaussian_hdf5") || source.conjugated ||
@@ -251,6 +274,7 @@ void BasisConstruction::setLogical(std::size_t i, std::size_t source_index, cons
   function.normalization  = norm;
   function.complex_valued = true;
   function.expansion      = {{source_index, {1, 0}}};
+
   function.sector         = {};
   if (source.reduced_k && source.defining_cell)
   {
@@ -269,8 +293,10 @@ KpointBlockLayout::KpointBlockLayout(const std::vector<orbital_provenance::Funct
     throw std::invalid_argument("1RDM k blocks: empty or unsupported basis size");
   if (!functions.front().sector.reduced_k)
     throw std::runtime_error("1RDM k blocks: a selected function has no definite translation sector");
+
   cell_ = functions.front().sector.cell;
   orbital_provenance::volume(cell_);
+
   for (std::size_t index = 0; index < functions.size(); ++index)
   {
     const auto& sector = functions[index].sector;
@@ -280,6 +306,8 @@ KpointBlockLayout::KpointBlockLayout(const std::vector<orbital_provenance::Funct
     for (int d = 0; d < 9; ++d)
       if (std::abs(sector.cell[d] - cell_[d]) > 1e-10 * std::max({1., std::abs(cell_[d]), std::abs(sector.cell[d])}))
         throw std::runtime_error("1RDM k blocks: selected functions have different defining cell frames");
+
+    // Report k in [-1/2, 1/2) and compare modulo reciprocal lattice vectors at the zone faces.
     auto k = *sector.reduced_k;
     for (double& value : k)
     {
@@ -287,6 +315,7 @@ KpointBlockLayout::KpointBlockLayout(const std::vector<orbital_provenance::Funct
       if (value == 0)
         value = 0; // Normalize signed zero in written labels.
     }
+
     auto found = std::find_if(blocks_.begin(), blocks_.end(), [&](const auto& block) {
       for (int d = 0; d < 3; ++d)
       {
@@ -303,6 +332,8 @@ KpointBlockLayout::KpointBlockLayout(const std::vector<orbital_provenance::Funct
     }
     found->orbital_indices.push_back(static_cast<int>(index));
   }
+
+  // Pack one square per sector. Blocks of different sizes need no padding.
   for (auto& block : blocks_)
   {
     const auto size = block.orbital_indices.size();

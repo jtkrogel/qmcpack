@@ -37,9 +37,11 @@ void accumulateTile(bool basis_first,
   assert(number_matrix.rows() == orbitals && number_matrix.cols() == orbitals);
   if (count == 0 || particles == 0 || orbitals == 0)
     return;
+
   constexpr char sample_adjoint = IsComplex_t<T>::value ? 'C' : 'T';
   if (basis_first)
   {
+    // Project this tile's ratios onto the particle basis first, then add B^H (Q^T P) to the result.
     assert(projected_ratios.rows() == tile && projected_ratios.cols() == orbitals);
     BLAS::gemm('N', 'T', orbitals, static_cast<int>(count), particles, T(1), particle_basis.data(), orbitals,
                weighted_ratios.data(), tile, T(0), projected_ratios.data(), orbitals);
@@ -48,6 +50,7 @@ void accumulateTile(bool basis_first,
   }
   else
   {
+    // Accumulate B^H Q^T over tiles. finishMatrix multiplies the sum by P once.
     assert(integrated_basis.rows() == orbitals && integrated_basis.cols() == particles);
     if (first_tile)
       integrated_basis = T(0);

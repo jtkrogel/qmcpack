@@ -32,6 +32,7 @@ public:
     auto [entry, inserted] = eshdf_.try_emplace(source.file);
     if (inserted)
       entry->second = readESHDF(source.file);
+
     const auto& offsets = entry->second;
     if (source.kpoint < 0 || source.kpoint >= offsets.size() || source.spin < 0 ||
         source.spin >= offsets[source.kpoint].size() || source.band < 0)
@@ -50,6 +51,7 @@ private:
     if (!file.open(path, H5F_ACC_RDONLY) || !file.readEntry(twists, "/electrons/number_of_kpoints") ||
         !file.readEntry(spins, "/electrons/number_of_spins") || twists <= 0 || spins <= 0)
       return {};
+
     BandOffsets offsets(twists);
     std::int64_t start = 0;
     for (int k = 0; k < twists; ++k)
@@ -83,6 +85,7 @@ void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& info)
   std::vector<std::complex<double>> coefficients;
   Matrix<double> cells(info.functions.size(), 9);
   cells = 0;
+
   for (std::size_t i = 0; i < info.functions.size(); ++i)
   {
     const auto& function = info.functions[i];
@@ -98,6 +101,7 @@ void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& info)
       std::copy(function.sector.reduced_k->begin(), function.sector.reduced_k->end(), sectors[i]);
       std::copy(function.sector.cell.begin(), function.sector.cell.end(), sector_cells[i]);
     }
+
     const auto& norm = function.normalization;
     norm_known.push_back(bool(norm.squared_norm));
     squared_norms.push_back(norm.squared_norm.value_or(0));
@@ -107,6 +111,8 @@ void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& info)
     derivations.push_back(norm.derivation.empty() ? "unavailable" : norm.derivation);
     if (norm.domain == orbital_provenance::NormDomain::simulation_cell)
       std::copy(norm.cell.begin(), norm.cell.end(), cells[i]);
+
+    // Terms for function i occupy [offsets[i], offsets[i+1]) in all four expansion arrays.
     for (const auto& term : function.expansion)
     {
       source_indices.push_back(term.source);
@@ -116,6 +122,7 @@ void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& info)
     }
     offsets.push_back(source_indices.size());
   }
+
   file.write(sposets, "sposets");
   file.write(local_indices, "local_indices");
   file.write(storage_indices, "storage_indices");
@@ -130,6 +137,7 @@ void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& info)
   file.write(domains, "normalization_domains");
   file.write(derivations, "normalization_derivations");
   file.write(cells, "normalization_cells");
+
   file.push("source_expansion", true);
   file.write(offsets, "row_offsets");
   if (!source_indices.empty())
@@ -143,6 +151,7 @@ void writeManifestFunctions(hdf_archive& file, const OrbitalProvenance& info)
     file.write(source_indices, "source_indices");
     file.write(packed, "coefficients");
     file.write(harmonics, "spin_harmonics");
+
     if (std::any_of(phase_shifts.begin(), phase_shifts.end(),
                     [](const auto& phase) { return phase != orbital_provenance::Position{}; }))
     {
@@ -160,9 +169,11 @@ void writeManifestSources(hdf_archive& file, const OrbitalProvenance& info)
 {
   const std::uint64_t count = info.sources.size();
   file.write(count, "source_count");
+
   using orbital_provenance::GaussianBasis;
   std::unordered_map<const GaussianBasis*, int> gaussian_basis_indices;
   std::vector<const GaussianBasis*> gaussian_bases;
+
   file.push("sources", true);
   for (std::size_t i = 0; i < info.sources.size(); ++i)
   {
@@ -182,6 +193,8 @@ void writeManifestSources(hdf_archive& file, const OrbitalProvenance& info)
       file.write(source.imaginary_dataset, "imaginary_dataset");
       writeInputBoolean(file, "real_projection", source.real_projection);
     }
+
+    // Several orbitals can refer to the same Gaussian basis. Store its centers and image counts once.
     if (source.gaussian_basis)
     {
       const auto* basis            = source.gaussian_basis.get();
@@ -190,6 +203,7 @@ void writeManifestSources(hdf_archive& file, const OrbitalProvenance& info)
         gaussian_bases.push_back(basis);
       file.write(entry->second, "gaussian_basis_index");
     }
+
     file.write(source.row, "row");
     file.write(source.spin, "spin");
     file.write(source.kpoint, "kpoint_index");
@@ -201,6 +215,7 @@ void writeManifestSources(hdf_archive& file, const OrbitalProvenance& info)
       file.write(source.representation, "representation");
     if (!source.storage_type.empty())
       file.write(source.storage_type, "storage_type");
+
     if (source.defining_cell)
     {
       Matrix<double> cell(3, 3);
@@ -213,6 +228,7 @@ void writeManifestSources(hdf_archive& file, const OrbitalProvenance& info)
       file.write(std::vector<double>(source.cartesian_k->begin(), source.cartesian_k->end()), "cartesian_k");
     if (source.fourier_mesh)
       file.write(std::vector<int>(source.fourier_mesh->begin(), source.fourier_mesh->end()), "fourier_mesh");
+
     if (source.norm_per_volume)
       file.write(*source.norm_per_volume, "norm_per_volume");
     if (source.square_per_volume)
@@ -221,6 +237,7 @@ void writeManifestSources(hdf_archive& file, const OrbitalProvenance& info)
     file.pop();
   }
   file.pop();
+
   if (!gaussian_bases.empty())
   {
     file.push("gaussian_bases", true);
@@ -239,6 +256,7 @@ void writeManifestSources(hdf_archive& file, const OrbitalProvenance& info)
       if (!basis.center_set.empty())
         file.write(basis.center_set, "center_set");
       file.write(basis.center_species, "center_species");
+
       Matrix<double> positions(basis.centers.size(), 3);
       for (std::size_t center = 0; center < basis.centers.size(); ++center)
         for (int axis = 0; axis < 3; ++axis)
@@ -258,17 +276,22 @@ void writeBasisManifest(hdf_archive& file, const obdm::BasisConstruction& constr
   file.push("contributors", true);
   writeManifestFunctions(file, construction.contributors());
   file.pop();
+
   file.push("matrix_axes", true);
   writeManifestFunctions(file, construction.logical());
   file.write(construction.roles(), "roles");
   file.write(factors, "effective_factors");
   file.pop();
+
+  // The two coefficient arrays share the same sparse rows. The normalized form requires a positive norm for
+  // every contributor.
   std::vector<std::uint64_t> offsets{0}, indices;
   std::vector<std::complex<double>> raw, normalized;
   bool normalization_known = true;
   for (const auto& function : construction.contributors().functions)
     normalization_known =
         normalization_known && function.normalization.squared_norm && *function.normalization.squared_norm > 0;
+
   for (std::size_t i = 0; i < construction.logical().functions.size(); ++i)
   {
     for (const auto& term : construction.row(i))
@@ -281,6 +304,7 @@ void writeBasisManifest(hdf_archive& file, const obdm::BasisConstruction& constr
         normalized.push_back(term.coefficient);
     offsets.push_back(indices.size());
   }
+
   file.push("transformation", true);
   file.write(offsets, "row_offsets");
   file.write(indices, "contributor_indices");
@@ -294,9 +318,11 @@ void writeBasisManifest(hdf_archive& file, const obdm::BasisConstruction& constr
     }
     file.write(packed, name);
   };
+
   write_coefficients(raw, "raw_coefficients");
   if (normalization_known)
     write_coefficients(normalized, "normalized_coefficients");
+
   const std::string convention =
       "row i constructs measured axis i from listed contributors; coefficients store real,imag; "
       "raw_coefficients act on native values before effective_factors; normalized_coefficients "
@@ -310,11 +336,13 @@ void OneBodyDensityMatrices::writeProposalReference(hdf_archive& file) const
 {
   if (!proposal_context_)
     return;
+
   validateProposalSources();
   file.push("proposal_reference", true);
   std::string convention = "fixed configured rank-0 context broadcast to all production MPI ranks, independently "
                            "cloned by each crowd; orbital parameters and all external sources fixed during run";
   file.write(convention, "convention");
+
   const auto write_particles = [&](const ParticleSet& particles) {
     Matrix<Real> positions(particles.getTotalNum(), OHMMS_DIM);
     for (int p = 0; p < particles.getTotalNum(); ++p)
@@ -328,6 +356,7 @@ void OneBodyDensityMatrices::writeProposalReference(hdf_archive& file) const
     std::vector<int> boundary_axes(OHMMS_DIM);
     for (int d = 0; d < OHMMS_DIM; ++d)
       boundary_axes[d] = particles.getLattice().BoxBConds[d];
+
     file.write(name, "name");
     file.write(positions, "positions");
     file.write(spins, "spins");
@@ -338,15 +367,18 @@ void OneBodyDensityMatrices::writeProposalReference(hdf_archive& file) const
     file.write(boundary_axes, "boundary_conditions");
     file.write(TinyVector<Real, OHMMS_DIM>(particles.getTwist()), "twist");
     writeInputBoolean(file, "spinor", particles.isSpinor());
+
     file.push("species_attributes", true);
     const auto& species_set = particles.getSpeciesSet();
     for (size_t a = 0; a < species_set.attribName.size(); ++a)
       file.write(species_set.d_attrib[a], species_set.attribName[a]);
     file.pop();
   };
+
   file.push("target", true);
   write_particles(*proposal_context_);
   file.pop();
+
   file.push("sources", true);
   for (size_t i = 0; i < proposal_sources_.size(); ++i)
   {
@@ -378,12 +410,14 @@ std::vector<OneBodyDensityMatrices::OutputChannel> OneBodyDensityMatrices::regis
     const auto channel = species_summed ? hdf_path("sum") : hdf_path("species") / std::to_string(species);
     channels.push_back({species, channel});
     const auto& basis = bases_[species_basis_[species]];
+
     if (continuing)
     {
       requireOutputField(file, channel.string() + "/block_count", static_cast<int>(basis.blockCount()));
       requireOutputField(file, channel.string() + "/matrix_layout",
                          std::string(basis.kpoint_layout ? "kpoint_blocks" : "dense"));
     }
+
     for (std::size_t block = 0; block < basis.blockCount(); ++block)
     {
       auto path = hdf_path(my_name_) / channel;
@@ -395,6 +429,8 @@ std::vector<OneBodyDensityMatrices::OutputChannel> OneBodyDensityMatrices::regis
         shape.push_back(2);
       h5desc_.back().set_dimensions(shape, matrix_blocks_[species_block_offsets_[species] + block].data_offset);
     }
+
+    // Summed species already share a single output slice. Register its history only once.
     if (species_summed)
       break;
   }
@@ -409,12 +445,15 @@ void OneBodyDensityMatrices::writeOrbitalManifest(hdf_archive& file) const
   file.write(manifest_schema, "schema_version");
   writeInputBoolean(file, "transformation_applied", true);
   file.write(std::string("lattice_vectors_as_rows"), "cell_convention");
+
   for (std::size_t index = 0; index < bases_.size(); ++index)
   {
     file.push("basis_" + std::to_string(index), true);
     const auto& basis = bases_[index];
     writeBasisManifest(file, *basis.construction, basis.norms);
     file.write(basis.selected_native_axes, "selected_native_axes");
+
+    // Preserve the requested SPO names and local order even when reconstruction adds auxiliary contributors.
     std::vector<std::string> requested_sposets;
     std::vector<int> requested_local_indices;
     const auto& component_offsets = basis.functions.component_offsets;
@@ -427,6 +466,7 @@ void OneBodyDensityMatrices::writeOrbitalManifest(hdf_archive& file) const
       for (int local = 0; local < count; ++local)
         requested_local_indices.push_back(local);
     }
+
     file.push("matrix_axes", true);
     file.write(requested_sposets, "requested_sposets");
     file.write(requested_local_indices, "requested_local_indices");
@@ -453,6 +493,7 @@ void OneBodyDensityMatrices::writeMatrixChannels(hdf_archive& file,
     file.write(basis.norms, "basis_factors");
     if (input_.get_integrator() == Integrator::DENSITY)
       file.write(basis.proposal_norms, "proposal_basis_factors");
+
     file.write(basis.normalization_grid, "normalization_grid");
     file.write(basis.normalization_error, "normalization_error");
     if (all_space_density_)
@@ -462,6 +503,7 @@ void OneBodyDensityMatrices::writeMatrixChannels(hdf_archive& file,
     }
     if (!basis.numerical_squared_norms.empty())
       file.write(basis.numerical_squared_norms, "numerical_squared_norms");
+
     file.write(std::string(basis.kpoint_layout ? "kpoint_blocks" : "dense"), "matrix_layout");
     file.write(static_cast<int>(basis.blockCount()), "block_count");
     file.write(std::string("source_file_order"), "orbital_index_convention");
@@ -480,6 +522,9 @@ void OneBodyDensityMatrices::writeMatrixChannels(hdf_archive& file,
       file.write(std::string("exp(+i*2*pi*dot(kpoint,n))"), "translation_phase");
       file.write(std::string("primitive_translation"), "symmetry_assumption");
     }
+
+    // Matrix indices identify the selected axes before blocking. File indices refer to the full source and stay
+    // -1 when an axis has no unique source row.
     const auto& logical = basis.construction->logical();
     for (std::size_t block = 0; block < basis.blockCount(); ++block)
     {
@@ -494,6 +539,7 @@ void OneBodyDensityMatrices::writeMatrixChannels(hdf_archive& file,
         if (terms.size() == 1)
           ordinals[axis] = file_order(logical.sources.at(terms.front().source));
       }
+
       file.write(axes, "matrix_axis_indices");
       file.write(ordinals, "orbital_indices");
       if (basis.kpoint_layout)
@@ -507,6 +553,7 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
 {
   static auto& timer = createGlobalTimer("OneBodyDensityMatrixHDFRegistration", timer_level_fine);
   ScopedTimer measured(timer);
+
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
   constexpr int schema_version = 0;
   const std::string convention = "direct";
@@ -517,6 +564,7 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
         : integrator == Integrator::UNIFORM                        ? "uniform"
                                                                    : "uniform_grid";
   const std::string domain     = all_space_density_ ? "all_space" : "finite_cell";
+
   const bool continuing        = validateOutputIdentity(file, schema_version);
   if (continuing)
   {
@@ -529,12 +577,15 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
     if (file.is_group(my_name_ + "/output_metadata/sum") != species_summed)
       throw std::runtime_error("OneBodyDensityMatrices: species summation changed on continuation");
   }
+
   const auto channels = registerMatrixChannels(file, continuing);
 
+  // Channel metadata points to the shared manifest by its absolute path, including any parent HDF group.
   auto instance_path = std::string("/") + file.group_path_as_string();
   if (instance_path.back() != '/')
     instance_path += '/';
   instance_path += my_name_;
+
   writeVersionedMetadata(file, input_, schema_version, continuing, "orbital_basis");
   file.push(hdf_path(my_name_) / "output_metadata");
   const std::string measure = is_spinor_ ? "dr^3*ds/(2*pi)" : "dr^3";
@@ -549,6 +600,8 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
   file.write(measure, "integration_measure");
   file.write(normalization, "basis_normalization");
   file.write(std::string("1"), "value_units");
+
+  // All-space sampling can still use a finite cell for a numerical check. Record the two domains separately.
   const auto cell = lattice_.R * input_.get_scale();
   if (!all_space_density_)
   {
@@ -563,6 +616,7 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
     file.write(rcorner_, "normalization_corner");
     file.write(std::string("Bohr"), "normalization_length_units");
   }
+
   if (integrator == Integrator::DENSITY)
   {
     const std::string proposal = all_space_density_

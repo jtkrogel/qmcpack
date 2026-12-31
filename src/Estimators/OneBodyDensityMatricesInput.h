@@ -167,6 +167,7 @@ public:
   bool has_species_summed() const { return explicit_species_summed_; }
   bool is_automatic_spinor() const { return automatic_spinor_; }
   bool separateSpeciesChannels() const { return !species_summed_; }
+
   void resolveSpin(bool spinor, const std::string& type)
   {
     if (spinor && explicit_species_summed_)
@@ -174,34 +175,41 @@ public:
           type + ": spinor wavefunctions require omission of species_summed (both yes and no are invalid)");
     automatic_spinor_ = spinor;
   }
+
   void useFullPeriodicRegion();
   void resolveBoundary(bool periodic);
   bool has_integrator() const { return input_section_.wasSupplied("integrator"); }
   bool has_density_fraction() const { return input_section_.wasSupplied("density_fraction"); }
+
   bool get_use_drift() const { return use_drift_; }
   bool get_normalized() const { return normalized_; }
   Normalization get_normalization() const { return normalization_; }
   bool get_check_normalization() const { return check_normalization_; }
   Real get_normalization_tolerance() const { return normalization_tolerance_; }
   bool get_volume_normalized() const { return volume_normalized_; }
+
   bool get_rstats() const { return rstats_; }
   bool get_write_acceptance_ratio() const { return write_acceptance_ratio_; }
   Integrator get_integrator() const { return integrator_; }
   Evaluator get_evaluator() const { return evaluator_; }
+
   Real get_scale() const { return scale_; }
   Position get_center() const { return center_; }
   Position get_corner() const { return corner_; }
   bool get_center_defined() const { return center_defined_; }
   bool get_corner_defined() const { return corner_defined_; }
+
   Real get_timestep() const { return timestep_; }
   Real get_density_fraction() const { return density_fraction_; }
   int get_points() const { return points_; }
   int get_samples() const { return samples_; }
   int get_warmup_samples() const { return warmup_samples_; }
+
   const std::vector<std::string>& get_basis_sets() const { return basis_sets_; }
   const auto& get_species_basis_sets() const { return species_basis_sets_; }
   int get_normalization_points() const { return normalization_points_; }
   bool get_kpoint_resolved() const { return kpoint_resolved_; }
+
   template<typename T>
   friend class testing::OneBodyDensityMatricesTests;
 };

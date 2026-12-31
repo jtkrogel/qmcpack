@@ -63,6 +63,7 @@ std::any makeSpeciesBasisInput(xmlNodePtr node, std::string& value_label)
       required      = {"species", "sposets"};
     }
   } section;
+
   section.readXML(node);
   const auto species = section.get<std::string>("species");
   const auto names   = section.get<std::vector<std::string>>("sposets");
@@ -74,13 +75,14 @@ std::any makeSpeciesBasisInput(xmlNodePtr node, std::string& value_label)
 
 OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
 {
-  // This results in checkParticularValidity being called on OneBodyDensityMatrixInputSection
   input_section_.readXML(cur);
   auto setIfInInput = LAMBDA_setIfInInput;
   setIfInInput(name_, "name");
   explicit_species_summed_ = setIfInInput(species_summed_, "species_summed");
   setIfInInput(kpoint_resolved_, "kpoint_resolved");
   setIfInInput(use_drift_, "use_drift");
+
+  // An explicit normalization mode takes precedence over the deprecated flags.
   const bool legacy_normalized = setIfInInput(normalized_, "normalized");
   const bool legacy_volume     = setIfInInput(volume_normalized_, "volume_normed");
   const bool explicit_mode     = setIfInInput(normalization_, "normalization");
@@ -89,6 +91,7 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
   input_section_.recordEffective("normalization", normalization_);
   setIfInInput(check_normalization_, "check_normalization");
   setIfInInput(normalization_tolerance_, "normalization_tolerance");
+
   if (legacy_normalized || legacy_volume)
     app_warning() << "OneBodyDensityMatrices: normalized and volume_normed are deprecated and soon to be removed; "
                   << "use normalization=source|numerical. volume_normed does not impose a scale.\n";
@@ -100,9 +103,11 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
   setIfInInput(write_acceptance_ratio_, "acceptance_ratio");
   setIfInInput(integrator_, "integrator");
   setIfInInput(evaluator_, "evaluator");
+
   // The matrix evaluator implements both legacy input spellings.
   evaluator_ = Evaluator::MATRIX;
   input_section_.recordEffective("evaluator", evaluator_);
+
   setIfInInput(scale_, "scale");
   center_defined_ = setIfInInput(center_, "center");
   corner_defined_ = setIfInInput(corner_, "corner");
@@ -112,6 +117,7 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
   setIfInInput(samples_, "samples");
   setIfInInput(warmup_samples_, "warmup");
   setIfInInput(normalization_points_, "normalization_points");
+
   input_section_.recordEffective("integrator", integrator_);
   input_section_.recordEffective("points", points_);
   input_section_.recordEffective("samples", samples_);
@@ -125,6 +131,7 @@ OneBodyDensityMatricesInput::OneBodyDensityMatricesInput(xmlNodePtr cur)
   input_section_.recordEffective("normalization_tolerance", normalization_tolerance_);
   input_section_.recordEffective("rstats", rstats_);
   input_section_.recordEffective("acceptance_ratio", write_acceptance_ratio_);
+
   setIfInInput(basis_sets_, "basis");
   if (input_section_.has("species_basis"))
     for (const auto& boxed : input_section_.get<std::vector<std::any>>("species_basis"))
@@ -144,6 +151,8 @@ void OneBodyDensityMatricesInput::resolveBoundary(bool periodic)
     integrator_ = Integrator::DENSITY;
     input_section_.recordEffective("integrator", integrator_);
   }
+
+  // A uniform component cannot be normalized over all space.
   if (!periodic && integrator_ == Integrator::DENSITY)
   {
     if (has_density_fraction() && density_fraction_ != 1)
@@ -152,6 +161,7 @@ void OneBodyDensityMatricesInput::resolveBoundary(bool periodic)
     density_fraction_ = 1;
     input_section_.recordEffective("density_fraction", density_fraction_);
   }
+
   if (integrator_ == Integrator::UNIFORM_GRID && input_section_.wasSupplied("samples"))
     throw UniformCommunicateError("OneBodyDensityMatrices: uniform_grid sample count is defined by points");
   if (write_acceptance_ratio_ && integrator_ != Integrator::DENSITY)
@@ -179,12 +189,14 @@ void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::checkParti
     if (!qmcplusplus::isfinite(scale) || scale <= 0 || scale > 1)
       throw UniformCommunicateError(error_tag + "scale must be finite and in (0,1]");
   }
+
   if (has("density_fraction"))
   {
     const Real fraction = get<Real>("density_fraction");
     if (!qmcplusplus::isfinite(fraction) || fraction < 0 || fraction > 1)
       throw UniformCommunicateError(error_tag + "density_fraction must be finite and in [0,1]");
   }
+
   for (const auto& name : {"points", "samples", "normalization_points"})
     if (has(name) && get<int>(name) <= 0)
       throw UniformCommunicateError(error_tag + name + " must be positive");
@@ -196,6 +208,7 @@ void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::checkParti
     if (!qmcplusplus::isfinite(tolerance) || tolerance <= 0 || tolerance >= 1)
       throw UniformCommunicateError(error_tag + "normalization_tolerance must be finite and in (0,1)");
   }
+
   if (has("warmup") && get<int>("warmup") < 0)
     throw UniformCommunicateError(error_tag + "warmup must be nonnegative");
   if (has("timestep"))
@@ -204,16 +217,19 @@ void OneBodyDensityMatricesInput::OneBodyDensityMatricesInputSection::checkParti
     if (!qmcplusplus::isfinite(timestep) || timestep <= 0)
       throw UniformCommunicateError(error_tag + "timestep must be finite and positive");
   }
+
   if (has("evaluator"))
     get<Evaluator>("evaluator");
   const Integrator integrator = has("integrator") ? get<Integrator>("integrator") : Integrator::UNIFORM_GRID;
+
   if (has("basis") == has("species_basis"))
     throw UniformCommunicateError(error_tag + "supply a shared basis or species_basis children");
   if (has("species_summed") && get<bool>("species_summed") && !has("basis"))
     throw UniformCommunicateError(error_tag + "species_summed=yes requires an explicitly shared basis parameter");
   if (has("basis") && get<std::vector<std::string>>("basis").empty())
     throw UniformCommunicateError(error_tag + "basis must have at least one sposet");
-  // An example of how to do specific validation of input.
+
+  // When the integrator is omitted, resolveBoundary checks these options after choosing the default.
   if (has("integrator") && integrator != Integrator::DENSITY)
   {
     if (has("acceptance_ratio") && get<bool>("acceptance_ratio") == true)
