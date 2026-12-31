@@ -11,8 +11,8 @@
 #include "SelfHealingOverlap.h"
 #include "TrialWaveFunction.h"
 #include "QMCWaveFunctions/Fermion/MultiSlaterDetBase.h"
-#include "CPU/math.hpp"
 #include "CPU/finite.hpp"
+#include <cassert>
 #include <limits>
 #include <numeric>
 
@@ -30,7 +30,6 @@ SelfHealingOverlap::SelfHealingOverlap(SelfHealingOverlapInput&& input,
   if (use_param_deriv)
     throw UniformCommunicateError("SelfHealingOverlap: parameter-derivative mode is unsupported");
   const auto& components        = wavefunction.getOrbitals();
-  component_count_              = components.size();
   std::size_t multideterminants = 0, other_fermions = 0;
   for (std::size_t i = 0; i < components.size(); ++i)
     if (components[i]->isMultiDet())
@@ -81,49 +80,24 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers,
                                     const RefVector<QMCHamiltonian>&,
                                     RandomBase<FullPrecRealType>&)
 {
-  validateWeights(walkers);
-  if (walkers.size() != wavefunctions.size())
-    throw std::runtime_error("SelfHealingOverlap: walker and wavefunction counts differ");
-  constexpr std::size_t components_per_value = IsComplex_t<ValueType>::value ? 2 : 1;
-  // Cached classification is valid for every measured positive-weight state.
-  // Check all known layouts before modifying any block sums.
   for (std::size_t iw = 0; iw < walkers.size(); ++iw)
   {
-    if (walkers[iw].get().Weight == 0)
+    const FullPrecRealType weight = walkers[iw].get().Weight;
+    if (weight == 0)
       continue;
+
+    // All wavefunction clones have the component order established at construction.
     const auto& components = wavefunctions[iw].get().getOrbitals();
-    if (components.size() != component_count_ || !components[msd_index_]->isMultiDet())
-      throw std::runtime_error("SelfHealingOverlap: wavefunction component layout changed");
-    const auto& msd = static_cast<const MultiSlaterDetBase&>(*components[msd_index_]);
-    if (msd.hasCSF() || msd.getLinearExpansionCoefs().size() != data_.size() / components_per_value)
-      throw std::runtime_error("SelfHealingOverlap: CI coefficient mode or shape changed");
-    for (const auto index : correlation_indices_)
-      if (components[index]->isFermionic() || components[index]->isMultiDet())
-        throw std::runtime_error("SelfHealingOverlap: correlation component layout changed");
-  }
-  for (std::size_t iw = 0; iw < walkers.size(); ++iw)
-  {
-    if (walkers[iw].get().Weight == 0)
-      continue;
-    const auto& components = wavefunctions[iw].get().getOrbitals();
-    auto& msd              = static_cast<MultiSlaterDetBase&>(*components[msd_index_]);
+    assert(components[msd_index_]->isMultiDet());
+    auto& msd = static_cast<MultiSlaterDetBase&>(*components[msd_index_]);
     msd.calcIndividualDetRatios(det_ratios);
-    if (det_ratios.size() * components_per_value != data_.size())
-      throw std::runtime_error("SelfHealingOverlap: determinant-ratio shape changed");
-    // std::complex guarantees array-oriented access to its real components.
-    // Check native ratios independently of products so fast-math cannot conceal
-    // an undefined ratio when a correlation prefactor underflows to zero.
-    if (!qmcplusplus::allFinite(reinterpret_cast<const RealType*>(det_ratios.data()),
-                                det_ratios.size() * components_per_value))
-      throw std::runtime_error("SelfHealingOverlap: nonfinite determinant ratio");
+    assert(det_ratios.size() * (IsComplex_t<ValueType>::value ? 2 : 1) == data_.size());
+
     WaveFunctionComponent::LogValue correlation_log = 0;
     for (const auto index : correlation_indices_)
       correlation_log += components[index]->get_log_value();
-    const FullPrecRealType prefactor          = std::exp(-2 * std::real(correlation_log));
-    const FullPrecRealType weight             = walkers[iw].get().Weight;
-    const FullPrecRealType weighted_prefactor = weight * prefactor;
-    if (!qmcplusplus::isfinite(weighted_prefactor))
-      throw std::runtime_error("SelfHealingOverlap: nonfinite correlation prefactor or walker weight");
+    const FullPrecRealType weighted_prefactor = weight * std::exp(-2 * std::real(correlation_log));
+
 #pragma omp simd
     for (std::size_t coefficient = 0; coefficient < det_ratios.size(); ++coefficient)
     {
@@ -134,6 +108,8 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers,
       contributions_[2 * coefficient + 1] = -weighted_prefactor * std::imag(det_ratios[coefficient]);
 #endif
     }
+
+    // Check the weighted result before adding any part of this walker to the block.
     if (!qmcplusplus::allFinite(contributions_.data(), contributions_.size()))
       throw std::runtime_error("SelfHealingOverlap: nonfinite weighted contribution");
     walkers_weight_ += weight;
@@ -143,7 +119,6 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers,
   }
 }
 
-void SelfHealingOverlap::collect(const RefVector<OperatorEstBase>& estimators) { OperatorEstBase::collect(estimators); }
 void SelfHealingOverlap::registerOperatorEstimator(hdf_archive& file)
 {
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.

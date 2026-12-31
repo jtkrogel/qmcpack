@@ -65,7 +65,6 @@ private:
                            DataLocality locality = DataLocality::crowd);
   static const ParticleSet& getParticleSet(const PSPool& pool, const std::string& name);
   void allocate();
-  void configurePhaseTables();
   /// Compute species Fourier sums, reusing particle data only for a compatible cached grid.
   void computeRho(const ParticleSet& particles, Matrix<Complex>& rho, bool allow_cache = true);
   bool cacheMatches(const ParticleSet& particles) const;
@@ -83,7 +82,6 @@ private:
   Matrix<Complex> rho_scratch_;
   /// Independent channels of conj(rho_i) * rho_j, including the diagonal self contribution.
   std::vector<TinyVector<int, 2>> pair_indices_;
-  std::vector<int> populations_;
 
   friend class testing::StructureFactorAccess;
 };

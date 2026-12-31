@@ -190,26 +190,6 @@ std::unique_ptr<OperatorEstBase> MomentumDistribution::spawnCrowdClone() const
   return std::make_unique<MomentumDistribution>(*this, DataLocality::crowd);
 }
 
-void MomentumDistribution::validateParticles(const ParticleSet& particles) const
-{
-  if (particles.isSpinor() != particle_is_spinor_)
-    throw std::runtime_error("MomentumDistribution: spinor context changed or was absent at construction");
-  if (particles.getTotalNum() != num_particles_)
-    throw std::runtime_error("MomentumDistribution: particle count changed");
-  if (output_particles_)
-    for (size_t species = 0; species < populations_.size(); ++species)
-      if (particles.groups() != populations_.size() || particles.groupsize(species) != populations_[species])
-        throw std::runtime_error("MomentumDistribution: species partition changed");
-  for (int d = 0; d < 3; ++d)
-  {
-    if (particles.getTwist()[d] != twist[d] || !particles.getLattice().BoxBConds[d])
-      throw std::runtime_error("MomentumDistribution: twist or boundary conditions changed");
-    for (int j = 0; j < 3; ++j)
-      if (particles.getLattice().R(d, j) != lattice.R(d, j))
-        throw std::runtime_error("MomentumDistribution: lattice changed; construct a new reciprocal grid");
-  }
-}
-
 void MomentumDistribution::computePhases(const PosType* positions,
                                          size_t count,
                                          size_t kbegin,
@@ -324,25 +304,28 @@ void MomentumDistribution::accumulate(const RefVector<MCPWalker>& walkers,
                                       const RefVector<QMCHamiltonian>&,
                                       RandomBase<FullPrecRealType>& rng)
 {
-  validateWeights(walkers);
-  if (walkers.size() != psets.size() || walkers.size() != wfns.size())
-    throw std::runtime_error("MomentumDistribution: inconsistent walker, ParticleSet or wavefunction counts");
+  if (walkers.empty())
+    return;
+
+  const auto& target = psets.front().get();
+  const auto& cell   = target.getLattice();
+  if (!(target.getTwist() == twist && cell.R == lattice.R && cell.BoxBConds == lattice.BoxBConds))
+    throw std::runtime_error("MomentumDistribution: twist or cell changed; construct a new reciprocal grid");
+
+  // All clones use the same components. The all-to-one shortcut cannot retain
+  // distinct electron spins, and is unavailable for CI and backflow.
+  const auto& components = wfns.front().get().getOrbitals();
+  const bool individual_ratios =
+      target.isSpinor() || std::any_of(components.begin(), components.end(), [](const auto& component) {
+        return component->isMultiDet() || component->getClassName() == "SlaterDetWithBackflow";
+      });
   for (size_t iw = 0; iw < walkers.size(); ++iw)
   {
     const Real weight = walkers[iw].get().Weight;
     if (weight == 0)
       continue;
     auto& particles = psets[iw].get();
-    validateParticles(particles);
-    auto& psi = wfns[iw].get();
-    // A spinor orbital depends on the spin of the electron being moved. The
-    // all-to-one shortcut evaluates a single orbital vector and cannot retain
-    // distinct electron spins. CI/backflow components lack a valid shortcut too.
-    const bool individual_ratios =
-        particles.isSpinor() ||
-        std::any_of(psi.getOrbitals().begin(), psi.getOrbitals().end(), [](const auto& component) {
-          return component->isMultiDet() || component->getClassName() == "SlaterDetWithBackflow";
-        });
+    auto& psi       = wfns[iw].get();
     for (auto& position : vPos)
     {
       PosType reduced;
@@ -382,13 +365,6 @@ void MomentumDistribution::accumulate(const RefVector<MCPWalker>& walkers,
     evaluateMomentum(particles, weight);
     walkers_weight_ += weight;
   }
-}
-
-void MomentumDistribution::collect(const RefVector<OperatorEstBase>& estimators)
-{
-  if (data_locality_ != DataLocality::crowd)
-    throw std::runtime_error("MomentumDistribution: collection requires crowd storage");
-  OperatorEstBase::collect(estimators);
 }
 
 void MomentumDistribution::registerOperatorEstimator(hdf_archive& file)

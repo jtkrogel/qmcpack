@@ -274,7 +274,6 @@ TEST_CASE("SelfHealingOverlap matches independent two-determinant contractions",
     CHECK(file.is_group("overlap_first"));
     CHECK(file.is_group("overlap_second"));
     file.pop();
-    testing::checkEstimatorWeightErrors(first, particles, *psi);
     TrialWaveFunction undefined(runtime);
     testing::checkZeroWeight(first, particles, undefined);
   }

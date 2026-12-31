@@ -10,10 +10,12 @@
 #include "QMCWaveFunctions/WaveFunctionComponent.h"
 #include "OhmmsData/Libxml2Doc.h"
 #include "Message/CommOperators.h"
+#include "Message/UniformCommunicateError.h"
 #include "EstimatorManagerCrowd.h"
 #include "EstimatorManagerNewTest.h"
 #include "LocalEnergyEstimator.h"
 #include "QMCHamiltonians/QMCHamiltonian.h"
+#include <limits>
 
 namespace qmcplusplus
 {
@@ -99,14 +101,14 @@ ParticleSetPool weightPool()
 }
 } // namespace
 
-TEST_CASE("Batched estimators preflight weights and ignore zero-weight wavefunctions", "[estimators][weight_contract]")
+TEST_CASE("Batched estimators ignore zero-weight wavefunctions", "[estimators][weight_contract]")
 {
   auto pool       = weightPool();
   auto& particles = *pool.getParticleSet("e");
   SPOSet::SPOMap bases;
   bases.emplace("constant", std::make_unique<WeightConstantSPO>(particles.getLattice()));
   RuntimeOptions options;
-  TrialWaveFunction unit(options), undefined(options);
+  TrialWaveFunction undefined(options);
   undefined.addComponent(std::make_unique<UndefinedRatio>());
   Libxml2Document xml;
   std::vector<std::unique_ptr<OperatorEstBase>> estimators;
@@ -127,10 +129,7 @@ TEST_CASE("Batched estimators preflight weights and ignore zero-weight wavefunct
                                                                 bases, particles));
   particles.update();
   for (auto& estimator : estimators)
-  {
-    testing::checkEstimatorWeightErrors(*estimator, particles, unit);
     testing::checkZeroWeight(*estimator, particles, undefined);
-  }
 #ifdef QMC_COMPLEX
   ParticleSet spinor_particles(particles.getSimulationCell());
   spinor_particles.getSpeciesSet().addSpecies("e");
@@ -143,34 +142,30 @@ TEST_CASE("Batched estimators preflight weights and ignore zero-weight wavefunct
       "<estimator type='MagnetizationDensity' name='mg'><parameter name='grid'>2 2 2</parameter>"
       "<parameter name='integrator'>montecarlo</parameter><parameter name='samples'>4</parameter></estimator>"));
   MagnetizationDensity magnetization(MagnetizationDensityInput(xml.getRoot()), spinor_particles);
-  testing::checkEstimatorWeightErrors(magnetization, spinor_particles, unit);
   testing::checkZeroWeight(magnetization, spinor_particles, undefined);
 #endif
 }
 
 TEST_CASE("A rank-local estimator weight error is not a collective exception", "[estimators][weight_contract_mpi]")
 {
-  auto& comm      = *OHMMS::Controller;
-  auto pool       = weightPool();
-  auto& particles = *pool.getParticleSet("e");
-  Libxml2Document xml;
-  REQUIRE(xml.parseFromString(
-      "<estimator type='SpinDensity' name='sd'><parameter name='grid'>2 2 2</parameter></estimator>"));
-  SpinDensityNew rank(SpinDensityInput(xml.getRoot()), particles.getLattice(), particles.getSpeciesSet());
-  auto crowd = rank.spawnCrowdClone();
+  auto& comm = *OHMMS::Controller;
+  QMCHamiltonian ham;
+  EstimatorManagerNew manager(ham, comm);
+  EstimatorManagerCrowd crowd(manager);
+  crowd.startBlock(1);
   OperatorEstBase::MCPWalker walker(2);
   walker.Weight = comm.rank() == comm.size() - 1 ? -0.5 : 1;
   testing::WeightCountingRandom rng;
   int caught = 0;
   try
   {
-    crowd->accumulate({walker}, {particles}, {}, {}, rng);
+    crowd.accumulate({walker}, {}, {}, {}, rng);
   }
   catch (const std::runtime_error& error)
   {
     caught = 1;
     CHECK(dynamic_cast<const UniformCommunicateError*>(&error) == nullptr);
-    CHECK(crowd->get_walkers_weight() == 0);
+    CHECK(crowd.get_block_weight() == 0);
   }
   comm.allreduce(caught);
   CHECK(caught == 1);

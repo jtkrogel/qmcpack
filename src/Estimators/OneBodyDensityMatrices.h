@@ -169,7 +169,6 @@ private:
                       TrialWaveFunction& psi,
                       const MCPWalker& walker,
                       RandomBase<FullPrecReal>& rng);
-  void validateParticles(const ParticleSet& particles) const;
   /// Reusable contraction storage. Real trial functions may require complex measurement arithmetic.
   template<class T>
   struct MeasurementBuffers
@@ -255,17 +254,12 @@ private:
   struct ProposalSource
   {
     const ParticleSet* source = nullptr;
-    std::string name;
     ParticleSet::ParticlePos positions;
-    Tensor<Real, OHMMS_DIM> cell;
     std::vector<Real> spins;
-    std::vector<int> groups;
-    std::vector<std::string> species, attributes;
-    SpeciesSet::AttribList_t attribute_values;
+    Tensor<Real, OHMMS_DIM> cell;
+    TinyVector<int, OHMMS_DIM> boundary_axes;
     Position twist;
-    std::array<int, OHMMS_DIM> boundary_axes;
-    int boundary = 0, table = 0;
-    bool spinor = false;
+    int table;
   };
   std::unique_ptr<ParticleSet> proposal_context_;
   std::vector<ProposalSource> proposal_sources_;

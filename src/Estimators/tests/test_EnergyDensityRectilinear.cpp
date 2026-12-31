@@ -207,76 +207,41 @@ TEST_CASE("Zero-weight energy measurements consume undefined reports and retain 
     CHECK(values(cell, 2) == 0);
   }
 }
-TEST_CASE("EnergyDensity preflights listener batches and crowd collection",
-          "[estimators][energy_direct][weight_contract]")
+TEST_CASE("EnergyDensity rejects incomplete listener batches before accumulation", "[estimators][energy_direct]")
 {
   auto pool       = energyPool();
   auto& particles = *pool.getParticleSet("e");
-  Lattice changed_lattice(particles.getLattice());
-  changed_lattice.R(0, 0) *= 2;
-  changed_lattice.reset();
-  const SimulationCell changed_cell(changed_lattice);
-  ParticleSet changed(changed_cell);
-  changed.create({2});
-  changed.R = particles.R;
   Libxml2Document input;
   REQUIRE(input.parseFromString("<estimator type='EnergyDensity' name='recover_energy' dynamic='e' static='ion'>" +
                                 full_grid + "</estimator>"));
   NEEnergyDensityEstimator estimator(EnergyDensityInput(input.getRoot()), pool.getPool());
   FakeRandom<double> rng;
-  for (const bool malformed_report : {false, true})
-  {
-    CAPTURE(malformed_report);
-    estimator.zero();
-    for (int walker = 0; walker < 2; ++walker)
-    {
-      Access::kinetic(estimator, walker, {1, 2});
-      Access::potential(estimator, walker, {3, 4});
-      Access::ionPotential(estimator, walker, {5});
-    }
-    if (malformed_report)
-      Access::ionPotential(estimator, 1, {5, 6});
-    OperatorEstBase::MCPWalker first(2), second(2);
-    first.Weight  = 1;
-    second.Weight = 2;
-    RefVector<ParticleSet> states{particles, malformed_report ? particles : changed};
-    CHECK_THROWS_AS(estimator.accumulate({first, second}, states, {}, {}, rng), std::runtime_error);
-    CHECK(estimator.getSampleCount() == 0);
-    CHECK(estimator.get_walkers_weight() == 0);
-    for (const auto value : Access::grid(estimator, 0))
-      CHECK(value == 0);
-    // Repair only the invalid input. Every valid report must still be present.
-    if (malformed_report)
-      Access::ionPotential(estimator, 1, {5});
-    CHECK_NOTHROW(estimator.accumulate({first, second}, {particles, particles}, {}, {}, rng));
-    CHECK(estimator.getSampleCount() == 2);
-    CHECK(estimator.get_walkers_weight() == 3);
-    const auto& grid = Access::grid(estimator, 0);
-    CHECK(grid(0, 0) + grid(1, 0) == 6);
-    CHECK(grid(0, 1) + grid(1, 1) == 9);
-    CHECK(grid(0, 2) + grid(1, 2) == 21);
-    CHECK(Access::ions(estimator)[0] == 15);
-  }
 
-  estimator.zero();
-  auto good = estimator.spawnCrowdClone();
-  REQUIRE(input.parseFromString(
-      "<estimator type='EnergyDensity' dynamic='e' static='ion'>"
-      "<parameter name='grid'>3 1 1</parameter><parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter>"
-      "<parameter name='corner'>0 0 0</parameter></estimator>"));
-  NEEnergyDensityEstimator bad(EnergyDensityInput(input.getRoot()), pool.getPool());
-  OperatorEstBase::MCPWalker walker(2);
-  walker.Weight = 1;
-  good->accumulate({walker}, {particles}, {}, {}, rng);
-  CHECK_THROWS_AS(estimator.collect({*good, bad}), std::runtime_error);
-  CHECK(estimator.get_walkers_weight() == 0);
+  for (int walker = 0; walker < 2; ++walker)
+  {
+    Access::kinetic(estimator, walker, {1, 2});
+    Access::potential(estimator, walker, {3, 4});
+    Access::ionPotential(estimator, walker, {5});
+  }
+  Access::ionPotential(estimator, 1, {5, 6});
+  OperatorEstBase::MCPWalker first(2), second(2);
+  first.Weight  = 1;
+  second.Weight = 2;
+  CHECK_THROWS_AS(estimator.accumulate({first, second}, {particles, particles}, {}, {}, rng), std::runtime_error);
   CHECK(estimator.getSampleCount() == 0);
+  CHECK(estimator.get_walkers_weight() == 0);
   for (const auto value : Access::grid(estimator, 0))
     CHECK(value == 0);
-  CHECK(good->get_walkers_weight() == 1);
-  CHECK_NOTHROW(estimator.collect({*good}));
-  CHECK(estimator.get_walkers_weight() == 1);
-  CHECK(estimator.getSampleCount() == 1);
+  // Repair only the invalid input. Every valid report must still be present.
+  Access::ionPotential(estimator, 1, {5});
+  CHECK_NOTHROW(estimator.accumulate({first, second}, {particles, particles}, {}, {}, rng));
+  CHECK(estimator.getSampleCount() == 2);
+  CHECK(estimator.get_walkers_weight() == 3);
+  const auto& grid = Access::grid(estimator, 0);
+  CHECK(grid(0, 0) + grid(1, 0) == 6);
+  CHECK(grid(0, 1) + grid(1, 1) == 9);
+  CHECK(grid(0, 2) + grid(1, 2) == 21);
+  CHECK(Access::ions(estimator)[0] == 15);
 }
 
 TEST_CASE("EnergyDensity records fixed-site grid indices across periodic and open axes", "[estimators][energy_direct]")

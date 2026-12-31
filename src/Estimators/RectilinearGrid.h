@@ -121,6 +121,8 @@ public:
     return result;
   }
 
+  Bounds measurementBounds() const;
+
   Bounds makeBounds() const
   {
     validateCell(simulation_);

@@ -446,10 +446,6 @@ TEST_CASE("1RDM density chains keep a fixed proposal across physical walker cont
   // Deliberately leave SuperCellEnum unchanged: the explicit axis mask matters.
   CHECK_THROWS_AS(estimator.accumulate({walker}, {second}, {psi}, {}, rng), std::runtime_error);
   ion_cell.getLattice().BoxBConds = original_boundary;
-  ions.getSpeciesSet().addAttribute("charge");
-  CHECK_THROWS_AS(estimator.accumulate({walker}, {second}, {psi}, {}, rng), std::runtime_error);
-  ions.getSpeciesSet().attribName.pop_back();
-  ions.getSpeciesSet().d_attrib.pop_back();
   const auto original_twist = ions.getTwist();
   ions.setTwist({0.1, 0, 0});
   CHECK_THROWS_AS(estimator.accumulate({walker}, {second}, {psi}, {}, rng), std::runtime_error);

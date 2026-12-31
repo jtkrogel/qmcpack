@@ -63,7 +63,6 @@ public:
                   const RefVector<TrialWaveFunction>& wfns,
                   const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecRealType>& rng) override;
-  void collect(const RefVector<OperatorEstBase>& estimators) override;
   void registerOperatorEstimator(hdf_archive& file) override;
   const EstimatorKSpaceGrid& getGrid() const { return *grid_; }
 
@@ -86,7 +85,6 @@ private:
   /// Contract ratios and phases for particles in [first, last) belonging to one species.
   void contract(size_t first, size_t last, size_t nk, Real* result);
   void evaluateMomentum(const ParticleSet& particles, Real weight);
-  void validateParticles(const ParticleSet& particles) const;
 
   static constexpr size_t k_tile = 64;
   const size_t num_particles_;

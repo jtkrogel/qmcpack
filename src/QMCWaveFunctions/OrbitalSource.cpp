@@ -14,6 +14,7 @@
 #include "QMCWaveFunctions/LCAO/LCAOrbitalSet.h"
 #include "QMCWaveFunctions/LCAO/GaussianOrbitalMetric.h"
 #include "hdf/hdf_archive.h"
+#include <cassert>
 #include <map>
 #ifdef QMC_COMPLEX
 #include "QMCWaveFunctions/BsplineFactory/SplineC2C.h"
@@ -312,8 +313,7 @@ public:
   std::unique_ptr<SPOSet> makeClone() const override { return std::make_unique<PackedC2RMeasurement>(*this); }
   void evaluateValue(const ParticleSet& particles, int particle, ValueVector& values) override
   {
-    if (values.size() > selection_.size())
-      throw std::runtime_error("1RDM basis: invalid packed C2R measurement extent");
+    assert(values.size() <= selection_.size());
     native_->evaluateValue(particles, particle, packed_values_);
     for (std::size_t i = 0; i < values.size(); ++i)
       values[i] = packed_values_[selection_[i]];
@@ -324,8 +324,8 @@ public:
                    GradVector& gradients,
                    ValueVector& laplacians) override
   {
-    if (values.size() > selection_.size() || gradients.size() < values.size() || laplacians.size() < values.size())
-      throw std::runtime_error("1RDM basis: invalid packed C2R derivative extent");
+    assert(values.size() <= selection_.size());
+    assert(gradients.size() >= values.size() && laplacians.size() >= values.size());
     native_->evaluateVGL(particles, particle, packed_values_, packed_gradients_, packed_laplacians_);
     for (std::size_t i = 0; i < values.size(); ++i)
     {

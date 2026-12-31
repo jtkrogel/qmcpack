@@ -70,24 +70,11 @@ private:
 
   void set_norm_factor();
 
-  struct ParticleLayout
-  {
-    std::string name;
-    std::vector<std::string> species;
-    std::vector<int> group_ids, populations;
-    int particles = 0;
-  };
-  static ParticleLayout layout(const ParticleSet& particles);
-  static void validateLayout(const ParticleSet& particles, const ParticleLayout& expected);
-  void validateParticles(const ParticleSet& particles) const;
-
   const ParticleSet& getParticleSet(const PSPool& psetpool, const std::string& psname) const;
 
 private:
   PairCorrelationInput input_;
-  ParticleLayout target_layout_;
   const ParticleSet* fixed_ = nullptr;
-  ParticleLayout fixed_layout_;
   Lattice lattice_;
   // Reused by AA evalRow; every crowd clone owns its rows.
   DistanceTable::DistRow aa_distances_;

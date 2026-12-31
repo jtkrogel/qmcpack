@@ -13,16 +13,14 @@ OrbitalProvenance concatenateOrbitalProvenance(const std::vector<OrbitalProvenan
   OrbitalProvenance result;
   for (const auto& component : components)
   {
-    if (component.size > result.functions.max_size() - result.functions.size())
-      throw std::overflow_error("Orbital provenance: composite size overflow");
     if (!component.provenance)
     {
+      if (component.size > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        throw std::overflow_error("Orbital provenance: component index overflow");
       for (std::size_t i = 0; i < component.size; ++i)
       {
         orbital_provenance::Function function;
-        function.sposet = component.name;
-        if (i > static_cast<std::size_t>(std::numeric_limits<int>::max()))
-          throw std::overflow_error("Orbital provenance: component index overflow");
+        function.sposet      = component.name;
         function.local_index = static_cast<int>(i);
         result.functions.push_back(std::move(function));
       }
@@ -31,8 +29,6 @@ OrbitalProvenance concatenateOrbitalProvenance(const std::vector<OrbitalProvenan
     const auto& info = *component.provenance;
     info.validate(component.size);
     const std::size_t offset = result.sources.size();
-    if (info.sources.size() > result.sources.max_size() - offset)
-      throw std::overflow_error("Orbital provenance: source count overflow");
     result.sources.insert(result.sources.end(), info.sources.begin(), info.sources.end());
     for (auto function : info.functions)
     {

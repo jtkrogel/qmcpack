@@ -64,16 +64,13 @@ public:
                   const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecRealType>& rng) override;
 
-  void collect(const RefVector<OperatorEstBase>& operator_estimators) override;
-
-
   /// Record source indices alongside the coefficient history when available.
   void registerOperatorEstimator(hdf_archive& file) override;
 
 private:
   SelfHealingOverlap(const SelfHealingOverlap& md) = default;
+
   std::size_t msd_index_ = 0;
-  std::size_t component_count_ = 0;
   std::vector<std::size_t> correlation_indices_;
   /// Full-precision staging prevents a bad later coefficient from poisoning a sample.
   Data contributions_;

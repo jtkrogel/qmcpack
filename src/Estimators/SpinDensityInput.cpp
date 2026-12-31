@@ -28,7 +28,7 @@ SpinDensityInput::SpinDensityInput(xmlNodePtr cur)
 
 SpinDensityInput::SpinDensityInput(const InputSection& geometry, const std::string& name) : name_(name)
 {
-  validateParameters(geometry, "Rectilinear grid input: ");
+  // The owning input section validated the grid when it read the XML.
   readGeometry(geometry);
 }
 

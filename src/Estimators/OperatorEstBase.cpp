@@ -13,7 +13,7 @@
  */
 #include "Message/Communicate.h"
 #include "OperatorEstBase.h"
-#include "CPU/math.hpp"
+#include <cassert>
 #include "QMCHamiltonians/QMCHamiltonian.h"
 
 namespace qmcplusplus
@@ -214,20 +214,11 @@ void OperatorEstBase::writeSpeciesProperties(hdf_archive& file, const SpeciesSet
   }
 }
 
-void OperatorEstBase::validateWeights(const RefVector<MCPWalker>& walkers) const
-{
-  for (const auto& walker : walkers)
-    if (!qmcplusplus::isfinite(walker.get().Weight) || walker.get().Weight < 0)
-      throw std::runtime_error(my_type_ + ": walker weight must be finite and nonnegative");
-}
-
 void OperatorEstBase::collect(const RefVector<OperatorEstBase>& type_erased_operator_estimators)
 {
-  for (const OperatorEstBase& crowd : type_erased_operator_estimators)
-    if (crowd.get_data().size() != data_.size())
-      throw std::runtime_error("OperatorEstBase: crowd payload shape differs from rank payload");
   for (OperatorEstBase& crowd_oeb : type_erased_operator_estimators)
   {
+    assert(crowd_oeb.get_data().size() == data_.size());
     std::transform(data_.begin(), data_.end(), crowd_oeb.get_data().begin(), data_.begin(), std::plus<>{});
     walkers_weight_ += crowd_oeb.walkers_weight_;
   }

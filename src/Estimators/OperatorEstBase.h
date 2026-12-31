@@ -64,6 +64,8 @@ public:
    *  data.
    *
    *  Assumptions:
+   *  * Crowd supplies matching walker, particle, wavefunction and Hamiltonian lists.
+   *    EstimatorManagerCrowd validates finite, nonnegative weights before dispatch.
    *  * when accumulate is not called for a step, the estimator still
    *  receives reports to its listener's from Hamiltonian operators.
    *  Existing estimators deal with this by using reporting functions
@@ -309,12 +311,6 @@ protected:
       throw std::runtime_error(my_type_ + " " + my_name_ + ": changed output field " + field +
                                " on continuation; use a new output series");
   }
-
-  /** Validate the whole local batch before any block sums or RNG state change.
-   * Batched VMC/DMC weights are finite and nonnegative; individual zeros are valid.
-   * Runtime faults can be rank-local and must not enter a communicator barrier.
-   */
-  void validateWeights(const RefVector<MCPWalker>& walkers) const;
 
   /** Shallow copy constructor!
    *  This alows us to keep the default copy constructors for derived classes which

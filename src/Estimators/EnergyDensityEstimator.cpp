@@ -13,6 +13,8 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include "EnergyDensityEstimator.h"
+#include "CPU/finite.hpp"
+#include <cassert>
 #include <limits>
 #include <string_view>
 
@@ -115,8 +117,7 @@ ListenerVector<NEEnergyDensityEstimator::Real>::ReportingFunction NEEnergyDensit
     CrowdEnergyValues<Real>& values)
 {
   return [&values](int walker, const std::string& component, const Vector<Real>& report) {
-    if (walker < 0)
-      throw std::runtime_error("EnergyDensity: negative listener walker index");
+    assert(walker >= 0);
 
     auto& rows = values[component];
     if (rows.size() <= static_cast<std::size_t>(walker))
@@ -145,26 +146,25 @@ void NEEnergyDensityEstimator::combineActiveReports(const CrowdEnergyValues<Real
   {
     const bool present = std::any_of(rows.begin(), rows.begin() + std::min(active, rows.size()),
                                      [](const auto& row) { return row.size() != 0; });
-    if (present)
+    if (!present)
+      continue;
+
+    if (rows.size() < active)
+      throw std::runtime_error("EnergyDensity: incomplete active-walker reports from " + name);
+
+    for (std::size_t walker = 0; walker < active; ++walker)
     {
-      if (rows.size() < active)
-        throw std::runtime_error("EnergyDensity: incomplete active-walker reports from " + name);
+      if (rows[walker].size() != particles)
+        throw std::runtime_error("EnergyDensity: wrong particle count in active report from " + name);
 
-      for (std::size_t walker = 0; walker < active; ++walker)
-      {
-        if (rows[walker].size() != particles)
-          throw std::runtime_error("EnergyDensity: wrong particle count in active report from " + name);
-
-        // Zero-weight walkers still need complete rows, but their energies can be undefined.
-        if (walkers[walker].get().Weight != 0)
-          for (std::size_t particle = 0; particle < particles; ++particle)
-          {
-            const FullPrecReal value = rows[walker][particle];
-            if (!qmcplusplus::isfinite(value) || !qmcplusplus::isfinite(result[walker][particle] + value))
-              throw std::runtime_error("EnergyDensity: nonfinite active report from " + name);
-            result[walker][particle] += value;
-          }
-      }
+      // Zero-weight walkers still need complete rows, but their energies can be undefined.
+      if (walkers[walker].get().Weight == 0)
+        continue;
+      auto& sum = result[walker];
+      for (std::size_t particle = 0; particle < particles; ++particle)
+        sum[particle] += rows[walker][particle];
+      if (!qmcplusplus::allFinite(sum.data(), sum.size()))
+        throw std::runtime_error("EnergyDensity: nonfinite active report from " + name);
     }
   }
 }
@@ -178,13 +178,9 @@ void NEEnergyDensityEstimator::recordActiveTerms(const CrowdEnergyValues<Real>& 
   for (std::size_t i = 0; i < report_names.size(); ++i)
   {
     const auto found = reports.find(report_names[i]);
-    if (found != reports.end())
-    {
-      const auto& rows = found->second;
-      if (std::any_of(rows.begin(), rows.begin() + std::min(active, rows.size()),
-                      [](const auto& row) { return row.size() != 0; }))
-        term_presence_[i * term_fields.size() + field] = 1;
-    }
+    // combineActiveReports has already established that active rows are complete.
+    if (active && found != reports.end() && !found->second.empty() && found->second.front().size() != 0)
+      term_presence_[i * term_fields.size() + field] = 1;
   }
 }
 
@@ -194,47 +190,7 @@ void NEEnergyDensityEstimator::accumulate(const RefVector<MCPWalker>& walkers,
                                           const RefVector<QMCHamiltonian>&,
                                           RandomBase<FullPrecReal>&)
 {
-  validateWeights(walkers);
-  if (walkers.size() != psets.size())
-    throw std::runtime_error("EnergyDensity: walker and particle-set counts differ");
-  if (walkers.size() > std::numeric_limits<std::uint64_t>::max() - sample_count_)
-    throw std::runtime_error("EnergyDensity: local measurement count exceeds uint64 range");
-
-  // Validate every known shape and geometry before consuming a report or
-  // depositing a particle. Scratch reductions may change during validation;
-  // the reports and persistent block sums remain intact on failure.
-  for (std::size_t walker = 0; walker < walkers.size(); ++walker)
-  {
-    if (psets[walker].get().getTotalNum() != dynamic_.getTotalNum())
-      throw std::runtime_error("EnergyDensity: dynamic particle population changed");
-    const auto& measured = psets[walker].get();
-    if (measured.groups() != dynamic_.groups() || measured.isSpinor() != dynamic_.isSpinor() ||
-        measured.GroupID.size() != dynamic_.GroupID.size() ||
-        !std::equal(measured.GroupID.begin(), measured.GroupID.end(), dynamic_.GroupID.begin()))
-      throw std::runtime_error("EnergyDensity: dynamic species partition or spinor mode changed");
-
-    const auto& current_cell = measured.getLattice();
-    if (current_cell.SuperCellEnum != dynamic_.getLattice().SuperCellEnum)
-      throw std::runtime_error("EnergyDensity: walker boundary mode differs from configured dynamic set");
-    for (int d = 0; d < 3; ++d)
-      if (current_cell.BoxBConds[d] != dynamic_.getLattice().BoxBConds[d])
-        throw std::runtime_error("EnergyDensity: walker boundary axes differ from configured dynamic set");
-    for (int i = 0; i < 3; ++i)
-      for (int j = 0; j < 3; ++j)
-        if (current_cell.R(i, j) != dynamic_.getLattice().R(i, j))
-          throw std::runtime_error("EnergyDensity: walker simulation cell differs from configured dynamic set");
-  }
-
-  const auto bounds = [&]() {
-    try
-    {
-      return geometry_.makeBounds();
-    }
-    catch (const UniformCommunicateError& error)
-    {
-      throw std::runtime_error(error.what());
-    }
-  }();
+  const auto bounds = geometry_.measurementBounds();
 
   // Sum the Hamiltonian contributions per particle before assigning particles to voxels.
   combineActiveReports(kinetic_values_, reduced_kinetic_, walkers, dynamic_.getTotalNum());
@@ -290,29 +246,13 @@ void NEEnergyDensityEstimator::evaluate(const ParticleSet& particles,
 
 void NEEnergyDensityEstimator::collect(const RefVector<OperatorEstBase>& estimators)
 {
-  // Check all crowd layouts and counts before modifying the rank accumulator.
-  auto collected_count = sample_count_;
-  for (const OperatorEstBase& erased : estimators)
-  {
-    const auto& crowd = dynamic_cast<const NEEnergyDensityEstimator&>(erased);
-    if (&dynamic_ != &crowd.dynamic_ || fixed_ != crowd.fixed_ ||
-        geometry_.parameters().grid != crowd.geometry_.parameters().grid ||
-        geometry_.lattice().R != crowd.geometry_.lattice().R || geometry_.corner() != crowd.geometry_.corner() ||
-        geometry_.isFolded() != crowd.geometry_.isFolded() || term_names_ != crowd.term_names_)
-      throw std::runtime_error("EnergyDensity: crowd measurement layout differs from rank layout");
-
-    if (crowd.sample_count_ > std::numeric_limits<std::uint64_t>::max() - collected_count)
-      throw std::runtime_error("EnergyDensity: crowd measurement count sum exceeds uint64 range");
-    collected_count += crowd.sample_count_;
-  }
-
   OperatorEstBase::collect(estimators);
-  sample_count_ = collected_count;
 
   // A term is present on this rank if any crowd reported it.
   for (const OperatorEstBase& erased : estimators)
   {
     const auto& crowd = static_cast<const NEEnergyDensityEstimator&>(erased);
+    sample_count_ += crowd.sample_count_;
     for (std::size_t i = 0; i < term_presence_.size(); ++i)
       term_presence_[i] |= crowd.term_presence_[i];
   }

@@ -14,6 +14,19 @@
 
 namespace qmcplusplus
 {
+RectilinearGrid::Bounds RectilinearGrid::measurementBounds() const
+{
+  // A changed cell can fail validation on just one rank during accumulation.
+  try
+  {
+    return makeBounds();
+  }
+  catch (const UniformCommunicateError& error)
+  {
+    throw std::runtime_error(error.what());
+  }
+}
+
 std::vector<std::string> RectilinearGrid::boundaryConditions() const
 {
   std::vector<std::string> boundaries;

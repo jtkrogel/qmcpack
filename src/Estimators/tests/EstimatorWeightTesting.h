@@ -6,9 +6,7 @@
 #include "TrialWaveFunction.h"
 #include "FakeRandom.h"
 #include "CPU/math.hpp"
-#include "Message/UniformCommunicateError.h"
 #include <cstring>
-#include <limits>
 
 namespace qmcplusplus::testing
 {
@@ -22,46 +20,6 @@ public:
   }
   size_t calls = 0;
 };
-
-inline void checkEstimatorWeightErrors(OperatorEstBase& estimator, ParticleSet& particles, TrialWaveFunction& psi)
-{
-  INFO("estimator=" << estimator.getMyType());
-  for (const double invalid : {-0.5, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()})
-  {
-    estimator.zero();
-    PooledData<double> before, after;
-    estimator.packData(before);
-    OperatorEstBase::Counters counters_before(estimator.getCounterDataSize()),
-        counters_after(estimator.getCounterDataSize());
-    estimator.packCounters(counters_before);
-    OperatorEstBase::MCPWalker first(particles.getTotalNum()), bad(particles.getTotalNum());
-    first.Weight = 2;
-    bad.Weight   = invalid;
-    WeightCountingRandom random;
-    bool caught = false;
-    try
-    {
-      estimator.accumulate({first, bad}, {particles, particles}, {psi, psi}, {}, random);
-    }
-    catch (const std::runtime_error& error)
-    {
-      caught = true;
-      // Such a fault may occur on only one rank. Production must take the
-      // nonuniform abort path rather than waiting in a communicator barrier.
-      CHECK(dynamic_cast<const UniformCommunicateError*>(&error) == nullptr);
-    }
-    CHECK(caught);
-    CHECK(random.calls == 0);
-    CHECK(qmcplusplus::isfinite(estimator.get_walkers_weight()));
-    CHECK(estimator.get_walkers_weight() == 0);
-    estimator.packData(after);
-    REQUIRE(before.size() == after.size());
-    if (before.size())
-      CHECK(std::memcmp(before.data(), after.data(), before.size() * sizeof(double)) == 0);
-    estimator.packCounters(counters_after);
-    CHECK(counters_before == counters_after);
-  }
-}
 
 inline void checkZeroWeight(OperatorEstBase& estimator, ParticleSet& particles, TrialWaveFunction& undefined_state)
 {

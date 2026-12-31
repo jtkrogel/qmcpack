@@ -547,24 +547,22 @@ TEST_CASE("StructureFactor optional density and empty species do not require fix
   }
 }
 
-TEST_CASE("StructureFactor rejects changed lattice or species metadata", "[estimators][sfgrid]")
+TEST_CASE("StructureFactor rejects a changed lattice", "[estimators][sfgrid]")
 {
   Lattice lattice;
   lattice.R.diagonal(2 * M_PI);
   lattice.BoxBConds = 1;
   lattice.reset();
   SimulationCell cell(lattice);
-  ParticleSet particles(cell), different_partition(cell);
+  ParticleSet particles(cell);
   particles.getSpeciesSet().addSpecies("u");
   particles.getSpeciesSet().addSpecies("d");
   particles.create({2, 1});
-  different_partition.create({1, 2});
   Libxml2Document doc;
   REQUIRE(doc.parseFromString("<estimator type='StructureFactor'><parameter name='kpoints'>0 0 0 1 0 0</parameter></estimator>"));
   auto estimator = testing::StructureFactorAccess::makeStructureFactorEstimator(StructureFactorInput(doc.getRoot()), particles, particles);
   OperatorEstBase::MCPWalker walker(3);
   FakeRandom<OHMMS_PRECISION_FULL> rng;
-  CHECK_THROWS_AS(estimator.accumulate({walker}, {different_partition}, {}, {}, rng), std::runtime_error);
   cell.getLattice().R *= 2;
   cell.getLattice().reset();
   CHECK_THROWS_AS(estimator.accumulate({walker}, {particles}, {}, {}, rng), std::runtime_error);

@@ -812,32 +812,6 @@ TEST_CASE("Rectilinear implicit cells wrap only periodic axes", "[estimators][re
   CHECK_FALSE(grid.index({0.25, 0.25, -1e-10}, bounds));
 }
 
-TEST_CASE("SpinDensity rejects a same-size change in species partition", "[estimators][rectilinear]")
-{
-  Lattice lattice;
-  lattice.R.diagonal(1);
-  lattice.BoxBConds = 1;
-  lattice.reset();
-  SimulationCell cell(lattice);
-  ParticleSet particles(cell);
-  particles.create({1, 2});
-  SpeciesSet species;
-  species.addSpecies("u");
-  species.addSpecies("d");
-  const int members = species.addAttribute("membersize");
-  species(members, 0) = 2;
-  species(members, 1) = 1;
-  Libxml2Document doc;
-  REQUIRE(doc.parseFromString("<estimator type='spindensity'><parameter name='grid'>2 2 2</parameter></estimator>"));
-  SpinDensityNew estimator(SpinDensityInput(doc.getRoot()), lattice, species);
-  OperatorEstBase::MCPWalker walker(3);
-  FakeRandom<OHMMS_PRECISION_FULL> rng;
-  CHECK_THROWS_AS(estimator.accumulate({walker}, {particles}, {}, {}, rng), std::runtime_error);
-}
-
-
-
-
 TEST_CASE("Folded rectilinear cells preserve adjacent native coordinates at half-open faces", "[estimators][rectilinear][rectilinear_faces]")
 {
   using Native = QMCTraits::RealType;

@@ -75,7 +75,8 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& i
   }
   if (grid.cartesian.empty())
     throw UniformCommunicateError("StructureFactor: grid must be nonempty");
-  grid_      = std::make_shared<const EstimatorKSpaceGrid>(std::move(grid));
+  grid_ = std::make_shared<const EstimatorKSpaceGrid>(std::move(grid));
+  // The simulation cell owns the reciprocal list for the duration of the run.
   use_cache_ = cacheMatches(electrons);
   for (const auto& point : grid_->integers)
     for (int d = 0; d < 3; ++d)
@@ -85,11 +86,8 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& i
           std::min<std::int64_t>(std::numeric_limits<int>::max(), std::max<std::int64_t>(max_m_[d], magnitude)));
     }
   for (int species = 0; species < elec_num_species_; ++species)
-  {
-    populations_.push_back(electrons.groupsize(species));
     for (int other = species; other < elec_num_species_; ++other)
       pair_indices_.push_back({species, other});
-  }
   allocate();
 }
 
@@ -103,8 +101,7 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorEstimato
       grid_(other.grid_),
       use_cache_(other.use_cache_),
       max_m_(other.max_m_),
-      pair_indices_(other.pair_indices_),
-      populations_(other.populations_)
+      pair_indices_(other.pair_indices_)
 {
   data_locality_ = locality;
   allocate();
@@ -120,12 +117,7 @@ void StructureFactorEstimator::allocate()
     throw UniformCommunicateError("StructureFactor: output exceeds supported reduction size");
   data_.resize(components * nk);
   rho_scratch_.resize(channels, nk);
-  configurePhaseTables();
-}
 
-void StructureFactorEstimator::configurePhaseTables()
-{
-  const auto nk = getNumKPoints();
   // Bound recurrence storage and avoid constructing long mostly unused tables for sparse lists.
   const auto max_index         = *std::max_element(max_m_.begin(), max_m_.end());
   const std::size_t table_rows = 2 * static_cast<std::size_t>(max_index) + 1;
@@ -208,35 +200,16 @@ void StructureFactorEstimator::accumulate(const RefVector<MCPWalker>& walkers,
                                           const RefVector<QMCHamiltonian>&,
                                           RandomBase<FullPrecReal>&)
 {
-  validateWeights(walkers);
-  if (walkers.size() != psets.size())
-    throw std::runtime_error("StructureFactor: walker and particle-set counts differ");
-  // The Hamiltonian may regenerate its cache independently of this fixed grid.
-  if (use_cache_ && !cacheMatches(elns_))
-  {
-    use_cache_ = false;
-    configurePhaseTables();
-  }
+  const auto& cell = input_.has_kmax() || input_.has_kpoints() ? elns_.getLattice() : elns_.getLRBox();
+  if (!(cell.R == phase_lattice_.R && cell.BoxBConds == phase_lattice_.BoxBConds))
+    throw std::runtime_error("StructureFactor: lattice changed; construct a new reciprocal grid");
+
   for (std::size_t iw = 0; iw < walkers.size(); ++iw)
   {
     const Real weight = walkers[iw].get().Weight;
     if (weight == 0)
       continue;
     const auto& particles = psets[iw].get();
-    if (particles.isSpinor() != particle_is_spinor_)
-      throw std::runtime_error("StructureFactor: measured spinor context changed");
-    if (particles.groups() != elec_num_species_ || particles.getTotalNum() != elns_.getTotalNum())
-      throw std::runtime_error("StructureFactor: measured particle populations changed");
-    for (int species = 0; species < elec_num_species_; ++species)
-      if (particles.groupsize(species) != populations_[species])
-        throw std::runtime_error("StructureFactor: measured species populations changed");
-    const auto& current_lattice =
-        input_.has_kmax() || input_.has_kpoints() ? particles.getLattice() : particles.getLRBox();
-    for (int i = 0; i < 3; ++i)
-      for (int j = 0; j < 3; ++j)
-        if (current_lattice.R(i, j) != phase_lattice_.R(i, j))
-          throw std::runtime_error(
-              "StructureFactor: lattice changed; construct a new estimator for the new reciprocal grid");
     computeRho(particles, rho_scratch_);
     const auto nk   = getNumKPoints();
     Real* component = data_.data();

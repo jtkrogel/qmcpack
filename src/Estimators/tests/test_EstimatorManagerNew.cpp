@@ -404,38 +404,6 @@ TEST_CASE("EstimatorManagerNew ignores zero-payload diagnostics", "[estimators][
 }
 
 
-TEST_CASE("Operator collection rejects every mismatched crowd before accumulating", "[estimators][operator_contract]")
-{
-  WeightedObservable rank, good, wrong;
-  good.get_data()[0] = 7;
-  wrong.get_data().resize(1);
-  CHECK_THROWS_AS(rank.collect({good, wrong}), std::runtime_error);
-  CHECK(rank.get_data()[0] == 0);
-  CHECK(good.get_data()[0] == 7);
-
-  QMCHamiltonian ham;
-  EstimatorManagerNew manager(ham, *OHMMS::Controller);
-  manager.addEstOperator(std::make_unique<WeightedObservable>());
-  std::vector<RefVector<OperatorEstBase>> crowds{{good}, {wrong}};
-  CHECK_THROWS_AS(manager.collectOperatorEstimators(crowds), std::runtime_error);
-  CHECK(good.get_data()[0] == 7);
-  WeightedObservable other_name("different");
-  crowds = {{good}, {other_name}};
-  CHECK_THROWS_AS(manager.collectOperatorEstimators(crowds), std::runtime_error);
-  CHECK(good.get_data()[0] == 7);
-  testing::EstimatorManagerNewTestAccess access(manager);
-  access.prepareBlockStorage();
-  manager.get_AverageCache()[0] = 19;
-  FakeEstimator invalid_scalar;
-  invalid_scalar.scalars.resize(manager.get_AverageCache().size() + 1);
-  CHECK_THROWS_AS(manager.collectMainEstimators({invalid_scalar}), std::runtime_error);
-  CHECK(manager.get_AverageCache()[0] == 19);
-  invalid_scalar.scalars.resize(1);
-  invalid_scalar.FirstIndex = -1;
-  CHECK_THROWS_AS(manager.collectMainEstimators({invalid_scalar}), std::runtime_error);
-  CHECK(manager.get_AverageCache()[0] == 19);
-}
-
 TEST_CASE("EstimatorManagerNew rejects unsafe and colliding output names", "[estimators][operator_contract]")
 {
   QMCHamiltonian ham;

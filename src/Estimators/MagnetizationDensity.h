@@ -16,7 +16,7 @@
 #include "Estimators/MagnetizationDensityInput.h"
 #include "Estimators/RectilinearGrid.h"
 #include "Particle/VirtualParticleSet.h"
-#include "CPU/math.hpp"
+#include <cassert>
 
 namespace qmcplusplus
 {
@@ -50,7 +50,6 @@ public:
                   const RefVector<TrialWaveFunction>& wfns,
                   const RefVector<QMCHamiltonian>& hams,
                   RandomBase<FullPrecReal>& rng) override;
-  void collect(const RefVector<OperatorEstBase>& estimators) override;
   size_t getFullDataSize() const override { return geometry_.parameters().npoints * DIM; }
   std::unique_ptr<OperatorEstBase> spawnCrowdClone() const override;
   void registerOperatorEstimator(hdf_archive& file) override;
@@ -75,19 +74,21 @@ private:
                                            VirtualParticleSet& virtuals,
                                            int particle,
                                            RandomBase<FullPrecReal>& rng);
-  void prepareNodes(RandomBase<FullPrecReal>* rng = nullptr);
+  void updateSpinPhases();
   template<class T>
   FullPrecValue integrateBySimpsonsRule(const std::vector<T>& values, FullPrecReal spacing) const
   {
-    if (values.size() < 3 || values.size() % 2 == 0 || !qmcplusplus::isfinite(spacing) || spacing <= 0)
-      throw std::runtime_error("MagnetizationDensity: invalid Simpson grid or spacing");
+    assert(values.size() >= 3 && values.size() % 2 == 1 && spacing > 0);
     FullPrecValue sum = FullPrecValue(values.front()) + FullPrecValue(values.back());
     for (size_t s = 1; s + 1 < values.size(); ++s)
       sum += (s % 2 ? FullPrecReal(4) : FullPrecReal(2)) * FullPrecValue(values[s]);
     return sum * (spacing / 3);
   }
-  void generateUniformGrid(std::vector<Real>& nodes, Real start, Real stop) const;
-  void generateRandomGrid(std::vector<Real>& nodes, RandomBase<FullPrecReal>& rng, Real start, Real stop) const;
+  void generateUniformGrid(std::vector<Real>& nodes, FullPrecReal start, FullPrecReal stop) const;
+  void generateRandomGrid(std::vector<Real>& nodes,
+                          RandomBase<FullPrecReal>& rng,
+                          FullPrecReal start,
+                          FullPrecReal stop) const;
   size_t computeBin(const Position& position, unsigned int component) const;
 
   MagnetizationDensityInput input_;

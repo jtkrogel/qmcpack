@@ -217,8 +217,8 @@ private:
    *  separately is the correct memory use vs. mpi message balance.
    */
   void reduceOperatorEstimators();
-  /// Reduce exact integral counters. Return false on rank zero when their sum overflows.
-  bool reduceOperatorCounters(OperatorEstBase& estimator);
+  /// Reduce integral counters separately from weighted observables.
+  void reduceOperatorCounters(OperatorEstBase& estimator);
   /** Write OperatorEstimator data to *.stat.h5
    *
    *  Note that OperatorEstimator owns its own observable_helpers
@@ -266,7 +266,6 @@ private:
   std::vector<FullPrecRealType> reduced_operator_weights_;
   OperatorEstBase::Counters counter_send_buffer_;
   OperatorEstBase::Counters counter_recv_buffer_;
-  OperatorEstBase::Counters counter_send_limbs_, counter_recv_limbs_;
   RefVector<OperatorEstBase> crowd_operator_refs_;
   void validateOperatorNames() const;
   ///manager of scalar data

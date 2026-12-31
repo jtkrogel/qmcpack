@@ -209,16 +209,16 @@ TEST_CASE("Batched managers collect genuinely absent local crowds", "[batched_re
   }
 }
 
-TEST_CASE("Batched reductions preserve a carry between counter limbs", "[batched_reduction]")
+TEST_CASE("Batched reductions preserve integer counts beyond double precision", "[batched_reduction]")
 {
   Communicate& comm = *OHMMS::Controller;
   QMCHamiltonian ham;
   EstimatorManagerNew manager(ham, comm);
   testing::EstimatorManagerNewTestAccess access(manager);
-  auto observable                      = std::make_unique<CountingObservable>();
-  auto& counter                        = *observable;
-  constexpr std::uint64_t low_limb_max = (std::uint64_t{1} << 32) - 1;
-  counter.count                        = comm.rank() == 0 ? low_limb_max : 2;
+  auto observable                     = std::make_unique<CountingObservable>();
+  auto& counter                       = *observable;
+  constexpr std::uint64_t large_count = (std::uint64_t{1} << 53) + 1;
+  counter.count                       = comm.rank() == 0 ? large_count : 2;
   OperatorEstBase::MCPWalker walker(1);
   walker.Weight = 1;
   FakeRandom<QMCTraits::FullPrecRealType> rng;
@@ -227,7 +227,7 @@ TEST_CASE("Batched reductions preserve a carry between counter limbs", "[batched
 
   access.reduceOperatorEstimators();
   if (comm.rank() == 0)
-    CHECK(counter.count == low_limb_max + 2 * std::uint64_t(comm.size() - 1));
+    CHECK(counter.count == large_count + 2 * std::uint64_t(comm.size() - 1));
 }
 
 TEST_CASE("Batched manager reports root file creation failure on every rank", "[batched_reduction]")

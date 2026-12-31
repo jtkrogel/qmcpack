@@ -30,84 +30,18 @@ Real shellVolume(Real lower, Real upper)
 }
 } // namespace
 
-PairCorrelationEstimator::ParticleLayout PairCorrelationEstimator::layout(const ParticleSet& particles)
-{
-  ParticleLayout result;
-  result.name      = particles.getName();
-  result.particles = particles.getTotalNum();
-  result.species   = particles.getSpeciesSet().speciesName;
-  result.group_ids.assign(particles.GroupID.begin(), particles.GroupID.end());
-  if (particles.groups() != result.species.size() || result.group_ids.size() != result.particles)
-    throw UniformCommunicateError("PairCorrelation: inconsistent particle/species layout for " + result.name);
-  std::vector<int> observed(particles.groups(), 0);
-  for (const int group : result.group_ids)
-  {
-    if (group < 0 || group >= observed.size())
-      throw UniformCommunicateError("PairCorrelation: invalid group ID for " + result.name);
-    ++observed[group];
-  }
-  for (int group = 0; group < particles.groups(); ++group)
-  {
-    result.populations.push_back(particles.groupsize(group));
-    if (result.populations.back() != observed[group])
-      throw UniformCommunicateError("PairCorrelation: inconsistent group population for " + result.name);
-  }
-  return result;
-}
-
-void PairCorrelationEstimator::validateLayout(const ParticleSet& particles, const ParticleLayout& expected)
-{
-  if (particles.getName() != expected.name || particles.getTotalNum() != expected.particles ||
-      particles.groups() != expected.populations.size() || particles.GroupID.size() != expected.group_ids.size() ||
-      particles.getSpeciesSet().speciesName != expected.species ||
-      !std::equal(particles.GroupID.begin(), particles.GroupID.end(), expected.group_ids.begin()))
-    throw std::runtime_error("PairCorrelation: particle/species layout changed for " + expected.name);
-  for (int group = 0; group < particles.groups(); ++group)
-    if (particles.groupsize(group) != expected.populations[group])
-      throw std::runtime_error("PairCorrelation: group population changed for " + expected.name);
-}
-
-void PairCorrelationEstimator::validateParticles(const ParticleSet& particles) const
-{
-  validateLayout(particles, target_layout_);
-  if (particles.isSpinor() != particle_is_spinor_)
-    throw std::runtime_error("PairCorrelation: measured spinor context changed");
-  for (int d = 0; d < OHMMS_DIM; ++d)
-  {
-    if (particles.getLattice().BoxBConds[d] != lattice_.BoxBConds[d])
-      throw std::runtime_error("PairCorrelation: target boundary conditions changed; reconstruct the estimator");
-    for (int j = 0; j < OHMMS_DIM; ++j)
-      if (particles.getLattice().R(d, j) != lattice_.R(d, j))
-        throw std::runtime_error("PairCorrelation: target cell changed; reconstruct the estimator");
-  }
-  if (particles.getLattice().Volume != lattice_.Volume ||
-      particles.getLattice().SuperCellEnum != lattice_.SuperCellEnum || d_aa_id_ >= particles.getNumDistTables())
-    throw std::runtime_error("PairCorrelation: target cell or AA table layout changed");
-  const auto& aa = particles.getDistTable(d_aa_id_);
-  if (&aa.get_origin() != &particles || aa.targets() != n_e_ || aa.sources() != n_e_)
-    throw std::runtime_error("PairCorrelation: invalid AA distance table");
-  if (fixed_)
-  {
-    if (ab_id_ >= particles.getNumDistTables())
-      throw std::runtime_error("PairCorrelation: missing fixed distance table");
-    const auto& ab = particles.getDistTable(ab_id_);
-    validateLayout(ab.get_origin(), fixed_layout_);
-    if (&ab.get_origin() == &particles || ab.targets() != n_e_ || ab.sources() != fixed_layout_.particles)
-      throw std::runtime_error("PairCorrelation: invalid fixed distance table");
-  }
-}
-
 PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& pci,
                                                    const PSPool& pset_pool,
                                                    ParticleSet& elecs,
                                                    DataLocality data_locality)
     : OperatorEstBase(data_locality, pci.get_name(), std::string{PairCorrelationInput::type_tag}),
       input_(pci),
-      target_layout_(layout(elecs)),
       lattice_(elecs.getLattice())
 {
   setOutputParticles(elecs);
   num_species_ = elecs.groups();
+  if (num_species_ == 0 || num_species_ != elecs.getSpeciesSet().size())
+    throw UniformCommunicateError("PairCorrelation: invalid target species layout");
   n_vec_.resize(num_species_, 0);
   for (int i = 0; i < num_species_; i++)
     n_vec_[i] = elecs.last(i) - elecs.first(i);
@@ -180,9 +114,10 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
       }
     if (!fixed_)
       fixed_ = &getParticleSet(pset_pool, fixed_name);
-    ab_id_        = elecs.addTable(*fixed_, DTModes::NEED_FULL_TABLE_ANYTIME);
-    fixed_layout_ = layout(*fixed_);
-    ab_offset_    = pair_counts_.size();
+    if (fixed_->groups() != fixed_->getSpeciesSet().size())
+      throw UniformCommunicateError("PairCorrelation: invalid fixed species layout");
+    ab_id_     = elecs.addTable(*fixed_, DTModes::NEED_FULL_TABLE_ANYTIME);
+    ab_offset_ = pair_counts_.size();
     for (int i = 0; i < fixed_->groups(); ++i)
       for (int j = 0; j < num_species_; ++j)
         pair_counts_.push_back(Real(fixed_->groupsize(i)) * n_vec_[j]);
@@ -216,14 +151,14 @@ void PairCorrelationEstimator::accumulate(const RefVector<MCPWalker>& walkers,
                                           const RefVector<QMCHamiltonian>& hams,
                                           RandomBase<FullPrecReal>& rng)
 {
-  validateWeights(walkers);
-  if (walkers.size() != psets.size())
-    throw std::runtime_error("PairCorrelation: inconsistent walker/ParticleSet counts");
-  // Validate the whole batch before mutating the block sums.
-  for (size_t iw = 0; iw < walkers.size(); ++iw)
-  {
-    validateParticles(psets[iw]);
-  }
+  if (walkers.empty())
+    return;
+
+  // The shell normalization was computed for the original simulation cell.
+  const auto& cell = psets.front().get().getLattice();
+  if (!(cell.R == lattice_.R && cell.BoxBConds == lattice_.BoxBConds))
+    throw std::runtime_error("PairCorrelation: target cell changed; reconstruct the estimator");
+
   for (int iw = 0; iw < walkers.size(); ++iw)
   {
     const Real weight = walkers[iw].get().Weight;
