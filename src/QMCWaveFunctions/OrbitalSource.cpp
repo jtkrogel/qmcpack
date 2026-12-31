@@ -32,6 +32,24 @@
 
 namespace qmcplusplus::orbital_source
 {
+std::optional<Lattice::Tensor_t> findPrimitiveCell(const SPOSet::SPOMap& sposets)
+{
+  // Only report a common primitive cell when all ES-HDF sources with cell data agree.
+  std::optional<Lattice::Tensor_t> cell;
+  for (const auto& [name, spo] : sposets)
+    if (const auto provenance = spo->getOrbitalProvenance())
+      for (const auto& source : provenance->sources)
+        if (source.format == "eshdf_plane_wave" && source.defining_cell)
+        {
+          Lattice::Tensor_t candidate;
+          std::copy(source.defining_cell->begin(), source.defining_cell->end(), candidate.begin());
+          if (cell && *cell != candidate)
+            return std::nullopt;
+          cell = candidate;
+        }
+  return cell;
+}
+
 namespace
 {
 // Hybrid and other derived SPOs can have different interpolation and storage.

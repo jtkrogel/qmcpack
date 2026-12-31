@@ -6,8 +6,13 @@
 #ifndef QMCPLUSPLUS_ORBITAL_SOURCE_H
 #define QMCPLUSPLUS_ORBITAL_SOURCE_H
 #include "QMCWaveFunctions/SPOSet.h"
+#include <optional>
+
 namespace qmcplusplus::orbital_source
 {
+/// Return the common ES-HDF primitive cell if the available source records agree.
+std::optional<Lattice::Tensor_t> findPrimitiveCell(const SPOSet::SPOMap& sposets);
+
 // Validate known phase/frame construction errors independently of normalization
 // mode. Numerical norm replacement cannot repair the selected orbital identity.
 void validateNativeConstruction(const SPOSet& functions, const Lattice& lattice);

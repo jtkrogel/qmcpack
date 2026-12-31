@@ -17,6 +17,8 @@
 #define QMCPLUSPLUS_LATTICE_ANALYZER_H
 #include "OhmmsPETE/TinyVector.h"
 #include "CrystalLattice.h"
+#include "CPU/math.hpp"
+#include <optional>
 
 namespace qmcplusplus
 {
@@ -208,6 +210,32 @@ struct LatticeAnalyzer<T, 1>
 
   inline T calcWignerSeitzRadius(TinyVector<SingleParticlePos, 1>& a) { return a[0] * 0.5; }
 };
+
+/// Find an integer matrix M such that supercell = M * primitive, with lattice vectors as rows.
+/// The tolerance applies to each entry of the transformation in primitive coordinates.
+template<typename T>
+std::optional<Tensor<int, 3>> findTilingMatrix(const Tensor<T, 3>& primitive,
+                                               const Tensor<T, 3>& supercell,
+                                               T tolerance)
+{
+  const T volume = det(primitive);
+  if (!qmcplusplus::isfinite(volume) || volume == 0)
+    return std::nullopt;
+
+  const auto transform = dot(supercell, inverse(primitive));
+  Tensor<int, 3> tiling;
+  for (int i = 0; i < 3; ++i)
+    for (int j = 0; j < 3; ++j)
+    {
+      const auto value   = transform(i, j);
+      const auto rounded = std::round(value);
+      if (!qmcplusplus::isfinite(value) || std::abs(value - rounded) > tolerance ||
+          std::abs(static_cast<double>(rounded)) > std::numeric_limits<int>::max())
+        return std::nullopt;
+      tiling(i, j) = static_cast<int>(rounded);
+    }
+  return tiling;
+}
 
 template<typename T>
 inline bool found_shorter_base(TinyVector<TinyVector<T, 3>, 3>& rb)

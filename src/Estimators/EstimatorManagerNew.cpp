@@ -23,6 +23,8 @@
 #include "CPU/math.hpp"
 
 #include "EstimatorManagerNew.h"
+#include "Particle/Lattice/LatticeAnalyzer.h"
+#include "QMCWaveFunctions/OrbitalSource.h"
 #include "EstimatorInputDelegates.h"
 #include "PairCorrelationInput.h"
 #include "SpinDensityNew.h"
@@ -185,45 +187,6 @@ bool EstimatorManagerNew::createScalarEstimator(ScalarEstimatorInput& input, Arg
 
 namespace
 {
-std::optional<Tensor<OperatorEstBase::Real, 3>> findPrimitiveCell(const TrialWaveFunction& wavefunction)
-{
-  // Only report a common primitive cell when all ES-HDF sources with cell data agree.
-  std::optional<Tensor<OperatorEstBase::Real, 3>> cell;
-  for (const auto& [name, spo] : wavefunction.getSPOMap())
-    if (const auto provenance = spo->getOrbitalProvenance())
-      for (const auto& source : provenance->sources)
-        if (source.format == "eshdf_plane_wave" && source.defining_cell)
-        {
-          Tensor<OperatorEstBase::Real, 3> candidate;
-          std::copy(source.defining_cell->begin(), source.defining_cell->end(), candidate.begin());
-          if (cell && *cell != candidate)
-            return std::nullopt;
-          cell = candidate;
-        }
-  return cell;
-}
-
-std::optional<Tensor<int, 3>> getTiling(const Tensor<OperatorEstBase::Real, 3>& primitive, const Lattice& simulation)
-{
-  if (simulation.SuperCellEnum != SUPERCELL_BULK || !qmcplusplus::isfinite(det(primitive)) || det(primitive) == 0)
-    return std::nullopt;
-
-  // The lattice vectors are rows, so the integer tiling matrix multiplies the primitive cell on the left.
-  const auto transform = dot(simulation.R, inverse(primitive));
-  Tensor<int, 3> tiling;
-  for (int i = 0; i < 3; ++i)
-    for (int j = 0; j < 3; ++j)
-    {
-      const auto value   = transform(i, j);
-      const auto rounded = std::round(value);
-      if (!qmcplusplus::isfinite(value) || std::abs(value - rounded) > 1e-6 ||
-          std::abs(rounded) > std::numeric_limits<int>::max())
-        return std::nullopt;
-      tiling(i, j) = static_cast<int>(rounded);
-    }
-  return tiling;
-}
-
 void validateTarget(const std::string& name,
                     const std::string& target,
                     const ParticleSet& pset,
@@ -276,8 +239,11 @@ void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
                                     "cannot construct an estimator from estimator input object.");
   }
 
-  const auto primitive_cell = operator_ests_.empty() ? std::nullopt : findPrimitiveCell(twf);
-  const auto tiling         = primitive_cell ? getTiling(*primitive_cell, pset.getLattice()) : std::nullopt;
+  const auto& lattice       = pset.getLattice();
+  const auto primitive_cell = !operator_ests_.empty() && lattice.SuperCellEnum == SUPERCELL_BULK
+      ? orbital_source::findPrimitiveCell(twf.getSPOMap())
+      : std::nullopt;
+  const auto tiling         = primitive_cell ? findTilingMatrix(*primitive_cell, lattice.R, 1e-6) : std::nullopt;
   for (auto& estimator : operator_ests_)
   {
     estimator->setOutputParticles(pset);
