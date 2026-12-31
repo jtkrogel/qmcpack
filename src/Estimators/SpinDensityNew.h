@@ -57,20 +57,24 @@ private:
   std::size_t getFullDataSize() const override { return full_data_size_; }
   static std::size_t checkedDataSize(const SpeciesSet& species, const RectilinearGrid& grid);
   void accumulateToData(std::size_t point, FullPrecRealType weight);
+
   struct Entry
   {
     std::size_t point;
     FullPrecRealType weight;
   };
+
   const SpinDensityInput input_;
   const SpeciesSet& species_;
   const std::vector<int> species_size_;
   RectilinearGrid grid_;
   const std::size_t full_data_size_;
+
   /// Maximum queued entries before a dense histogram costs less memory.
   const std::size_t sparse_limit_;
   std::vector<Entry> queue_;
   bool dense_queue_ = false;
+
   friend class testing::SpinDensityNewTests;
 };
 } // namespace qmcplusplus

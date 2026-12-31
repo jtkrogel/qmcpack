@@ -50,6 +50,8 @@ void RectilinearGrid::writeMetadata(hdf_archive& file) const
   file.write(std::abs(det(cell.R)) / parameters_.npoints, "reference_voxel_volume");
   file.write(std::string("Bohr^3"), "voxel_volume_units");
   writeInputBoolean(file, "folding", isFolded());
+
+  // Record both endpoints of each reduced axis, including the upper face of a periodic grid.
   file.push("bin_edges", true);
   for (int axis = 0; axis < 3; ++axis)
   {
@@ -71,6 +73,7 @@ void RectilinearGrid::validateMetadata(hdf_archive& file, const std::string& nam
       throw std::runtime_error(type + " " + name + ": changed output field " + field +
                                " on continuation; use a new output series");
   };
+
   require_field("grid", parameters_.grid);
   require_field("cell", lattice().R);
   require_field("corner", corner());
@@ -87,11 +90,13 @@ struct Expansion
 {
   std::array<double, 64> terms{};
   int size = 0;
+
   bool add(double value)
   {
     int used = 0;
     for (int i = 0; i < size; ++i)
     {
+      // Keep the exact rounding error as a separate term and carry the rounded sum forward.
       const double sum       = value + terms[i];
       const double recovered = sum - value;
       const double error     = (value - (sum - recovered)) + (terms[i] - recovered);
@@ -108,24 +113,30 @@ struct Expansion
     size = used;
     return true;
   }
+
   bool addProduct(double left, double right)
   {
     const double product = left * right;
     return add(std::fma(left, right, -product)) && add(product);
   }
+
   int sign() const { return size == 0 ? 0 : terms[size - 1] > 0 ? 1 : -1; }
 };
+
 bool safeExpansionInput(double value)
 {
   std::uint64_t bits;
   std::memcpy(&bits, &value, sizeof(bits));
   return (bits & 0x7fffffffffffffffULL) == 0 || (std::abs(value) >= 0x1p-256 && std::abs(value) <= 0x1p256);
 }
+
+// An empty bin with supported=true means the point lies outside an open face.
 struct DiagonalResult
 {
   bool supported;
   std::optional<int> bin;
 };
+
 DiagonalResult diagonalBin(const RectilinearGrid::Position& position,
                            const RectilinearGrid::Position& origin,
                            double length,
@@ -144,6 +155,7 @@ DiagonalResult diagonalBin(const RectilinearGrid::Position& position,
     return {false, {}};
   if (!safeExpansionInput(position[axis]) || !safeExpansionInput(origin[axis]) || !safeExpansionInput(length))
     return {false, {}};
+
   Expansion numerator;
   numerator.add(position[axis]);
   numerator.add(-origin[axis]);
@@ -156,20 +168,25 @@ DiagonalResult diagonalBin(const RectilinearGrid::Position& position,
       if (!numerator.addProduct(double((*images)[i]), (*image_cell)(i, axis)))
         return {false, {}};
     }
+
+  // Estimate the bin from the leading term, then check its two faces without division.
   const double approximate = numerator.size ? numerator.terms[numerator.size - 1] / length * bins : 0;
   if (!std::isfinite(approximate) || std::abs(approximate) >= 0x1p51)
     return {false, {}};
   std::int64_t candidate = static_cast<std::int64_t>(std::floor(approximate));
+
   Expansion scaled;
   for (int i = 0; i < numerator.size; ++i)
     if (!scaled.addProduct(numerator.terms[i], double(bins)))
       return {false, {}};
+
   const auto compare = [&](std::int64_t boundary) {
     Expansion difference = scaled;
     if (!difference.addProduct(-double(boundary), length))
       return 2;
     return length > 0 ? difference.sign() : -difference.sign();
   };
+
   for (int attempt = 0; attempt < 3; ++attempt)
   {
     const int lower = compare(candidate), upper = compare(candidate + 1);
@@ -207,6 +224,7 @@ std::optional<int> RectilinearGrid::preciseBin(const Tensor<Real, 3>& cell,
   for (int row = 0; row < 3; ++row)
     if (row != axis && cell(row, axis) != 0)
       diagonal_axis = false;
+
   // A diagonal reciprocal axis can be classified independently even when the
   // other two measurement axes have shear.
   if (diagonal_axis && cell(axis, axis) != 0)
@@ -215,6 +233,7 @@ std::optional<int> RectilinearGrid::preciseBin(const Tensor<Real, 3>& cell,
     if (result.supported)
       return result.bin;
   }
+
   // All inputs are finite doubles, hence exact binary rationals. Cramer's rule
   // resolves which side of a periodic face a stored point occupies, including
   // one-ulp Cartesian displacements lost by a composed double transformation.
@@ -222,6 +241,7 @@ std::optional<int> RectilinearGrid::preciseBin(const Tensor<Real, 3>& cell,
   using Rational = boost::multiprecision::cpp_rational;
   using Integer  = boost::multiprecision::cpp_int;
   using Matrix   = std::array<std::array<Rational, 3>, 3>;
+
   // Decode IEEE storage directly: surrounding fast-math programs may enable
   // DAZ/FTZ, which must not turn a stored subnormal into an exact zero here.
   const auto exact = [](double value) -> Rational {
@@ -241,6 +261,7 @@ std::optional<int> RectilinearGrid::preciseBin(const Tensor<Real, 3>& cell,
       result /= Integer(1) << -power;
     return result;
   };
+
   Matrix matrix;
   for (int i = 0; i < 3; ++i)
     for (int j = 0; j < 3; ++j)
@@ -252,6 +273,8 @@ std::optional<int> RectilinearGrid::preciseBin(const Tensor<Real, 3>& cell,
   const Rational volume = determinant(matrix);
   if (volume == 0)
     throw std::runtime_error("Rectilinear grid: singular cell in boundary classification");
+
+  // Cramer's rule gives the requested reduced coordinate by replacing one row of the cell matrix.
   for (int j = 0; j < 3; ++j)
   {
     matrix[axis][j] = exact(position[j]) - exact(origin[j]);
@@ -259,10 +282,13 @@ std::optional<int> RectilinearGrid::preciseBin(const Tensor<Real, 3>& cell,
       for (int i = 0; i < 3; ++i)
         matrix[axis][j] += Rational((*images)[i]) * exact((*image_cell)(i, j));
   }
+
   const Rational coordinate = determinant(matrix) / volume;
   const Integer denominator = boost::multiprecision::denominator(coordinate);
   if (!periodic && (coordinate < 0 || coordinate >= 1))
     return std::nullopt;
+
+  // Use a nonnegative remainder so negative periodic coordinates wrap into [0,1).
   Integer remainder = boost::multiprecision::numerator(coordinate);
   if (periodic)
   {
@@ -270,6 +296,7 @@ std::optional<int> RectilinearGrid::preciseBin(const Tensor<Real, 3>& cell,
     if (remainder < 0)
       remainder += denominator;
   }
+
   const Integer bin = remainder * bins / denominator;
   return bin.convert_to<int>();
 }

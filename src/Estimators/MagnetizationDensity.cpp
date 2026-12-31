@@ -31,6 +31,8 @@ MagnetizationDensity::MagnetizationDensity(MagnetizationDensityInput&& input, co
   quadrature_weights_.assign(nsamples_, FullPrecReal(1) / nsamples_);
   sin_nodes_.resize(nsamples_);
   cos_nodes_.resize(nsamples_);
+
+  // Simpson nodes and weights are fixed for the run. Both integration methods use the measure ds/(2*pi).
   if (integrator_ == Integrator::SIMPSONS)
   {
     for (int s = 0; s < nsamples_; ++s)
@@ -39,6 +41,7 @@ MagnetizationDensity::MagnetizationDensity(MagnetizationDensityInput&& input, co
     generateUniformGrid(spin_nodes_, 0, 2 * M_PI);
     updateSpinPhases();
   }
+
   if (input_.get_write_report())
     app_log() << "MagnetizationDensity " << my_name_ << ": grid " << geometry_.parameters().grid << ", samples "
               << nsamples_ << '\n';
@@ -108,14 +111,20 @@ TinyVector<MagnetizationDensity::FullPrecReal, 3> MagnetizationDensity::spinInte
     generateRandomGrid(spin_nodes_, rng, 0, 2 * M_PI);
     updateSpinPhases();
   }
+
+  // Change only the spin angle. All virtual positions coincide with the particle being measured.
   for (int s = 0; s < nsamples_; ++s)
     spin_displacements_[s] = spin_nodes_[s] - particles.spins[p];
   virtuals.makeMovesWithSpin(particles, p, position_displacements_, spin_displacements_);
+
   // Set the canonical native nodes exactly: subtract/add rounding otherwise
   // depends on the reference particle's spin and would misalign cached phases.
   for (int s = 0; s < nsamples_; ++s)
     virtuals.spins[s] = spin_nodes_[s];
   psi.evaluateRatios(virtuals, ratios_);
+
+  // The transverse Pauli kernels depend on the sum of the two spin angles. The longitudinal kernel uses their
+  // difference and the imaginary part of the ratio.
   const FullPrecReal ci = std::cos(FullPrecReal(particles.spins[p]));
   const FullPrecReal si = std::sin(FullPrecReal(particles.spins[p]));
   FullPrecReal mx = 0, my = 0, mz = 0;
@@ -144,13 +153,16 @@ void MagnetizationDensity::accumulate(const RefVector<MCPWalker>& walkers,
   // The walkers in a crowd share the same simulation cell.
   lattice_          = psets.front().get().getLattice();
   const auto bounds = geometry_.measurementBounds();
+
   for (size_t iw = 0; iw < walkers.size(); ++iw)
   {
     const FullPrecReal weight = walkers[iw].get().Weight;
     if (weight == 0)
       continue;
+
     auto& particles = psets[iw].get();
     walkers_weight_ += weight;
+
     // Distance tables may refer to this physical walker. Reuse within its
     // particle loop, then destroy before switching to another walker/source.
     std::unique_ptr<VirtualParticleSet> virtuals;
@@ -159,6 +171,7 @@ void MagnetizationDensity::accumulate(const RefVector<MCPWalker>& walkers,
       {
         if (!virtuals)
           virtuals = std::make_unique<VirtualParticleSet>(particles);
+
         const auto integral = spinIntegral(particles, wfns[iw], *virtuals, p, rng);
         for (int d = 0; d < DIM; ++d)
           data_[DIM * *bin + d] += weight * integral[d];
@@ -201,6 +214,7 @@ void MagnetizationDensity::registerOperatorEstimator(hdf_archive& file)
   h5desc_.clear();
   h5desc_.emplace_back(hdf_path(my_name_) / "species" / "0");
   h5desc_.back().set_dimensions({static_cast<int>(geometry_.parameters().npoints), DIM}, 0);
+
   writeVersionedMetadata(file, input_, schema_version, continuing, "cartesian_histogram");
   file.push(hdf_path(my_name_) / "output_metadata");
   geometry_.writeMetadata(file);

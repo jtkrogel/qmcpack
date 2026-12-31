@@ -56,11 +56,13 @@ void RectilinearGridInput::checkParticularValidity()
   setIfInInput(folding_, "folding");
   if (folding_ && !hasCustomCell())
     throw UniformCommunicateError(context + "folding requires an explicit cell");
+
   if (hasCustomCell())
   {
     const auto values = get<std::vector<Real>>("cell");
     if (values.size() != DIM * DIM)
       throw UniformCommunicateError(context + "cell must contain a 3 by 3 matrix");
+
     Tensor<Real, DIM> axes;
     for (int i = 0; i < DIM; ++i)
       for (int j = 0; j < DIM; ++j)
@@ -70,6 +72,7 @@ void RectilinearGridInput::checkParticularValidity()
           throw UniformCommunicateError(context + "cell vectors must be finite");
         axes(i, j) = value;
       }
+
     const Real volume = det(axes);
     if (!qmcplusplus::isfinite(volume) || volume == 0)
       throw UniformCommunicateError(context + "cell must have finite nonzero volume");
@@ -99,6 +102,7 @@ RectilinearGridInput::DerivedParameters RectilinearGridInput::calculateDerivedPa
     npoints *= grid[d];
   }
 
+  // Flatten (i,j,k) with the last index varying fastest.
   TinyVector<int, DIM> gdims;
   gdims[0] = npoints / grid[0];
   for (int d = 1; d < DIM; ++d)

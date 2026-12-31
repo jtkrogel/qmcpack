@@ -274,6 +274,8 @@ protected:
       if (output_particles_)
         validateSpeciesMetadata(file, *output_particles_);
     }
+
+    // Keep the original input snapshot when appending blocks to an existing instance.
     file.push(my_name_, true);
     if (!continuing)
     {
@@ -288,6 +290,7 @@ protected:
 
   /// Write common metadata with the instance group open.
   void writeOutputMetadata(hdf_archive& file, int schema_version, const std::string& representation) const;
+
   /// Require the same optional fixed particle set, species and positions on append.
   void validateFixedSpecies(hdf_archive& file, const ParticleSet* fixed) const;
 
@@ -298,6 +301,7 @@ protected:
   static void writeSpeciesMetadata(hdf_archive& file, const ParticleSet& particles, bool fixed = false);
 
   static void writeSpeciesProperties(hdf_archive& file, const SpeciesSet& species, int group, int population);
+
   /// Return true for a matching history, false for a new instance, and throw on mismatch.
   bool validateOutputIdentity(hdf_archive& file, int schema_version) const;
   void validateHistoryLayout(hdf_archive& file) const;

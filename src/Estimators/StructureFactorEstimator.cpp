@@ -44,12 +44,15 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& i
     throw UniformCommunicateError("StructureFactor: species metadata must match the measured ParticleSet");
   if (electrons.getLattice().SuperCellEnum == SUPERCELL_OPEN)
     throw UniformCommunicateError("StructureFactor: reciprocal grids require at least one periodic direction");
+
+  // An explicit grid uses the particle lattice. With no grid request, keep the simulation cell's k-point order.
   EstimatorKSpaceGrid grid;
   if (input.has_kmax() || input.has_kpoints())
   {
     std::array<bool, 3> directions{};
     for (int d = 0; d < 3; ++d)
       directions[d] = phase_lattice_.BoxBConds[d];
+
     if (input.has_kmax())
       grid = EstimatorKSpaceGrid::spherical(phase_lattice_, input.get_kmax(), {}, input.get_include_k0(), directions);
     else
@@ -69,15 +72,19 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& i
         if (!electrons.getLattice().BoxBConds[axis] && point[axis] != 0)
           throw UniformCommunicateError(
               "StructureFactor: the inherited reciprocal grid includes an open direction; specify kmax or kpoints");
+
     grid.integers = cached.getKpts();
     for (const auto& point : cached.getKptsCart())
       grid.cartesian.emplace_back(point);
   }
+
   if (grid.cartesian.empty())
     throw UniformCommunicateError("StructureFactor: grid must be nonempty");
   grid_ = std::make_shared<const EstimatorKSpaceGrid>(std::move(grid));
+
   // The simulation cell owns the reciprocal list for the duration of the run.
   use_cache_ = cacheMatches(electrons);
+
   for (const auto& point : grid_->integers)
     for (int d = 0; d < 3; ++d)
     {
@@ -85,6 +92,8 @@ StructureFactorEstimator::StructureFactorEstimator(const StructureFactorInput& i
       max_m_[d]            = static_cast<int>(
           std::min<std::int64_t>(std::numeric_limits<int>::max(), std::max<std::int64_t>(max_m_[d], magnitude)));
     }
+
+  // The lower triangle is the complex conjugate of the upper triangle.
   for (int species = 0; species < elec_num_species_; ++species)
     for (int other = species; other < elec_num_species_; ++other)
       pair_indices_.push_back({species, other});
@@ -111,6 +120,7 @@ void StructureFactorEstimator::allocate()
 {
   const std::size_t nk       = getNumKPoints();
   const std::size_t channels = elec_num_species_;
+
   // The real diagonal and complex upper triangle account for channels^2 components.
   const std::size_t components = channels * channels + (input_.get_write_rho() ? 2 * channels : 0);
   if (nk > static_cast<std::size_t>(std::numeric_limits<int>::max()) / components)
@@ -132,9 +142,11 @@ bool StructureFactorEstimator::cacheMatches(const ParticleSet& particles) const
 {
   if (!particles.hasSK())
     return false;
+
   const auto& cached = particles.getSimulationCell().getKLists();
   if (cached.getKpts().size() != grid_->integers.size())
     return false;
+
   for (std::size_t k = 0; k < getNumKPoints(); ++k)
     for (int d = 0; d < 3; ++d)
       if (cached.getKpts()[k][d] != grid_->integers[k][d] ||
@@ -159,6 +171,8 @@ void StructureFactorEstimator::computeRho(const ParticleSet& particles, Matrix<C
       return;
     }
   }
+
+  // Without a matching cache, reuse the phase factors within each particle tile when a table is available.
   for (int species = 0; species < particles.groups(); ++species)
   {
     const int first = particles.first(species);
@@ -171,6 +185,7 @@ void StructureFactorEstimator::computeRho(const ParticleSet& particles, Matrix<C
           for (int p = 0; p < count; ++p)
             position_tile_.data(d)[p] = particles.R[begin + p][d];
         phases_->compute(phase_lattice_, position_tile_, 0, count);
+
         for (std::size_t k = 0; k < getNumKPoints(); ++k)
         {
           Real real, imag;
@@ -179,6 +194,7 @@ void StructureFactorEstimator::computeRho(const ParticleSet& particles, Matrix<C
         }
       }
     else
+      // For sparse grids with large indices, evaluate the requested phases directly.
       for (std::size_t k = 0; k < getNumKPoints(); ++k)
       {
         Real real = 0, imag = 0;
@@ -209,8 +225,11 @@ void StructureFactorEstimator::accumulate(const RefVector<MCPWalker>& walkers,
     const Real weight = walkers[iw].get().Weight;
     if (weight == 0)
       continue;
+
     const auto& particles = psets[iw].get();
     computeRho(particles, rho_scratch_);
+
+    // Each diagonal stores |rho|^2. Cross terms store real and imaginary parts of conj(rho_a) * rho_b.
     const auto nk   = getNumKPoints();
     Real* component = data_.data();
     for (const auto& pair : pair_indices_)
@@ -234,6 +253,8 @@ void StructureFactorEstimator::accumulate(const RefVector<MCPWalker>& walkers,
         component += 2 * nk;
       }
     }
+
+    // The optional first moments follow all pair channels in the accumulation buffer.
     if (input_.get_write_rho())
       for (std::size_t channel = 0; channel < rho_scratch_.rows(); ++channel)
       {
@@ -245,6 +266,7 @@ void StructureFactorEstimator::accumulate(const RefVector<MCPWalker>& walkers,
         }
         component += 2 * nk;
       }
+
     walkers_weight_ += weight;
   }
 }
@@ -267,6 +289,7 @@ void StructureFactorEstimator::registerOperatorEstimator(hdf_archive& file)
   {
     requireOutputField(file, "kpoints", grid_->cartesian);
     validateFixedSpecies(file, ions_);
+
     bool previous_write_rho = false;
     if (!file.readEntry(previous_write_rho, my_name_ + "/input/writerho") ||
         previous_write_rho != input_.get_write_rho())
@@ -285,6 +308,7 @@ void StructureFactorEstimator::registerOperatorEstimator(hdf_archive& file)
   for (const auto& pair : pair_indices_)
     add_history("species/" + std::to_string(pair[0]) + "/" + std::to_string(pair[1]),
                 pair[0] == pair[1] ? std::vector<int>{nk} : std::vector<int>{nk, 2});
+
   if (input_.get_write_rho())
     for (int species = 0; species < elec_num_species_; ++species)
       add_history("rho/species/" + std::to_string(species), {nk, 2});
@@ -292,6 +316,7 @@ void StructureFactorEstimator::registerOperatorEstimator(hdf_archive& file)
   writeVersionedMetadata(file, input_, schema_version, continuing, "reciprocal_vector");
   file.push(my_name_);
   file.push("output_metadata");
+
   const std::string phase         = "rho_i(k)=sum_in_species_i exp(+i*k.r)";
   const std::string normalization = "weighted mean of conj(rho_i)*rho_j, with the self term on the diagonal";
   file.write(phase, "phase_convention");

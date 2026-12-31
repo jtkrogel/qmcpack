@@ -42,6 +42,7 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
   num_species_ = elecs.groups();
   if (num_species_ == 0 || num_species_ != elecs.getSpeciesSet().size())
     throw UniformCommunicateError("PairCorrelation: invalid target species layout");
+
   n_vec_.resize(num_species_, 0);
   for (int i = 0; i < num_species_; i++)
     n_vec_[i] = elecs.last(i) - elecs.first(i);
@@ -49,6 +50,7 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
 
   if (n_e_ <= 0)
     throw UniformCommunicateError("PairCorrelation requires a nonempty target particle set");
+
   d_aa_id_ = elecs.addTable(elecs, DTModes::ALL_OFF);
   aa_distances_.resize(n_e_);
   aa_displacements_.resize(n_e_);
@@ -68,6 +70,8 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
     throw UniformCommunicateError("PairCorrelation requires a finite positive normalization volume");
   if (!qmcplusplus::isfinite(rmax_) || rmax_ <= 0)
     throw UniformCommunicateError("PairCorrelation requires a finite positive cutoff");
+
+  // With both dr and num_bin specified, their product fixes the extent. Otherwise fit whole bins to the cutoff.
   num_bins_ = input_.get_nbins();
   if (input_.get_explicit_set_delta() && input_.get_explicit_set_nbins())
   {
@@ -88,10 +92,13 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
 
   if (static_cast<size_t>(num_species_) > static_cast<size_t>(std::numeric_limits<int>::max()) / num_species_)
     throw UniformCommunicateError("PairCorrelation: species-pair index range is too large");
+
+  // Map either ordering of a dynamic pair to one channel in the upper triangle.
   pair_ids_.resize(static_cast<size_t>(num_species_) * num_species_);
   for (int i = 0; i < num_species_; ++i)
     for (int j = 0; j < num_species_; ++j)
       pair_ids_[i * num_species_ + j] = gen_pair_id(i, j, num_species_);
+
   for (int i = 0; i < num_species_; ++i)
     for (int j = i; j < num_species_; ++j)
       pair_counts_.push_back(i == j ? Real(n_vec_[i]) * (n_vec_[i] - 1) / 2 : Real(n_vec_[i]) * n_vec_[j]);
@@ -104,6 +111,7 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
         throw UniformCommunicateError("PairCorrelation: each estimator accepts one fixed particle set");
       fixed_name = source;
     }
+
   if (!fixed_name.empty())
   {
     for (int k = 0; k < elecs.getNumDistTables(); ++k)
@@ -117,11 +125,14 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationInput& p
     if (fixed_->groups() != fixed_->getSpeciesSet().size())
       throw UniformCommunicateError("PairCorrelation: invalid fixed species layout");
     ab_id_     = elecs.addTable(*fixed_, DTModes::NEED_FULL_TABLE_ANYTIME);
+
+    // Fixed-dynamic channels follow the dynamic pairs, with the dynamic species varying fastest.
     ab_offset_ = pair_counts_.size();
     for (int i = 0; i < fixed_->groups(); ++i)
       for (int j = 0; j < num_species_; ++j)
         pair_counts_.push_back(Real(fixed_->groupsize(i)) * n_vec_[j]);
   }
+
   if (pair_counts_.size() > static_cast<size_t>(std::numeric_limits<int>::max()) / num_bins_)
     throw UniformCommunicateError("PairCorrelation: requested histogram is too large");
   data_.resize(num_bins_ * pair_counts_.size());
@@ -136,7 +147,7 @@ PairCorrelationEstimator::PairCorrelationEstimator(const PairCorrelationEstimato
   data_.resize(pce.data_.size());
 }
 
-// The value should match the index to norm_factor in set_norm_factor
+// Both orders of a species pair index the same row of norm_factor_.
 int PairCorrelationEstimator::gen_pair_id(const int ig, const int jg, const int ns)
 {
   if (jg < ig)
@@ -164,6 +175,8 @@ void PairCorrelationEstimator::accumulate(const RefVector<MCPWalker>& walkers,
     const Real weight = walkers[iw].get().Weight;
     if (weight == 0)
       continue;
+
+    // Visit the lower triangle of the distance table so each unordered pair contributes once.
     ParticleSet& pset = psets[iw];
     const auto& dii(pset.getDistTableAA(d_aa_id_));
     for (int iat = 1; iat < dii.centers(); ++iat)
@@ -182,6 +195,8 @@ void PairCorrelationEstimator::accumulate(const RefVector<MCPWalker>& walkers,
         }
       }
     }
+
+    // For distinct particle sets every entry in the rectangular table is a separate pair.
     if (fixed_)
     {
       const auto& ab           = pset.getDistTableAB(ab_id_);
@@ -203,6 +218,7 @@ void PairCorrelationEstimator::accumulate(const RefVector<MCPWalker>& walkers,
         }
       }
     }
+
     walkers_weight_ += weight;
   }
 }
@@ -223,10 +239,12 @@ void PairCorrelationEstimator::registerOperatorEstimator(hdf_archive& file)
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
   constexpr int schema_version = 0;
   const bool continuing        = validateOutputIdentity(file, schema_version);
+
   std::vector<Real> edges(static_cast<std::size_t>(num_bins_) + 1);
   for (int i = 0; i < num_bins_; ++i)
     edges[i] = i * delta_;
   edges.back() = rmax_;
+
   if (continuing)
   {
     requireOutputField(file, "bin_edges", edges);
@@ -239,6 +257,7 @@ void PairCorrelationEstimator::registerOperatorEstimator(hdf_archive& file)
     h5desc_.emplace_back(hdf_path(my_name_) / kind / std::to_string(i) / std::to_string(j));
     h5desc_.back().set_dimensions({num_bins_}, (h5desc_.size() - 1) * num_bins_);
   };
+
   for (int i = 0; i < num_species_; ++i)
     for (int j = i; j < num_species_; ++j)
       add_history("species", i, j);
@@ -264,6 +283,8 @@ void PairCorrelationEstimator::registerOperatorEstimator(hdf_archive& file)
   file.write(std::string("pair_count*normalization_volume/(pair_population*shell_volume)"), "normalization");
   if (fixed_)
     writeSpeciesMetadata(file, *fixed_, true);
+
+  // Write the number of possible pairs in the same order as the histogram slices.
   int channel           = 0;
   const auto write_pair = [&](const char* kind, int i, int j) {
     file.push(hdf_path(kind) / std::to_string(i) / std::to_string(j), true);
@@ -290,6 +311,8 @@ void PairCorrelationEstimator::set_norm_factor()
     const Real shell_volume = shellVolume(lower, upper);
     if (!qmcplusplus::isfinite(shell_volume) || shell_volume <= 0)
       throw UniformCommunicateError("PairCorrelation: shell volume is not representable");
+
+    // Divide by the expected shell count for uniform particles. An empty channel stays zero.
     for (std::size_t channel = 0; channel < pair_counts_.size(); ++channel)
     {
       norm_factor_(channel, bin) = pair_counts_[channel] > 0 ? volume_ / (pair_counts_[channel] * shell_volume) : 0;

@@ -42,6 +42,7 @@ bool OperatorEstBase::validateOutputIdentity(hdf_archive& file, int schema_versi
 {
   if (!file.is_group(my_name_))
     return false;
+
   const std::string metadata = my_name_ + "/output_metadata";
   int existing_version       = -1;
   std::string existing_name, existing_type;
@@ -60,6 +61,7 @@ void OperatorEstBase::validateHistoryLayout(hdf_archive& file) const
     requireOutputField(file, "wavefunction", output_wavefunction_);
   if (!output_hamiltonian_.empty())
     requireOutputField(file, "hamiltonian", output_hamiltonian_);
+
   if (output_particles_)
   {
     const auto& lattice = output_particles_->getLattice();
@@ -72,6 +74,8 @@ void OperatorEstBase::validateHistoryLayout(hdf_archive& file) const
     if (lattice.SuperCellEnum != SUPERCELL_OPEN)
       requireOutputField(file, "twist", output_particles_->getTwist());
   }
+
+  // All histories of this instance must resume at the same block.
   if (h5desc_.empty())
     return;
   const hsize_t blocks = h5desc_.front().validateLayout(file);
@@ -89,16 +93,19 @@ void OperatorEstBase::writeOutputMetadata(hdf_archive& file,
   file.write(my_name_, "name");
   file.write(schema_version, "schema_version");
   file.write(representation, "representation");
+
   if (!output_wavefunction_.empty())
     file.write(output_wavefunction_, "wavefunction");
   if (!output_hamiltonian_.empty())
     file.write(output_hamiltonian_, "hamiltonian");
+
   writeParticleContext(file);
   if (output_particles_)
   {
     writeMeasurementCell(file, *output_particles_);
     writeSpeciesMetadata(file, *output_particles_);
   }
+
   if (output_tile_matrix_)
   {
     file.write(*output_tile_matrix_, "tile_matrix");
@@ -122,15 +129,18 @@ void OperatorEstBase::writeMeasurementCell(hdf_archive& file, const ParticleSet&
   const auto& lattice           = particles.getLattice();
   const std::string particleset = particles.getName();
   file.write(particleset, "particleset");
+
   std::vector<std::string> boundaries;
   for (int axis = 0; axis < QMCTraits::DIM; ++axis)
     boundaries.emplace_back(lattice.BoxBConds[axis] ? "periodic" : "open");
   file.write(boundaries, "simulation_boundary_conditions");
+
   if (lattice.getExplicitlyDefined() || lattice.SuperCellEnum != SUPERCELL_OPEN)
   {
     file.write(lattice.R, "simulation_cell");
     file.write(std::string("Bohr"), "simulation_cell_units");
   }
+
   if (lattice.SuperCellEnum != SUPERCELL_OPEN)
   {
     file.write(TinyVector<Real, QMCTraits::DIM>(particles.getTwist()), "twist");
@@ -144,11 +154,14 @@ void OperatorEstBase::validateSpeciesMetadata(hdf_archive& file, const ParticleS
   requireOutputField(file, fixed ? "fixed_particleset" : "particleset", std::string(particles.getName()));
   if (file.is_group(my_name_ + "/output_metadata/" + species_path + std::to_string(particles.groups())))
     throw std::runtime_error(my_type_ + " " + my_name_ + ": species count changed on continuation");
+
   for (int group = 0; group < particles.groups(); ++group)
   {
     const auto path = species_path + std::to_string(group) + "/";
     requireOutputField(file, path + "name", particles.getSpeciesSet().speciesName.at(group));
     requireOutputField(file, path + "population", particles.groupsize(group));
+
+    // A fixed-site history identifies a particle by its position in the species slice.
     if (fixed && particles.groupsize(group) > 0)
     {
       Matrix<Real> previous;
@@ -156,6 +169,7 @@ void OperatorEstBase::validateSpeciesMetadata(hdf_archive& file, const ParticleS
       if (!file.readEntry(previous, dataset) || previous.rows() != particles.groupsize(group) ||
           previous.cols() != QMCTraits::DIM)
         throw std::runtime_error(my_type_ + " " + my_name_ + ": fixed position shape changed");
+
       for (int p = particles.first(group); p < particles.last(group); ++p)
         for (int axis = 0; axis < QMCTraits::DIM; ++axis)
           if (previous(p - particles.first(group), axis) != particles.R[p][axis])
@@ -168,12 +182,15 @@ void OperatorEstBase::writeSpeciesMetadata(hdf_archive& file, const ParticleSet&
 {
   if (fixed)
     file.write(std::string(particles.getName()), "fixed_particleset");
+
   const auto& species = particles.getSpeciesSet();
   file.push(fixed ? "fixed_species" : "species", true);
   for (int group = 0; group < particles.groups(); ++group)
   {
     file.push(std::to_string(group), true);
     writeSpeciesProperties(file, species, group, particles.groupsize(group));
+
+    // Store both the species-local row order and the corresponding particle-set indices.
     if (fixed)
     {
       Matrix<Real> positions(particles.groupsize(group), QMCTraits::DIM);
@@ -184,6 +201,7 @@ void OperatorEstBase::writeSpeciesMetadata(hdf_archive& file, const ParticleSet&
         for (int axis = 0; axis < QMCTraits::DIM; ++axis)
           positions(particle - particles.first(group), axis) = particles.R[particle][axis];
       }
+
       if (!particle_indices.empty())
       {
         file.write(particle_indices, "particle_indices");
@@ -200,6 +218,7 @@ void OperatorEstBase::writeSpeciesProperties(hdf_archive& file, const SpeciesSet
 {
   file.write(species.speciesName.at(group), "name");
   file.write(population, "population");
+
   const int charge = species.findAttribute("charge");
   const int mass   = species.findAttribute("mass");
   if (charge >= 0)

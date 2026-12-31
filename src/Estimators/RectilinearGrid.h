@@ -48,10 +48,12 @@ public:
   {
     if (!custom_ && simulation.SuperCellEnum == SUPERCELL_OPEN)
       throw UniformCommunicateError("Rectilinear grid: open simulations require an explicit measurement cell");
+
     if (folding_)
     {
       if (!custom_ || simulation.SuperCellEnum != SUPERCELL_BULK)
         throw UniformCommunicateError("Rectilinear grid: folding requires a custom cell and fully periodic simulation");
+
       Tensor<Real, 3> rounded;
       for (int i = 0; i < 3; ++i)
       {
@@ -75,6 +77,8 @@ public:
       }
       if (!qmcplusplus::isfinite(det(rounded)) || det(rounded) == 0)
         throw UniformCommunicateError("Rectilinear grid: singular folding transformation");
+
+      // Store the folded axes in simulation cell coordinates so they follow changes to the lattice.
       folded_u_.emplace();
       for (int i = 0; i < 3; ++i)
       {
@@ -84,6 +88,7 @@ public:
       }
       folded_u_->reset();
     }
+
     // Validate image enumeration before any histogram allocation.
     makeBounds();
   }
@@ -109,12 +114,14 @@ public:
   bool isFolded() const { return folding_; }
   bool hasCustomCell() const { return bool(custom_); }
   Position corner() const { return custom_ && !folding_ ? parameters_.corner : simulation_.toCart(corner_u_); }
+
   Lattice lattice() const
   {
     if (!custom_)
       return simulation_;
     if (!folding_)
       return *custom_;
+
     Lattice result;
     result.R = cellTensor();
     result.reset();
@@ -130,10 +137,12 @@ public:
       throw UniformCommunicateError("Rectilinear grid: folding requires a fully periodic simulation");
     if (!custom_ && simulation_.SuperCellEnum == SUPERCELL_OPEN)
       throw UniformCommunicateError("Rectilinear grid: open simulations require an explicit measurement cell");
+
     Bounds bounds;
     bounds.cell         = cellTensor();
     bounds.inverse_cell = !custom_ ? simulation_.G : folding_ ? inverse(bounds.cell) : custom_->G;
     bounds.origin       = corner();
+
     // Bound the error of the stored inverse through its residual, rather than
     // assuming a well-conditioned cell. The particle-side bound also includes
     // absolute products, so cancellation cannot hide a bin-face ambiguity.
@@ -157,8 +166,11 @@ public:
         bounds.precise_only = true;
       residual_norm = std::max(residual_norm, column_residual);
     }
+
     if (!bounds.precise_only)
       bounds.inverse_error = residual_norm / (1 - residual_norm);
+
+    // A grid with the simulation axes can wrap individual coordinates directly, even with a shifted origin.
     bool same_axes = custom_.has_value() && !folding_;
     if (same_axes)
       for (int i = 0; i < 3; ++i)
@@ -167,8 +179,10 @@ public:
     bounds.direct_map = !custom_ || folding_ || same_axes || simulation_.SuperCellEnum == SUPERCELL_OPEN;
     for (int d = 0; d < 3; ++d)
       bounds.wrap_axes[d] = folding_ || ((!custom_ || same_axes) && simulation_.BoxBConds[d]);
+
     if (!custom_ || folding_ || simulation_.SuperCellEnum == SUPERCELL_OPEN)
       return bounds;
+
     // Retain these conservative image bounds even for the full-cell fast path,
     // so callers can compare it directly with the general image-search oracle.
     bounds.lo                = simulation_.toUnit(parameters_.corner);
@@ -191,6 +205,7 @@ public:
       if (!qmcplusplus::isfinite(column_residual) || column_residual >= Real(0.5))
         throw UniformCommunicateError("Rectilinear grid: simulation inverse cannot bound periodic images precisely");
     }
+
     bounds.image_inverse_error     = simulation_residual / (1 - simulation_residual);
     bounds.image_transformed_scale = std::max({std::abs(bounds.lo[0]), std::abs(bounds.lo[1]), std::abs(bounds.lo[2])});
     for (int d = 0; d < 3; ++d)
@@ -199,6 +214,8 @@ public:
       for (int c = 0; c < 3; ++c)
         bounds.image_error_scale[d] += std::abs(parameters_.corner[c] * simulation_.G(c, d));
     }
+
+    // Project each grid edge onto the simulation axes. Its sign selects which end of the bounding box grows.
     for (int i = 0; i < 3; ++i)
     {
       const auto axis = simulation_.toUnit(custom_->Rv[i]);
@@ -210,6 +227,7 @@ public:
           bounds.image_error_scale[d] += std::abs(custom_->Rv[i][c] * simulation_.G(c, d));
       }
     }
+
     std::size_t candidates = 1;
     for (int d = 0; d < 3; ++d)
       if (simulation_.BoxBConds[d])
@@ -229,6 +247,8 @@ public:
   {
     if (bounds.direct_map)
       return affineIndex(position, bounds);
+
+    // For a custom cell, enumerate only simulation images whose reduced coordinates can enter its bounding box.
     const auto simulation_u = simulation_.toUnit(position);
     std::array<std::int64_t, 3> lo{}, hi{};
     for (int d = 0; d < 3; ++d)
@@ -244,10 +264,12 @@ public:
             bounds.image_inverse_error *
                 (bounds.image_transformed_scale +
                  std::max({std::abs(simulation_u[0]), std::abs(simulation_u[1]), std::abs(simulation_u[2])}));
+
         // Larger uncertainty makes integer image enumeration unreliable. This
         // check also bounds the conversions below well within int64 range.
         if (!qmcplusplus::isfinite(padding) || padding > Real(0.25))
           throw std::runtime_error("Rectilinear grid: coordinates exceed precise periodic-image range");
+
         const Real lower = std::ceil(bounds.lo[d] - simulation_u[d] - padding);
         const Real upper = std::floor(bounds.hi[d] - simulation_u[d] + padding);
         if (lower < Real(std::numeric_limits<std::int64_t>::min()) ||
@@ -259,6 +281,7 @@ public:
           return std::nullopt;
       }
     }
+
     // Translate the stored Cartesian position directly. Canonicalizing through
     // u-floor(u) first can erase a small negative coordinate before clipping.
     for (auto i = lo[0]; i <= hi[0]; ++i)
@@ -270,6 +293,7 @@ public:
           for (int axis = 0; axis < 3; ++axis)
             for (int component = 0; component < 3; ++component)
               translation_scale += std::abs(Real(images[axis]) * simulation_.R(axis, component));
+
           if (auto point = affineIndex(position + Real(i) * simulation_.Rv[0] + Real(j) * simulation_.Rv[1] +
                                            Real(k) * simulation_.Rv[2],
                                        bounds, &position, &images, translation_scale))
@@ -288,12 +312,14 @@ private:
                                        bool periodic,
                                        const Tensor<Real, 3>* image_cell         = nullptr,
                                        const std::array<std::int64_t, 3>* images = nullptr);
+
   Tensor<Real, 3> cellTensor() const
   {
     if (!custom_)
       return simulation_.R;
     if (!folding_)
       return custom_->R;
+
     Tensor<Real, 3> cell;
     for (int i = 0; i < 3; ++i)
     {
@@ -303,6 +329,7 @@ private:
     }
     return cell;
   }
+
   static Parameters validatedParameters(const RectilinearGridInput& input,
                                         const Lattice& simulation,
                                         const std::optional<Lattice>& custom)
@@ -312,6 +339,7 @@ private:
       validateCell(*custom);
     return input.calculateDerivedParameters(custom ? *custom : simulation);
   }
+
   static void validateCell(const Lattice& lattice)
   {
     for (int i = 0; i < 3; ++i)
@@ -321,6 +349,7 @@ private:
     if (!qmcplusplus::isfinite(det(lattice.R)) || det(lattice.R) == 0)
       throw UniformCommunicateError("Rectilinear grid: cell must be finite and nonsingular");
   }
+
   static Real wrapped(Real u)
   {
     const Real value = u - std::floor(u);
@@ -329,6 +358,7 @@ private:
     // integer coordinates already have zero remainder and belong to voxel zero.
     return value >= 1 ? std::nextafter(Real(1), Real(0)) : value;
   }
+
   std::optional<std::size_t> affineIndex(const Position& position,
                                          const Bounds& bounds,
                                          const Position* original                  = nullptr,
@@ -341,10 +371,12 @@ private:
     {
       coordinate_scale += std::abs(position[d]) + std::abs(bounds.origin[d]);
     }
+
     const auto u                   = dot(position - bounds.origin, bounds.inverse_cell);
     const Real inverse_uncertainty = bounds.inverse_error * std::max({std::abs(u[0]), std::abs(u[1]), std::abs(u[2])});
     const Real roundoff_scale      = 64 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), coordinate_scale);
     const Position uncertainty     = roundoff_scale * bounds.inverse_column_norm + Position(inverse_uncertainty);
+
     // One bulk bit classification avoids nine scalar runtime calls in the
     // ordinary particle path while remaining valid under fast-math.
     const std::array<Real, 9> values{stored[0], stored[1],      stored[2],      u[0],          u[1],
@@ -363,12 +395,15 @@ private:
         const bool outside = !bounds.wrap_axes[d] && (u[d] < 0 || u[d] >= 1);
         if (outside && std::abs(u[d] - (u[d] < 0 ? 0 : 1)) > uncertainty[d])
           return std::nullopt;
+
+        // Accept a bin only if the coordinate uncertainty cannot reach a bin edge.
         const Real fraction = bounds.wrap_axes[d] ? wrapped(u[d]) : u[d];
         const Real scaled   = parameters_.grid[d] * fraction;
         precise = outside || std::abs(scaled - std::nearbyint(scaled)) <= parameters_.grid[d] * uncertainty[d];
         if (!precise)
           bin = std::min(static_cast<int>(scaled), parameters_.grid[d] - 1);
       }
+
       if (precise)
       {
         const auto result = preciseBin(bounds.cell, stored, bounds.origin, d, parameters_.grid[d], bounds.wrap_axes[d],
@@ -381,6 +416,7 @@ private:
     }
     return point;
   }
+
   const Lattice& simulation_;
   std::optional<Lattice> custom_;
   bool folding_;

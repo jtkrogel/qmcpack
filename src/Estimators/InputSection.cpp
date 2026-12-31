@@ -388,15 +388,18 @@ void writeInputBoolean(hdf_archive& file, const std::string& key, bool value)
   // recognized by h5py as bool, rather than the legacy integer bool proxy.
   if (file.top() < 0)
     return;
+
   const hid_t type = H5Tenum_create(H5T_NATIVE_UCHAR);
   unsigned char no = 0, yes = 1, stored = value ? yes : no;
   H5Tenum_insert(type, "FALSE", &no);
   H5Tenum_insert(type, "TRUE", &yes);
+
   const hid_t space = H5Screate(H5S_SCALAR);
   hid_t dataset     = H5Dopen(file.top(), key.c_str(), H5P_DEFAULT);
   if (dataset < 0)
     dataset = H5Dcreate(file.top(), key.c_str(), type, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
   const herr_t result = dataset < 0 ? -1 : H5Dwrite(dataset, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, &stored);
+
   if (dataset >= 0)
     H5Dclose(dataset);
   H5Sclose(space);
@@ -429,6 +432,7 @@ void InputSection::writeInputValue(hdf_archive& file, const std::string& key, co
     file.write(*p, key);
     return;
   }
+
   if (const auto* p = std::any_cast<TinyVector<int, OHMMS_DIM>>(&value))
   {
     file.write(*p, key);
@@ -454,6 +458,8 @@ void InputSection::writeInputValue(hdf_archive& file, const std::string& key, co
     file.write(*p, key);
     return;
   }
+
+  // Repeated elements may have different types. Number the children in their original order.
   if (const auto* p = std::any_cast<std::vector<std::any>>(&value))
   {
     file.push(key, true);
@@ -464,6 +470,7 @@ void InputSection::writeInputValue(hdf_archive& file, const std::string& key, co
     file.pop();
     return;
   }
+
   writeCustomValue(file, key, value);
 }
 
@@ -474,11 +481,14 @@ void InputSection::writeCustomValue(hdf_archive&, const std::string& key, const 
 
 void InputSection::writeHDF(hdf_archive& file, bool include_name) const
 {
+  // Start with parsed values and overlay the defaults and conversions used by the estimator.
   auto snapshot = values_;
   for (const auto& entry : effective_values_)
     snapshot[entry.first] = entry.second;
   if (!include_name)
     snapshot.erase("name");
+
+  // Record whether each value was supplied, even when it equals the default.
   file.push("_provenance", true);
   int schema = 1;
   file.write(schema, "schema_version");
@@ -488,6 +498,7 @@ void InputSection::writeHDF(hdf_archive& file, bool include_name) const
     writeInputBoolean(file, entry.first, supplied);
   }
   file.pop();
+
   for (const auto& entry : snapshot)
     writeInputValue(file, entry.first, entry.second);
 }

@@ -33,11 +33,14 @@ std::shared_ptr<const EstimatorKSpaceGrid> makeGrid(const MomentumDistributionIn
 {
   const bool directional = input.get_kmax0() > 0 || input.get_kmax1() > 0 || input.get_kmax2() > 0;
   const bool sphere      = input.get_kmax() > 0 || !directional;
+
+  // Take the union in integer coordinates so a point inside both cutoffs contributes only once.
   std::set<std::array<int, 3>> integers;
   const auto insert = [&](const EstimatorKSpaceGrid& grid) {
     for (const auto& n : grid.integers)
       integers.insert({n[0], n[1], n[2]});
   };
+
   if (sphere)
   {
     const auto cutoff = input.get_kmax() > 0 ? input.get_kmax() : 2 * std::cbrt(6 * M_PI * M_PI * np / lattice.Volume);
@@ -46,12 +49,14 @@ std::shared_ptr<const EstimatorKSpaceGrid> makeGrid(const MomentumDistributionIn
   if (directional)
     insert(
         EstimatorKSpaceGrid::reciprocalBox(lattice, {input.get_kmax0(), input.get_kmax1(), input.get_kmax2()}, twist));
+
   std::vector<EstimatorKSpaceGrid::IntegerVector> points;
   points.reserve(integers.size());
   for (const auto& n : integers)
     points.push_back({n[0], n[1], n[2]});
   if (points.empty())
     throw UniformCommunicateError("MomentumDistribution: the requested reciprocal grid is empty");
+
   // Lexicographic integer ordering preserves the historical MomentumDistribution order.
   return std::make_shared<const EstimatorKSpaceGrid>(EstimatorKSpaceGrid::explicitPoints(lattice, points, twist));
 }
@@ -91,12 +96,14 @@ MomentumDistribution::MomentumDistribution(MomentumDistributionInput&& input,
 {
   if (particles)
     setOutputParticles(*particles);
+
   checkProduct(np, input_.get_samples());
   if (locality != DataLocality::crowd && locality != DataLocality::rank)
     throw UniformCommunicateError("MomentumDistribution: unsupported data locality");
   for (int d = 0; d < 3; ++d)
     if (!lattice.BoxBConds[d])
       throw UniformCommunicateError("MomentumDistribution: reciprocal occupations require a fully periodic cell");
+
   if (particles)
   {
     species_offsets_.push_back(0);
@@ -113,6 +120,7 @@ MomentumDistribution::MomentumDistribution(MomentumDistributionInput&& input,
     populations_.push_back(np);
     species_offsets_ = {0, np};
   }
+
   grid_ = makeGrid(input_, np, lattice, EstimatorKSpaceGrid::Position(twist));
   allocate();
   app_log() << "  MomentumDistribution " << my_name_ << ": " << grid_->cartesian.size() << " k points, "
@@ -148,10 +156,13 @@ void MomentumDistribution::allocate()
   checkProduct(num_kpoints, populations_.size());
   checkProduct(num_particles_, width);
   checkProduct(samples, width);
+
   data_.assign(num_kpoints * populations_.size(), 0);
   psi_ratios.resize(num_particles_);
   psi_ratios_all.resize(num_particles_, samples);
   vPos.resize(samples);
+
+  // Only the ratios span all samples and particles. Reuse the phase and contraction buffers for each k tile.
   particle_cos_.resize(num_particles_, width);
   particle_sin_.resize(num_particles_, width);
   sample_cos_.resize(samples, width);
@@ -163,6 +174,8 @@ void MomentumDistribution::allocate()
   contraction_imag_.resize(width, samples);
 #endif
   nofK.resize(width);
+
+  // Limit the recurrence table for sparse grids where direct phase evaluation costs less.
   for (const auto& n : grid_->integers)
     for (int d = 0; d < 3; ++d)
     {
@@ -171,6 +184,7 @@ void MomentumDistribution::allocate()
         continue; // Large sparse indices use direct trigonometry below.
       max_m_[d] = std::max(max_m_[d], static_cast<int>(magnitude));
     }
+
   bool bounded = true;
   for (const auto& n : grid_->integers)
     for (int d = 0; d < 3; ++d)
@@ -206,6 +220,7 @@ void MomentumDistribution::computePhases(const PosType* positions,
         for (size_t p = 0; p < batch; ++p)
           position_tile_.data(d)[p] = positions[begin + p][d];
       phase_tables_->compute(lattice, position_tile_, 0, batch);
+
       alignas(QMC_SIMD_ALIGNMENT) Real real[64], imag[64];
       for (size_t k = 0; k < nk; ++k)
       {
@@ -235,6 +250,8 @@ void MomentumDistribution::contract(size_t first, size_t last, size_t nk, Real* 
   const int stride  = particle_cos_.cols();
   if (first == last)
     return;
+
+  // Both kernels sum Re[exp(i k.(r_i - r')) Psi(R_i -> r') / Psi(R)] over the particles of one species.
   const bool use_blas =
       kernel_ == Kernel::blas || (kernel_ == Kernel::automatic && (last - first) * samples * nk >= 16384);
   if (use_blas)
@@ -249,6 +266,8 @@ void MomentumDistribution::contract(size_t first, size_t last, size_t nk, Real* 
     BLAS::gemm('N', 'T', samples, static_cast<int>(nk), static_cast<int>(last - first), Real(1), psi_ratios_all[first],
                samples, particle_sin_[first], stride, Real(0), contraction_imag_.data(), samples);
 #endif
+
+    // The particle sum already includes exp(+i k.r_i). Apply the conjugate sample phase here.
     for (size_t k = 0; k < nk; ++k)
       for (int s = 0; s < samples; ++s)
 #ifdef QMC_COMPLEX
@@ -286,6 +305,7 @@ void MomentumDistribution::evaluateMomentum(const ParticleSet& particles, Real w
       for (size_t k = 0; k < nk; ++k)
         particle_complex_(p, k) = Complex(particle_cos_(p, k), particle_sin_(p, k));
 #endif
+
     for (size_t channel = 0; channel < populations_.size(); ++channel)
     {
       contract(species_offsets_[channel], species_offsets_[channel + 1], nk, nofK.data());
@@ -319,11 +339,13 @@ void MomentumDistribution::accumulate(const RefVector<MCPWalker>& walkers,
       target.isSpinor() || std::any_of(components.begin(), components.end(), [](const auto& component) {
         return component->isMultiDet() || component->getClassName() == "SlaterDetWithBackflow";
       });
+
   for (size_t iw = 0; iw < walkers.size(); ++iw)
   {
     const Real weight = walkers[iw].get().Weight;
     if (weight == 0)
       continue;
+
     auto& particles = psets[iw].get();
     auto& psi       = wfns[iw].get();
     for (auto& position : vPos)
@@ -334,6 +356,7 @@ void MomentumDistribution::accumulate(const RefVector<MCPWalker>& walkers,
       // Phases use this same stored native position, including mixed-precision rounding.
       position = lattice.toCart(reduced);
     }
+
     if (individual_ratios)
     {
       // Accepted moves in another group invalidate precomputed CI/adjoint data.
@@ -362,6 +385,7 @@ void MomentumDistribution::accumulate(const RefVector<MCPWalker>& walkers,
         for (size_t particle = 0; particle < num_particles_; ++particle)
           psi_ratios_all(particle, sample) = psi_ratios[particle];
       }
+
     evaluateMomentum(particles, weight);
     walkers_weight_ += weight;
   }
@@ -382,6 +406,7 @@ void MomentumDistribution::registerOperatorEstimator(hdf_archive& file)
     h5desc_.emplace_back(hdf_path(my_name_) / "species" / std::to_string(species));
     h5desc_.back().set_dimensions({static_cast<int>(kPoints.size())}, species * kPoints.size());
   }
+
   writeVersionedMetadata(file, input_, schema_version, continuing, "reciprocal_vector");
   file.push(hdf_path(my_name_) / "output_metadata");
   file.write(kPoints, "kpoints");
@@ -394,6 +419,7 @@ void MomentumDistribution::registerOperatorEstimator(hdf_archive& file)
   file.write(std::string("1"), "value_units");
   file.write(std::string("occupation_per_kpoint"), "normalization");
   file.write(std::string("Re[exp(+i*k.(r_i-r'))*Psi_i(r')/Psi], k=G+twist"), "phase_convention");
+
   if (!output_particles_)
   {
     file.push(hdf_path("species") / "0", true);

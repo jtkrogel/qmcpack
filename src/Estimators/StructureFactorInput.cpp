@@ -57,6 +57,7 @@ void StructureFactorInput::StructureFactorInputSection::setFromStreamCustom(cons
 {
   if (has(name))
     throw UniformCommunicateError("StructureFactor input: duplicate kpoints parameter");
+
   std::vector<IntegerVector> points;
   std::set<std::array<int, 3>> seen;
   stream >> std::ws;
@@ -70,6 +71,7 @@ void StructureFactorInput::StructureFactorInputSection::setFromStreamCustom(cons
     points.push_back(point);
     stream >> std::ws;
   }
+
   if (points.empty())
     throw UniformCommunicateError("StructureFactor input: kpoints cannot be empty");
   values_[name] = std::move(points);
@@ -82,6 +84,7 @@ void StructureFactorInput::StructureFactorInputSection::checkParticularValidity(
     throw UniformCommunicateError(error_tag + "the batched estimator requires HDF5 output");
   if (has("writeionion") && get<bool>("writeionion") && (!has("source") || get<std::string>("source").empty()))
     throw UniformCommunicateError(error_tag + "writeionion requires a static source particle set");
+
   if (has("kmax") && has("kpoints"))
     throw UniformCommunicateError(error_tag + "kmax and kpoints are mutually exclusive");
   if (has("include_k0") && !has("kmax"))
@@ -92,6 +95,7 @@ void StructureFactorInput::StructureFactorInputSection::checkParticularValidity(
     if (!qmcplusplus::isfinite(cutoff) || cutoff <= 0 || !qmcplusplus::isfinite(cutoff * cutoff))
       throw UniformCommunicateError(error_tag + "kmax must be finite, positive and representable");
   }
+
   for (const auto& tag : {"name", "target"})
     if (has(tag) && get<std::string>(tag).empty())
       throw UniformCommunicateError(error_tag + tag + " cannot be empty");

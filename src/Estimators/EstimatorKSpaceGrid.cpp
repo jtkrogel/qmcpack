@@ -29,6 +29,7 @@ struct IntegerBounds
       throw UniformCommunicateError("Estimator k grid: integer extent is not representable");
     if (hi < lo)
       return false;
+
     lower[d]               = static_cast<std::int64_t>(lo);
     upper[d]               = static_cast<std::int64_t>(hi);
     const std::size_t span = upper[d] - lower[d] + 1;
@@ -49,6 +50,7 @@ EstimatorKSpaceGrid EstimatorKSpaceGrid::spherical(const Lattice& lattice,
   validate(lattice, twist);
   if (!qmcplusplus::isfinite(cutoff) || cutoff <= 0 || !qmcplusplus::isfinite(cutoff * cutoff))
     throw UniformCommunicateError("Estimator k grid: cutoff must be finite, positive and representable");
+
   IntegerBounds bounds;
   for (int d = 0; d < 3; ++d)
   {
@@ -60,6 +62,7 @@ EstimatorKSpaceGrid EstimatorKSpaceGrid::spherical(const Lattice& lattice,
     if (!bounds.setAxis(d, lo, hi))
       return {};
   }
+
   struct Entry
   {
     IntegerVector n;
@@ -69,6 +72,8 @@ EstimatorKSpaceGrid EstimatorKSpaceGrid::spherical(const Lattice& lattice,
   std::vector<Entry> entries;
   const Real cutoff2   = cutoff * cutoff;
   const Real tolerance = 32 * std::numeric_limits<Real>::epsilon() * cutoff2;
+
+  // The axis bounds enclose the sphere. Apply the radial cutoff in Cartesian coordinates.
   for (std::int64_t i = bounds.lower[0]; i <= bounds.upper[0]; ++i)
     for (std::int64_t j = bounds.lower[1]; j <= bounds.upper[1]; ++j)
       for (std::int64_t k = bounds.lower[2]; k <= bounds.upper[2]; ++k)
@@ -79,6 +84,8 @@ EstimatorKSpaceGrid EstimatorKSpaceGrid::spherical(const Lattice& lattice,
         if (q2 <= cutoff2 + tolerance && (include_zero || q2 != 0))
           entries.push_back({n, q, q2});
       }
+
+  // Use integer indices to break ties within a shell so the output order is reproducible.
   std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
     if (a.k2 != b.k2)
       return a.k2 < b.k2;
@@ -87,6 +94,7 @@ EstimatorKSpaceGrid EstimatorKSpaceGrid::spherical(const Lattice& lattice,
         return a.n[d] < b.n[d];
     return false;
   });
+
   EstimatorKSpaceGrid grid;
   grid.integers.reserve(entries.size());
   grid.cartesian.reserve(entries.size());
@@ -108,6 +116,8 @@ EstimatorKSpaceGrid EstimatorKSpaceGrid::reciprocalBox(const Lattice& lattice,
   {
     if (!qmcplusplus::isfinite(cutoffs[d]) || cutoffs[d] < 0)
       throw UniformCommunicateError("Estimator k grid: directional cutoffs must be finite and nonnegative");
+
+    // Each cutoff limits the length along one reciprocal basis vector, including the twist.
     const Real reciprocal_length = 2 * M_PI * std::sqrt(dot(lattice.Gv[d], lattice.Gv[d]));
     const Real bound             = cutoffs[d] / reciprocal_length;
     const Real margin            = 16 * std::numeric_limits<Real>::epsilon() * std::max(Real(1), bound);
@@ -116,6 +126,7 @@ EstimatorKSpaceGrid EstimatorKSpaceGrid::reciprocalBox(const Lattice& lattice,
     if (!bounds.setAxis(d, lo, hi))
       return {};
   }
+
   EstimatorKSpaceGrid grid;
   grid.integers.reserve(bounds.candidates);
   grid.cartesian.reserve(bounds.candidates);
@@ -140,6 +151,8 @@ EstimatorKSpaceGrid EstimatorKSpaceGrid::explicitPoints(const Lattice& lattice,
   validate(lattice, twist);
   if (points.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
     throw UniformCommunicateError("Estimator k grid: too many explicit points");
+
+  // Preserve the requested order for an explicit list.
   EstimatorKSpaceGrid grid;
   std::set<std::array<int, 3>> seen;
   grid.integers.reserve(points.size());

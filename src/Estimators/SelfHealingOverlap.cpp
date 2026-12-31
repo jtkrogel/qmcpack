@@ -29,6 +29,8 @@ SelfHealingOverlap::SelfHealingOverlap(SelfHealingOverlapInput&& input,
     throw UniformCommunicateError("SelfHealingOverlap: only crowd accumulation is supported");
   if (use_param_deriv)
     throw UniformCommunicateError("SelfHealingOverlap: parameter-derivative mode is unsupported");
+
+  // Identify the determinant expansion and the factors contributing to the correlation weight.
   const auto& components        = wavefunction.getOrbitals();
   std::size_t multideterminants = 0, other_fermions = 0;
   for (std::size_t i = 0; i < components.size(); ++i)
@@ -41,6 +43,7 @@ SelfHealingOverlap::SelfHealingOverlap(SelfHealingOverlapInput&& input,
       ++other_fermions;
     else
       correlation_indices_.push_back(i);
+
   if (multideterminants != 1 || other_fermions != 0)
     throw UniformCommunicateError("SelfHealingOverlap: requires exactly one multideterminant component; "
                                   "single-determinant modes are unsupported");
@@ -48,13 +51,16 @@ SelfHealingOverlap::SelfHealingOverlap(SelfHealingOverlapInput&& input,
   if (msd.hasCSF())
     throw UniformCommunicateError(
         "SelfHealingOverlap: CSF coefficients are unsupported; use a CI determinant expansion");
+
   const auto count                           = msd.getLinearExpansionCoefs().size();
   constexpr std::size_t components_per_value = IsComplex_t<ValueType>::value ? 2 : 1;
   if (count == 0 || count > static_cast<std::size_t>(std::numeric_limits<int>::max()) / components_per_value)
     throw UniformCommunicateError("SelfHealingOverlap: invalid coefficient count");
+
   determinant_source_ = msd.getDeterminantSource();
   if (determinant_source_ && determinant_source_->indices.size() != count)
     throw UniformCommunicateError("SelfHealingOverlap: determinant source index count differs from CI expansion");
+
   det_ratios.resize(count);
   data_.resize(count * components_per_value, 0);
   contributions_.resize(data_.size());
@@ -93,11 +99,13 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers,
     msd.calcIndividualDetRatios(det_ratios);
     assert(det_ratios.size() * (IsComplex_t<ValueType>::value ? 2 : 1) == data_.size());
 
+    // Remove |J|^2 from the sampling weight using the log magnitudes of the correlation factors.
     WaveFunctionComponent::LogValue correlation_log = 0;
     for (const auto index : correlation_indices_)
       correlation_log += components[index]->get_log_value();
     const FullPrecRealType weighted_prefactor = weight * std::exp(-2 * std::real(correlation_log));
 
+    // The overlap uses the conjugate determinant ratio, so the imaginary component changes sign.
 #pragma omp simd
     for (std::size_t coefficient = 0; coefficient < det_ratios.size(); ++coefficient)
     {
@@ -112,6 +120,7 @@ void SelfHealingOverlap::accumulate(const RefVector<MCPWalker>& walkers,
     // Check the weighted result before adding any part of this walker to the block.
     if (!qmcplusplus::allFinite(contributions_.data(), contributions_.size()))
       throw std::runtime_error("SelfHealingOverlap: nonfinite weighted contribution");
+
     walkers_weight_ += weight;
 #pragma omp simd
     for (std::size_t element = 0; element < data_.size(); ++element)
@@ -141,6 +150,8 @@ void SelfHealingOverlap::registerOperatorEstimator(hdf_archive& file)
   if constexpr (IsComplex_t<ValueType>::value)
     shape.push_back(2);
   h5desc_.back().set_dimensions(shape, 0);
+
+  // Coefficient indices follow the active expansion. Source indices refer to the original determinant file.
   writeVersionedMetadata(file, input_, schema_version, continuing, "determinant_basis");
   file.push(hdf_path(my_name_) / "output_metadata");
   std::vector<int> indices(det_ratios.size());

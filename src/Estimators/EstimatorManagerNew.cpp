@@ -64,11 +64,13 @@ int scalarHistoryRecords(const std::filesystem::path& path)
   std::ifstream input(path, std::ios::binary);
   if (!input)
     return 0;
+
   input.seekg(0, std::ios::end);
   std::streamoff remaining = input.tellg();
   if (remaining < 0)
     throw std::runtime_error("cannot read scalar output extent");
   std::string tail;
+
   // Read only the final record, including records wider than one chunk.
   while (remaining > 0)
   {
@@ -80,17 +82,21 @@ int scalarHistoryRecords(const std::filesystem::path& path)
     if (!input)
       throw std::runtime_error("cannot read scalar output history");
     tail.insert(0, block);
+
     const auto last = tail.find_last_not_of("\r\n \t");
     if (last == std::string::npos)
       continue;
     const auto newline = tail.rfind('\n', last);
     if (newline == std::string::npos && remaining > 0)
       continue;
+
     const auto first = newline == std::string::npos ? 0 : newline + 1;
     std::istringstream fields(tail.substr(first, last - first + 1));
     fields >> std::ws;
     if (fields.peek() == '#')
       return 0;
+
+    // Scalar records start at block zero. The next index is also the number of completed blocks.
     long long index = -1;
     if (!(fields >> index) || index < 0 || index >= std::numeric_limits<int>::max())
       throw std::runtime_error("scalar output record index exceeds supported range");
@@ -123,12 +129,14 @@ int EstimatorManagerNew::addEstOperator(std::unique_ptr<OperatorEstBase> estimat
   for (const auto& existing : operator_ests_)
     if (existing->getMyName() == estimator->getMyName())
       throw UniformCommunicateError("EstimatorManagerNew: duplicate operator name " + estimator->getMyName());
+
   operator_ests_.push_back(std::move(estimator));
   return operator_ests_.size() - 1;
 }
 
 void EstimatorManagerNew::validateOperatorNames() const
 {
+  // Scalar paths and operator instances share the top level of stat.h5.
   std::set<std::string> names;
   for (const auto& name : BlockAverages.Names)
     names.insert(name.substr(0, name.find('/')));
@@ -179,6 +187,7 @@ namespace
 {
 std::optional<Tensor<OperatorEstBase::Real, 3>> findPrimitiveCell(const TrialWaveFunction& wavefunction)
 {
+  // Only report a common primitive cell when all ES-HDF sources with cell data agree.
   std::optional<Tensor<OperatorEstBase::Real, 3>> cell;
   for (const auto& [name, spo] : wavefunction.getSPOMap())
     if (const auto provenance = spo->getOrbitalProvenance())
@@ -198,6 +207,8 @@ std::optional<Tensor<int, 3>> getTiling(const Tensor<OperatorEstBase::Real, 3>& 
 {
   if (simulation.SuperCellEnum != SUPERCELL_BULK || !qmcplusplus::isfinite(det(primitive)) || det(primitive) == 0)
     return std::nullopt;
+
+  // The lattice vectors are rows, so the integer tiling matrix multiplies the primitive cell on the left.
   const auto transform = dot(simulation.R, inverse(primitive));
   Tensor<int, 3> tiling;
   for (int i = 0; i < 3; ++i)
@@ -220,6 +231,7 @@ void validateTarget(const std::string& name,
 {
   if (target != pset.getName())
     throw UniformCommunicateError(name + ": target must be the measured ParticleSet " + pset.getName());
+
   const auto pooled = pset_pool.find(target);
   if (pooled == pset_pool.end() || pooled->second->isSpinor() != pset.isSpinor() ||
       pooled->second->groups() != pset.groups() || pooled->second->getTotalNum() != pset.getTotalNum() ||
@@ -293,32 +305,22 @@ void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
 
 EstimatorManagerNew::~EstimatorManagerNew() = default;
 
-/** reset names of the properties
- *
- * \todo this should be in in constructor object shouldn't be reused
- * Warning this is different from some "resets" in the code, it does not clear the object
- *
- * The number of estimators and their order can vary from the previous state.
- * reinitialized properties before setting up a new BlockAverage data list.
- *
- * The object is still not completely valid.
- *
- */
+/// Rebuild the record layout for the current estimator list. The estimators themselves survive a reset.
 void EstimatorManagerNew::reset()
 {
   BlockProperties.clear();
-  //It's essential that this one is first, other code assumes weightInd always == 0
+  // reduceBlockData preserves the first entry as the unnormalized block weight.
   weightInd = BlockProperties.add("BlockWeight");
   assert(weightInd == 0);
   cpuInd         = BlockProperties.add("BlockCPU");
   acceptRatioInd = BlockProperties.add("AcceptRatio");
-  BlockAverages.clear(); //cleaup the records
-  // Side effect of this is that BlockAverages becomes size to number of scalar values tracked by all the
-  // scalar estimators
+
+  // Each scalar estimator appends its own columns in output order.
+  BlockAverages.clear();
   main_estimator_->add2Record(BlockAverages);
   for (int i = 0; i < scalar_ests_.size(); i++)
     scalar_ests_[i]->add2Record(BlockAverages);
-  // possibly redundant variable
+
   max4ascii  = BlockAverages.size();
   FieldWidth = 20;
   validateOperatorNames();
@@ -361,11 +363,12 @@ void EstimatorManagerNew::addHeader(std::ostream& o)
   o.setf(std::ios::right, std::ios::adjustfield);
 }
 
-/// \todo clean up this method its a mess
+/// Set up the current QMC section and resume any existing block histories.
 void EstimatorManagerNew::startDriverRun(const std::string& root_name, bool append, std::string_view method)
 {
   if (root_name.empty())
     throw UniformCommunicateError("EstimatorManagerNew: output root name must be nonempty");
+
   stopDriverRun();
   reset();
   RecordCount = 0;
@@ -378,8 +381,7 @@ void EstimatorManagerNew::startDriverRun(const std::string& root_name, bool appe
   AverageCache = 0;
   PropertyCache.resize(BlockProperties.size());
   PropertyCache = 0.0;
-  // Now Estimatormanager New is actually valid i.e. in the state you would expect after the constructor.
-  // Until the put is dropped this isn't feasible to fix.
+
 #if defined(DEBUG_ESTIMATOR_ARCHIVE)
   if (!DebugArchive)
   {
@@ -391,6 +393,8 @@ void EstimatorManagerNew::startDriverRun(const std::string& root_name, bool appe
       app_warning() << "Could not open estimator debug archive " << fname << '\n';
   }
 #endif
+
+  // Only rank zero opens the files. Propagate any failure before other ranks wait for the block index.
   std::string io_error;
   if (my_comm_.rank() == 0)
     try
@@ -402,6 +406,7 @@ void EstimatorManagerNew::startDriverRun(const std::string& root_name, bool appe
       io_error = error.what();
       stopDriverRun();
     }
+
   bool opened = io_error.empty();
   my_comm_.bcast(opened);
   if (!opened)
@@ -419,6 +424,7 @@ void EstimatorManagerNew::openOutputFiles(const std::string& root_name, bool app
   const bool continuing                   = append && std::filesystem::exists(stat_path);
   const bool scalar_header =
       !continuing || !std::filesystem::exists(scalar_path) || std::filesystem::file_size(scalar_path) == 0;
+
   Archive = std::make_unique<std::ofstream>(scalar_path, continuing ? std::ios::app : std::ios::out);
   if (!*Archive)
     throw std::runtime_error("cannot open scalar output " + scalar_path.string());
@@ -432,6 +438,7 @@ void EstimatorManagerNew::openOutputFiles(const std::string& root_name, bool app
   const bool opened = continuing ? h_file->open(stat_path, H5F_ACC_RDWR) : h_file->create(stat_path);
   if (!opened)
     throw std::runtime_error("cannot open HDF output " + stat_path.string());
+
   main_estimator_->registerObservables(h5desc, *h_file);
   for (auto& estimator : scalar_ests_)
     estimator->registerObservables(h5desc, *h_file);
@@ -440,6 +447,8 @@ void EstimatorManagerNew::openOutputFiles(const std::string& root_name, bool app
 
   if (!continuing)
     return;
+
+  // Without scalar HDF histories the last scalar.dat entry supplies the next block index.
   if (h5desc.empty())
     RecordCount = scalarHistoryRecords(scalar_path);
   for (auto& descriptor : h5desc)
@@ -449,6 +458,7 @@ void EstimatorManagerNew::openOutputFiles(const std::string& root_name, bool app
       throw std::runtime_error("existing output history exceeds supported record count");
     RecordCount = std::max(RecordCount, static_cast<int>(records));
   }
+
   for (auto& estimator : operator_ests_)
     estimator->resumeOutput(*h_file);
 }
@@ -474,17 +484,17 @@ void EstimatorManagerNew::stopBlock(unsigned long accept, unsigned long reject, 
    * DMC needs to add non-local move counters.
    * also need to add num_samples which differs from block_weight
    */
-  //take block averages and update properties per block
   PropertyCache[weightInd] = block_weight;
   makeBlockAverages(accept, reject);
   reduceOperatorEstimators();
   writeOperatorEstimators();
-  // This is an entry point for rank level estimators to do one last
-  // thing before being zerod
+
+  // Give rank estimators access to the completed block before clearing their buffers.
   for (auto& op_est : operator_ests_)
     op_est->stopBlock();
   zeroOperatorEstimators();
-  // intentionally put after all the estimator I/O
+
+  // Include operator output in the recorded block time.
   PropertyCache[cpuInd] = block_timer_.elapsed();
   writeScalarH5();
   RecordCount++;
@@ -509,6 +519,7 @@ void EstimatorManagerNew::collectScalarEstimators(const std::vector<RefVector<Sc
 
 void EstimatorManagerNew::collectOperatorEstimators(std::vector<RefVector<OperatorEstBase>>& crowds)
 {
+  // Each crowd stores all its estimators. Collect one estimator across all crowds at a time.
   crowd_operator_refs_.reserve(crowds.size());
   for (std::size_t estimator = 0; estimator < operator_ests_.size(); ++estimator)
   {
@@ -519,6 +530,7 @@ void EstimatorManagerNew::collectOperatorEstimators(std::vector<RefVector<Operat
       assert(crowd[estimator].get().getMyType() == operator_ests_[estimator]->getMyType());
       crowd_operator_refs_.emplace_back(crowd[estimator]);
     }
+
     operator_ests_[estimator]->collect(crowd_operator_refs_);
     operator_ests_[estimator]->zero(crowd_operator_refs_);
   }
@@ -527,11 +539,9 @@ void EstimatorManagerNew::collectOperatorEstimators(std::vector<RefVector<Operat
 
 void EstimatorManagerNew::reduceBlockData()
 {
-  //Transfer FullPrecisionRead data
+  // Pack averages followed by block properties for one full-precision reduction.
   const size_t n1 = AverageCache.size();
   const size_t n2 = n1 + PropertyCache.size();
-
-  // This is a hack but it needs to be the correct size
 
   scalar_reduce_buffer_.resize(n2);
   auto& reduce_buffer = scalar_reduce_buffer_;
@@ -542,12 +552,14 @@ void EstimatorManagerNew::reduceBlockData()
   }
 
   my_comm_.reduce_in_place(reduce_buffer.data(), reduce_buffer.size());
+
   bool valid_weight = true;
   if (my_comm_.rank() == 0)
     valid_weight = qmcplusplus::isfinite(reduce_buffer[n1 + weightInd]) && reduce_buffer[n1 + weightInd] > 0;
   my_comm_.bcast(valid_weight);
   if (!valid_weight)
     throw UniformCommunicateError("EstimatorManagerNew: block has no finite positive global walker weight");
+
   if (my_comm_.rank() == 0)
   {
     auto cur = reduce_buffer.begin();
@@ -555,7 +567,8 @@ void EstimatorManagerNew::reduceBlockData()
     copy(cur + n1, cur + n2, PropertyCache.begin());
     const FullPrecRealType invTotWgt = 1.0 / PropertyCache[weightInd];
     AverageCache *= invTotWgt;
-    //do not weight weightInd i.e. its index 0!
+
+    // Leave the total weight in slot zero for output.
     for (int i = 1; i < PropertyCache.size(); i++)
       PropertyCache[i] *= invTotWgt;
   }
@@ -606,6 +619,8 @@ void EstimatorManagerNew::reduceOperatorCounters(OperatorEstBase& estimator)
     return;
   if (counter_count > static_cast<std::size_t>(std::numeric_limits<int>::max()))
     throw std::runtime_error("EstimatorManagerNew: counter payload exceeds MPI count capacity");
+
+  // Reduce integer counters separately so large sample counts remain exact.
   counter_send_buffer_.resize(counter_count);
   counter_recv_buffer_.resize(counter_count);
   estimator.packCounters(counter_send_buffer_);
@@ -619,6 +634,7 @@ void EstimatorManagerNew::reduceOperatorEstimators()
 {
   if (operator_ests_.empty())
     return;
+
   static auto& timer = createGlobalTimer("OperatorEstimatorReduction", timer_level_fine);
   ScopedTimer measured(timer);
   reduced_operator_weights_.resize(operator_ests_.size());
@@ -635,8 +651,11 @@ void EstimatorManagerNew::reduceOperatorEstimators()
       reduced_operator_weights_[iop] = 0;
       continue;
     }
+
     if (payload_size >= static_cast<std::size_t>(std::numeric_limits<int>::max()))
       throw std::runtime_error("EstimatorManagerNew: operator payload exceeds MPI count capacity");
+
+    // Append this estimator's weight to its payload so both are reduced in one collective.
     const std::size_t size = payload_size + 1;
     operator_send_buffer_.clear();
     operator_send_buffer_.reserve(size);
@@ -644,6 +663,7 @@ void EstimatorManagerNew::reduceOperatorEstimators()
     auto weight = estimator.get_walkers_weight();
     operator_send_buffer_.add(weight);
     assert(operator_send_buffer_.size() == size);
+
     operator_recv_buffer_.resize(size);
     my_comm_.reduce(operator_send_buffer_.data(), operator_recv_buffer_.data(), size, 0);
     if (my_comm_.rank() == 0)
@@ -655,10 +675,12 @@ void EstimatorManagerNew::reduceOperatorEstimators()
         valid_weight = false;
     }
   }
+
   // Complete every reduction before reporting an error, so all ranks take the same path.
   my_comm_.bcast(valid_weight);
   if (!valid_weight)
     throw UniformCommunicateError("EstimatorManagerNew: operator block has no finite positive global walker weight");
+
   if (my_comm_.rank() == 0)
     for (std::size_t iop = 0; iop < operator_ests_.size(); ++iop)
       if (reduced_operator_weights_[iop] > 0)
@@ -669,6 +691,7 @@ void EstimatorManagerNew::writeOperatorEstimators()
 {
   static auto& timer = createGlobalTimer("OperatorEstimatorHDFWrite", timer_level_fine);
   ScopedTimer measured(timer);
+
   if (my_comm_.rank() == 0)
   {
     if (h_file)
@@ -690,6 +713,7 @@ void EstimatorManagerNew::writeQMCMethod(hdf_archive& file, const std::string& e
   const auto metadata = hdf_path(estimator_name) / "output_metadata";
   if (!file.is_group(metadata.string()))
     return;
+
   if (section < 0)
   {
     file.push(metadata);
@@ -700,6 +724,8 @@ void EstimatorManagerNew::writeQMCMethod(hdf_archive& file, const std::string& e
     const bool same_method = method.empty() || method.front() == qmc_method_;
     // Keep the label variable length because a continued series can span methods.
     file.write(std::vector<std::string>{same_method ? qmc_method_ : "mixed"}, "qmc_method");
+
+    // Extend the previous section only when the method matches and the block ranges are contiguous.
     file.push("qmc_sections", true);
     int count = 0;
     if (has_sections)
@@ -715,6 +741,7 @@ void EstimatorManagerNew::writeQMCMethod(hdf_archive& file, const std::string& e
       if (previous_method == qmc_method_ && previous_end == RecordCount)
         --section;
     }
+
     if (section == count)
     {
       file.write(count + 1, "count");
@@ -726,6 +753,8 @@ void EstimatorManagerNew::writeQMCMethod(hdf_archive& file, const std::string& e
     file.pop();
     file.pop();
   }
+
+  // Store the exclusive upper bound of the section's block range.
   file.push(metadata / "qmc_sections" / std::to_string(section));
   file.write(RecordCount + 1, "block_end");
   file.pop();

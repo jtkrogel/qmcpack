@@ -68,6 +68,7 @@ public:
 
 private:
   MagnetizationDensity(const MagnetizationDensity& other);
+
   /// Integrate virtual spin moves at a fixed spatial position for one particle.
   TinyVector<FullPrecReal, 3> spinIntegral(ParticleSet& particles,
                                            TrialWaveFunction& psi,
@@ -75,6 +76,7 @@ private:
                                            int particle,
                                            RandomBase<FullPrecReal>& rng);
   void updateSpinPhases();
+
   template<class T>
   FullPrecValue integrateBySimpsonsRule(const std::vector<T>& values, FullPrecReal spacing) const
   {
@@ -84,6 +86,7 @@ private:
       sum += (s % 2 ? FullPrecReal(4) : FullPrecReal(2)) * FullPrecValue(values[s]);
     return sum * (spacing / 3);
   }
+
   void generateUniformGrid(std::vector<Real>& nodes, FullPrecReal start, FullPrecReal stop) const;
   void generateRandomGrid(std::vector<Real>& nodes,
                           RandomBase<FullPrecReal>& rng,
@@ -95,11 +98,13 @@ private:
   Integrator integrator_;
   Lattice lattice_;
   RectilinearGrid geometry_;
+
   int nsamples_;
   std::vector<Real> spin_nodes_, spin_displacements_;
   std::vector<Position> position_displacements_;
   std::vector<Value> ratios_;
   std::vector<FullPrecReal> quadrature_weights_, sin_nodes_, cos_nodes_;
+
   friend class testing::MagnetizationDensityTests;
 };
 } // namespace qmcplusplus

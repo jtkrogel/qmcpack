@@ -45,6 +45,7 @@ void EstimatorManagerCrowd::accumulate(const RefVector<MCPWalker>& walkers,
   }
   if (!qmcplusplus::isfinite(block_weight_ + batch_weight))
     throw std::runtime_error("EstimatorManagerCrowd: block weight exceeds accumulation range");
+
   // Scalar estimators may multiply an undefined local energy by the weight.
   // Retain all samples in the integer count, but omit zero-weight states from
   // scalar evaluation. The usual positive-weight path needs no filtered list.
@@ -56,6 +57,7 @@ void EstimatorManagerCrowd::accumulate(const RefVector<MCPWalker>& walkers,
       if (walker.Weight != 0)
         positive_walkers_.emplace_back(walker);
   }
+
   const auto& scalar_walkers = contains_zero ? positive_walkers_ : walkers;
   block_num_samples_ += walkers.size();
   block_weight_ += batch_weight;
@@ -63,6 +65,8 @@ void EstimatorManagerCrowd::accumulate(const RefVector<MCPWalker>& walkers,
   int num_scalar_estimators = scalar_estimators_.size();
   for (int i = 0; i < num_scalar_estimators; ++i)
     scalar_estimators_[i]->accumulate(scalar_walkers);
+
+  // Operator estimators need the original walker indices to match particle sets and listener rows.
   for (int i = 0; i < operator_ests_.size(); ++i)
     operator_ests_[i]->accumulate(walkers, psets, wfns, hams, rng);
 }

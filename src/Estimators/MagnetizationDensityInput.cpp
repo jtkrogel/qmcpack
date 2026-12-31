@@ -59,12 +59,14 @@ void MagnetizationDensityInput::MagnetizationDensityInputSection::checkParticula
 {
   const std::string context = "MagnetizationDensity input: ";
   RectilinearGridInput::checkParticularValidity();
+
   const int samples           = has("samples") ? get<int>("samples") : 9;
   const Integrator integrator = has("integrator") ? get<Integrator>("integrator") : Integrator::SIMPSONS;
   if (samples < 1)
     throw UniformCommunicateError(context + "samples must be positive");
   if (integrator == Integrator::SIMPSONS && (samples < 3 || samples % 2 == 0))
     throw UniformCommunicateError(context + "Simpson quadrature requires an odd number of points, at least three");
+
   if (has("save_memory") && get<bool>("save_memory"))
     throw UniformCommunicateError(context + "save_memory is not implemented for magnetization");
 }

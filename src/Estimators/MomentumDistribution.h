@@ -82,6 +82,7 @@ private:
                      size_t nk,
                      Matrix<Real>& cosine,
                      Matrix<Real>& sine);
+
   /// Contract ratios and phases for particles in [first, last) belonging to one species.
   void contract(size_t first, size_t last, size_t nk, Real* result);
   void evaluateMomentum(const ParticleSet& particles, Real weight);
@@ -91,12 +92,15 @@ private:
   std::shared_ptr<const EstimatorKSpaceGrid> grid_;
   std::vector<int> populations_;
   std::vector<size_t> species_offsets_;
+
   std::array<int, 3> max_m_{};
   std::unique_ptr<PhaseFactors1D<3, 64, Real>> phase_tables_;
   VectorSoaContainer<Real, 3> position_tile_;
+
   std::vector<PosType> vPos;
   std::vector<ValueType> psi_ratios;
   Matrix<Value> psi_ratios_all; // [particle,sample], kept in full precision for contraction
+
   Matrix<Real> particle_cos_, particle_sin_, sample_cos_, sample_sin_;
 #ifdef QMC_COMPLEX
   Matrix<Complex> particle_complex_;
@@ -105,6 +109,7 @@ private:
 #endif
   Matrix<Value> contraction_;
   Vector<Real> nofK;
+
   // Automatic selection is benchmarked separately; tests exercise both kernels.
   enum class Kernel
   {

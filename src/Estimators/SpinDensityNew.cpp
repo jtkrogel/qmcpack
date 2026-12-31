@@ -43,10 +43,12 @@ SpinDensityNew::SpinDensityNew(SpinDensityInput&& input,
       full_data_size_(checkedDataSize(species, grid_)),
       sparse_limit_(full_data_size_ * sizeof(Real) / sizeof(Entry))
 {
+  // With save_memory the rank owns the histogram and its crowd clones start with sparse queues.
   if (input_.get_save_memory() && locality == DataLocality::crowd)
     data_locality_ = DataLocality::rank;
   if (data_locality_ != DataLocality::queue)
     data_.resize(getFullDataSize());
+
   if (input_.get_write_report())
     app_log() << "SpinDensity " << my_name_ << ": grid " << grid_.parameters().grid << ", " << species_.size()
               << " species; sparse crowds=" << (data_locality_ == DataLocality::rank) << '\n';
@@ -71,6 +73,7 @@ std::vector<int> SpinDensityNew::getSpeciesSize(const SpeciesSet& species)
   const int attribute = species.findAttribute("membersize");
   if (attribute < 0)
     throw UniformCommunicateError("SpinDensity: species require membersize");
+
   std::vector<int> sizes;
   for (int s = 0; s < species.size(); ++s)
   {
@@ -116,12 +119,15 @@ void SpinDensityNew::accumulate(const RefVector<MCPWalker>& walkers,
   assert(data_locality_ == DataLocality::crowd || data_locality_ == DataLocality::queue);
   const auto bounds = grid_.measurementBounds();
   const auto voxels = grid_.parameters().npoints;
+
   for (std::size_t iw = 0; iw < walkers.size(); ++iw)
   {
     const auto& particles = psets[iw].get();
     const auto weight     = walkers[iw].get().Weight;
     if (weight == 0)
       continue;
+
+    // Count each walker once even if some or all of its particles fall outside the measurement cell.
     walkers_weight_ += weight;
     for (int species = 0; species < particles.groups(); ++species)
       for (int particle = particles.first(species); particle < particles.last(species); ++particle)
@@ -142,6 +148,7 @@ void SpinDensityNew::accumulateToData(std::size_t point, FullPrecRealType weight
       queue_.push_back({point, weight});
       return;
     }
+
     // Sparse traffic is no longer smaller than a dense histogram. Convert once,
     // retaining the dense allocation for later blocks and releasing the queue.
     data_.resize(getFullDataSize(), 0);
@@ -160,6 +167,8 @@ void SpinDensityNew::collect(const RefVector<OperatorEstBase>& estimators)
     OperatorEstBase::collect(estimators);
     return;
   }
+
+  // Crowds can reach the dense storage threshold independently during a block.
   assert(data_locality_ == DataLocality::rank);
   for (OperatorEstBase& erased : estimators)
   {
@@ -170,6 +179,7 @@ void SpinDensityNew::collect(const RefVector<OperatorEstBase>& estimators)
     else
       for (const auto& entry : crowd.queue_)
         data_[entry.point] += entry.weight;
+
     // A walker contributes once, including walkers entirely outside the cell.
     walkers_weight_ += crowd.walkers_weight_;
   }
@@ -202,9 +212,11 @@ void SpinDensityNew::registerOperatorEstimator(hdf_archive& file)
     h5desc_.emplace_back(hdf_path(my_name_) / "species" / std::to_string(species));
     h5desc_.back().set_dimensions({static_cast<int>(parameters.npoints)}, species * parameters.npoints);
   }
+
   writeVersionedMetadata(file, input_, schema_version, continuing, "cartesian_histogram");
   file.push(hdf_path(my_name_) / "output_metadata");
   grid_.writeMetadata(file);
+
   if (!output_particles_)
   {
     file.push("species", true);
@@ -216,6 +228,7 @@ void SpinDensityNew::registerOperatorEstimator(hdf_archive& file)
     }
     file.pop();
   }
+
   file.write(std::string("1"), "value_units");
   file.write(std::string("1/Bohr^3"), "density_units");
   file.write(std::string("voxel_integral"), "normalization");
