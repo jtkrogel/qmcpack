@@ -40,12 +40,15 @@ inline bool finite(double value)
   std::memcpy(&bits, &value, sizeof(bits));
   return (bits & UINT64_C(0x7ff0000000000000)) != UINT64_C(0x7ff0000000000000);
 }
+
 inline bool finite(const Position& value) { return finite(value[0]) && finite(value[1]) && finite(value[2]); }
+
 inline double volume(const Cell& cell)
 {
   for (double value : cell)
     if (!finite(value))
       throw std::invalid_argument("Orbital provenance: nonfinite defining cell");
+
   const double determinant = cell[0] * (cell[4] * cell[8] - cell[5] * cell[7]) -
       cell[1] * (cell[3] * cell[8] - cell[5] * cell[6]) + cell[2] * (cell[3] * cell[7] - cell[4] * cell[6]);
   if (!finite(determinant) || determinant == 0)
@@ -59,6 +62,7 @@ enum class NormDomain
   simulation_cell,
   all_space
 };
+
 struct Normalization
 {
   std::optional<double> squared_norm;
@@ -73,9 +77,11 @@ struct Normalization
     if (!finite(*squared_norm) || *squared_norm < 0 || domain == NormDomain::unknown || derivation.empty())
       throw std::invalid_argument(
           "Orbital provenance: established norm needs a nonnegative finite value, domain and derivation");
+
     if (domain == NormDomain::simulation_cell)
       volume(cell);
   }
+
   double factor() const
   {
     validate();
@@ -86,10 +92,12 @@ struct Normalization
     return 1 / std::sqrt(*squared_norm);
   }
 };
+
 struct TranslationSector
 {
   std::optional<Position> reduced_k; // reciprocal coordinates including 2*pi
   Cell cell{};                       // the cell whose translations define this sector
+
   void validate() const
   {
     if (!reduced_k)
@@ -99,6 +107,7 @@ struct TranslationSector
     volume(cell);
   }
 };
+
 struct GaussianBasis
 {
   std::string name, file, definition, center_set;
@@ -106,6 +115,7 @@ struct GaussianBasis
   std::vector<std::string> center_species;
   std::array<int, 3> periodic_images{};
 };
+
 struct SourceOrbital
 {
   std::string format, file, dataset;
@@ -120,14 +130,17 @@ struct SourceOrbital
   std::string storage_type;   // precision of interpolation coefficients, when relevant
   std::optional<Cell> defining_cell;
   std::optional<Position> reduced_k;
+
   // The source spectrum is restricted by this native FFT mesh, when present.
   std::optional<std::array<int, 3>> fourier_mesh;
+
   // Analytic moments of the referenced complex spline interpolant, before the
   // reader's phase/real-component construction. They distinguish a real
   // function with a global phase from genuinely independent Re/Im functions.
   std::optional<double> norm_per_volume;
   std::optional<std::complex<double>> square_per_volume;
 };
+
 struct SourceTerm
 {
   std::size_t source;
@@ -135,6 +148,7 @@ struct SourceTerm
   int spin_harmonic = 0;  // exp(i*h*s); scalar=0, whole spinor components=+1/-1
   Position phase_shift{}; // additional exp(+i phase_shift.r), inverse Bohr
 };
+
 struct Function
 {
   std::string sposet;
@@ -145,6 +159,7 @@ struct Function
   bool spinor                = false; // inner product includes ds/(2*pi)
   bool measurement_auxiliary = false; // recovered evaluation channel; never an extra selected axis
   int storage_index          = -1;    // optional computational band index, not a source-file row
+
   // phi_selected(r,s) = sum_t coefficient_t * exp(i*(phase_shift_t.r + h_t*s)) * phi_source_t(r).
   // These are function-construction records, not a second rotation of matrix data.
   std::vector<SourceTerm> expansion;
@@ -163,6 +178,7 @@ struct OrbitalProvenance
     using orbital_provenance::finite;
     if (functions.size() != count)
       throw std::invalid_argument("Orbital provenance: function count differs from SPO size");
+
     for (const auto& source : sources)
     {
       if (source.cartesian_k && !finite(*source.cartesian_k))
@@ -171,6 +187,8 @@ struct OrbitalProvenance
         throw std::invalid_argument("Orbital provenance: nonfinite source reduced wave vector");
       if (source.defining_cell)
         orbital_provenance::volume(*source.defining_cell);
+
+      // The magnitude of the integral of phi^2 is bounded by the integral of |phi|^2.
       if (source.norm_per_volume && (!finite(*source.norm_per_volume) || *source.norm_per_volume < 0))
         throw std::invalid_argument("Orbital provenance: invalid source norm moment");
       if (source.square_per_volume &&
@@ -179,11 +197,13 @@ struct OrbitalProvenance
            std::abs(*source.square_per_volume) >
                *source.norm_per_volume * (1 + 128 * std::numeric_limits<double>::epsilon())))
         throw std::invalid_argument("Orbital provenance: invalid source square moment");
+
       if (source.fourier_mesh)
         for (int n : *source.fourier_mesh)
           if (n <= 0)
             throw std::invalid_argument("Orbital provenance: invalid Fourier mesh");
     }
+
     for (const auto& function : functions)
     {
       function.normalization.validate();

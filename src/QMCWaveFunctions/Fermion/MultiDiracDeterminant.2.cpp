@@ -634,6 +634,9 @@ void MultiDiracDeterminant::evaluateDetsAndGradsForPtclMoveWithSpin(const Partic
       auto it(confgList[ReferenceDeterminant].occup.begin());
       for (size_t i = 0; i < NumPtcls; i++)
         psiV_temp[i] = dpsiV[*(it++)][idim];
+
+      // A zero reference derivative makes the inverse update singular. Add the value row to obtain a usable
+      // pivot, then subtract its contribution by linearity of the determinant.
       const bool zero_pivot = ratioGradRef[idim] == ValueType(0);
       if (zero_pivot)
         for (size_t i = 0; i < NumPtcls; ++i)
@@ -643,6 +646,7 @@ void MultiDiracDeterminant::evaluateDetsAndGradsForPtclMoveWithSpin(const Partic
       for (size_t i = 0; i < NumOrbitals; i++)
         TpsiM(i, WorkingIndex) = dpsiV[i][idim] + (zero_pivot ? psiV[i] : ValueType(0));
     }
+
     const bool zero_pivot = ratioGradRef[idim] == ValueType(0);
     buildTableMatrix_calculateGradRatios(ReferenceDeterminant, dpsiMinv, TpsiM, *detData, *uniquePairs, *DetSigns,
                                          zero_pivot ? ValueType(1) : ratioGradRef[idim] / curRatio, table_matrix, idim,
@@ -660,6 +664,7 @@ void MultiDiracDeterminant::evaluateDetsAndGradsForPtclMoveWithSpin(const Partic
     auto it(confgList[ReferenceDeterminant].occup.begin());
     for (size_t i = 0; i < NumPtcls; i++)
       psiV_temp[i] = dspin_psiV[*(it++)];
+
     if (zero_spin_pivot)
     {
       for (size_t i = 0; i < NumPtcls; ++i)
@@ -671,6 +676,7 @@ void MultiDiracDeterminant::evaluateDetsAndGradsForPtclMoveWithSpin(const Partic
     for (size_t i = 0; i < NumOrbitals; i++)
       TpsiM(i, WorkingIndex) = dspin_psiV[i] + (zero_spin_pivot ? psiV[i] : ValueType(0));
   }
+
   buildTableMatrix_calculateRatiosValueMatrixOneParticle(ReferenceDeterminant, dpsiMinv, TpsiM, *detData, *uniquePairs,
                                                          *DetSigns, table_matrix, WorkingIndex, new_spingrads);
   if (zero_spin_pivot)
@@ -962,6 +968,8 @@ void MultiDiracDeterminant::evaluateGradsWithSpin(ParticleSet& P, int iat)
       ratioG += psiMinv(i, WorkingIndex) * dpsiM(WorkingIndex, *it)[idim];
       it++;
     }
+
+    // At the current position the value row has ratio one, so adding it gives a unit pivot.
     const bool zero_pivot = ratioG == ValueType(0);
     if (zero_pivot)
       for (size_t i = 0; i < NumPtcls; ++i)
@@ -969,6 +977,7 @@ void MultiDiracDeterminant::evaluateGradsWithSpin(ParticleSet& P, int iat)
     InverseUpdateByColumn(dpsiMinv, psiV_temp, workV1, workV2, WorkingIndex, zero_pivot ? ValueType(1) : ratioG);
     for (size_t i = 0; i < NumOrbitals; i++)
       TpsiM(i, WorkingIndex) = dpsiM(WorkingIndex, i)[idim] + (zero_pivot ? psiM(WorkingIndex, i) : ValueType(0));
+
     buildTableMatrix_calculateGradRatios(ReferenceDeterminant, dpsiMinv, TpsiM, *detData, *uniquePairs, *DetSigns,
                                          zero_pivot ? ValueType(1) : ratioG, table_matrix, idim, WorkingIndex, grads);
     if (zero_pivot)
@@ -986,6 +995,7 @@ void MultiDiracDeterminant::evaluateGradsWithSpin(ParticleSet& P, int iat)
     ratioSG += psiMinv(i, WorkingIndex) * dspin_psiM(WorkingIndex, *it);
     it++;
   }
+
   spingrads(ReferenceDeterminant, WorkingIndex) = ratioSG;
   const bool zero_spin_pivot                    = ratioSG == ValueType(0);
   if (zero_spin_pivot)
@@ -997,6 +1007,7 @@ void MultiDiracDeterminant::evaluateGradsWithSpin(ParticleSet& P, int iat)
   InverseUpdateByColumn(dpsiMinv, psiV_temp, workV1, workV2, WorkingIndex, zero_spin_pivot ? ValueType(1) : ratioSG);
   for (size_t i = 0; i < NumOrbitals; i++)
     TpsiM(i, WorkingIndex) = dspin_psiM(WorkingIndex, i) + (zero_spin_pivot ? psiM(WorkingIndex, i) : ValueType(0));
+
   buildTableMatrix_calculateRatiosValueMatrixOneParticle(ReferenceDeterminant, dpsiMinv, TpsiM, *detData, *uniquePairs,
                                                          *DetSigns, table_matrix, WorkingIndex, spingrads);
   if (zero_spin_pivot)

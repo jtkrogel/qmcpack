@@ -65,19 +65,23 @@ private:
   std::map<int, FourierOrbitalMetric> metrics_;
 };
 
+// Each band contributes the cell averages A = <|phi|^2> and B = <phi^2> before the reader applies its phase.
 struct SplineConstructionData
 {
   static constexpr int schema_version = 2;
   static constexpr int columns        = 5; // A, Re(B), Im(B), Re(phase), Im(phase)
   std::vector<double> values;
   std::vector<int> owners, errors;
+
   explicit SplineConstructionData(std::size_t size) : values(checkedSize(size), 0), owners(size, 0), errors(size, 0) {}
+
   static std::size_t checkedSize(std::size_t size)
   {
     if (size > static_cast<std::size_t>(std::numeric_limits<int>::max() / columns))
       throw std::overflow_error("Spline construction: metadata extent exceeds MPI count range");
     return size * columns;
   }
+
   bool valid(std::size_t size) const
   {
     if (values.size() != checkedSize(size))
@@ -88,16 +92,19 @@ struct SplineConstructionData
       for (int j = 0; j < columns; ++j)
         if (!orbital_provenance::finite(row[j]))
           return false;
+
       if (row[0] < 0 || std::abs(row[3] * row[3] + row[4] * row[4] - 1) > 1e-10 ||
           std::hypot(row[1], row[2]) > row[0] * (1 + 128 * std::numeric_limits<double>::epsilon()))
         return false;
     }
     return true;
   }
+
   void record(std::size_t band, const FourierOrbitalNorms& moments, std::complex<double> phase)
   {
     if (band >= owners.size())
       throw std::out_of_range("Spline construction: band index out of range");
+
     auto* row                = values.data() + band * columns;
     row[0]                   = moments.norm_per_volume;
     const auto square_moment = moments.square_per_volume.value_or(std::complex<double>{});
@@ -108,6 +115,7 @@ struct SplineConstructionData
     owners[band]             = 1;
   }
 };
+
 struct SplineBandConstruction
 {
   orbital_provenance::SourceOrbital source;
@@ -128,10 +136,12 @@ inline OrbitalProvenance makeSplineOrbitalProvenance(const std::string& name,
   const double cell_volume = fully_periodic ? volume(simulation_cell) : 0;
   OrbitalProvenance result;
   bool seen_single = false;
+
   for (std::size_t j = 0; j < bands.size(); ++j)
   {
     if (result.functions.size() == requested)
       break;
+
     const auto& band = bands[j];
     if (!band.source.reduced_k || !band.source.defining_cell)
       throw std::invalid_argument("Spline construction: source k/frame metadata is missing");
@@ -139,6 +149,7 @@ inline OrbitalProvenance makeSplineOrbitalProvenance(const std::string& name,
       throw std::invalid_argument("Spline construction: two-copy bands must precede single bands");
     if (!band.two_copies)
       seen_single = true;
+
     const auto source               = result.sources.size();
     auto source_record              = band.source;
     source_record.norm_per_volume   = band.moments.norm_per_volume;
@@ -152,6 +163,8 @@ inline OrbitalProvenance makeSplineOrbitalProvenance(const std::string& name,
         conjugate.square_per_volume = std::conj(*conjugate.square_per_volume);
       result.sources.push_back(std::move(conjugate));
     }
+
+    // Real and imaginary parts mix k and -k. They share a translation sector only if 2k is integral.
     bool definite_sector = complex_build;
     if (!complex_build)
     {
@@ -159,9 +172,11 @@ inline OrbitalProvenance makeSplineOrbitalProvenance(const std::string& name,
       for (double k : *band.source.reduced_k)
         definite_sector = definite_sector && std::abs(2 * k - std::round(2 * k)) < 1e-8;
     }
+
     auto add = [&](double norm, bool imaginary) {
       if (result.functions.size() >= requested)
         return;
+
       Function function;
       function.sposet         = name;
       function.local_index    = static_cast<int>(result.functions.size());
@@ -173,6 +188,8 @@ inline OrbitalProvenance makeSplineOrbitalProvenance(const std::string& name,
                                   "storage rounding remains at recorded precision"};
       if (definite_sector)
         function.sector = {band.source.reduced_k, *band.source.defining_cell};
+
+      // Resolve each native SPO into the phased source and, for real functions, its conjugate.
       if (complex_build)
         function.expansion = {{source, band.phase}};
       else if (imaginary)
@@ -182,6 +199,7 @@ inline OrbitalProvenance makeSplineOrbitalProvenance(const std::string& name,
         function.expansion = {{source, band.phase * .5}, {source + 1, std::conj(band.phase) * .5}};
       result.functions.push_back(std::move(function));
     };
+
     if (complex_build)
       add(cell_volume * band.moments.norm_per_volume * std::norm(band.phase), false);
     else
@@ -193,6 +211,7 @@ inline OrbitalProvenance makeSplineOrbitalProvenance(const std::string& name,
         add(metric.imaginary_norm, true);
     }
   }
+
   result.validate(requested);
   return result;
 }

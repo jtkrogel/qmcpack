@@ -46,6 +46,7 @@ bool HDFWalkerOutput::dump(const WalkerConfigurations& W, const std::string& fna
     RemoteData[0].resize(wb * W.getActiveWalkers());
     RemoteDataW[0].resize(W.getActiveWalkers());
     W.putConfigurations(RemoteData[0].data(), RemoteDataW[0].data());
+
     if (is_spinor_)
     {
       RemoteDataS[0].resize(number_of_particles_ * W.getActiveWalkers());
@@ -64,10 +65,13 @@ bool HDFWalkerOutput::dump(const WalkerConfigurations& W, const std::string& fna
           RemoteDataS[0][iw * number_of_particles_ + ip] = spin;
         }
       }
+
+      // All ranks must agree to proceed before the collective write.
       myComm.allreduce(invalid);
       if (invalid)
         throw UniformCommunicateError("HDFWalkerOutput: invalid spinor walker spin coordinates");
     }
+
     block = nblock;
   }
 
@@ -180,6 +184,7 @@ void HDFWalkerOutput::write_hdf_rank0(const WalkerConfigurations& W,
     myComm.gatherv(RemoteDataW[0], RemoteDataW[1], counts, displ);
     if (is_spinor_)
     {
+      // Convert the walker counts and displacements to offsets in the packed spin array.
       for (int i = 0; i < myComm.size(); ++i)
       {
         counts[i] *= number_of_particles_;

@@ -90,6 +90,7 @@ public:
       result.cartesian_k[d] = SuperTwist[d];
       result.counts[d]      = PBCImages[d];
     }
+
     const auto count = periodic_image_phase_factors_.size();
     if (periodic_image_displacements_.size() != 3 * count)
       throw std::runtime_error("Gaussian periodic construction: displacement and phase extents differ");
@@ -117,6 +118,7 @@ public:
     for (const auto& radial : source_gaussians_)
       if (radial.primitives.empty())
         return nullptr;
+
     auto result = std::make_shared<std::vector<gaussian_metric::AtomicFunction>>();
     result->reserve(BasisSetSize);
     auto angular = Ylm; // private temporary; never change the live evaluation scratch
@@ -126,12 +128,15 @@ public:
       const int nl = NL[i], lm = LM[i];
       if (nl < 0 || nl >= source_gaussians_.size())
         return nullptr;
+
+      // Different radial shells can reuse the same angular polynomial.
       auto found = polynomials.find(lm);
       if (found == polynomials.end())
         found = polynomials.emplace(lm, gaussian_metric::angularPolynomial(angular, lm)).first;
       const auto& source = source_gaussians_[nl];
       result->push_back({{0, 0, 0}, source.primitives, found->second, double(Rmax), source.interpolated});
     }
+
     source_gaussian_functions_ = result;
     return result;
   }
@@ -1571,6 +1576,7 @@ private:
     source_gaussians_.push_back(std::move(record));
     source_gaussian_functions_.reset();
   }
+
   void recordUnknownRadialSource()
   {
     source_gaussians_.push_back({{}, false});

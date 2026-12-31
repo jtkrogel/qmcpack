@@ -74,6 +74,8 @@ public:
   {
     auto result = std::make_shared<std::vector<gaussian_metric::PeriodicImages>>();
     std::vector<bool> visited(LOBasisSet.size(), false);
+
+    // All centers of one species share the same table of periodic images.
     for (std::size_t center = 0; center < NumCenters; ++center)
     {
       const auto species = ions_.getGroupID(center);
@@ -101,6 +103,8 @@ public:
       if (!functions || BasisOffset[center] > result->size() ||
           functions->size() > result->size() - BasisOffset[center])
         return nullptr;
+
+      // Place each center's functions in the column order of the molecular orbital coefficients.
       for (std::size_t i = 0; i < functions->size(); ++i)
       {
         const auto slot = BasisOffset[center] + i;
@@ -112,6 +116,7 @@ public:
         filled[slot] = true;
       }
     }
+
     if (!std::all_of(filled.begin(), filled.end(), [](bool value) { return value; }))
       return nullptr;
     return result;

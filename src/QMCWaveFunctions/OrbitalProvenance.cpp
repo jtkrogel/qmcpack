@@ -13,6 +13,7 @@ OrbitalProvenance concatenateOrbitalProvenance(const std::vector<OrbitalProvenan
   OrbitalProvenance result;
   for (const auto& component : components)
   {
+    // Keep the native SPO indices aligned even when a component lacks source records.
     if (!component.provenance)
     {
       if (component.size > static_cast<std::size_t>(std::numeric_limits<int>::max()))
@@ -26,8 +27,11 @@ OrbitalProvenance concatenateOrbitalProvenance(const std::vector<OrbitalProvenan
       }
       continue;
     }
+
     const auto& info = *component.provenance;
     info.validate(component.size);
+
+    // Expansion indices refer to the concatenated source array.
     const std::size_t offset = result.sources.size();
     result.sources.insert(result.sources.end(), info.sources.begin(), info.sources.end());
     for (auto function : info.functions)
@@ -51,6 +55,7 @@ OrbitalProvenance makePlaneWaveProvenance(const std::string& name,
   using namespace orbital_provenance;
   if (wavevectors.empty() || !finite(twist))
     throw std::invalid_argument("Orbital provenance: invalid plane-wave set");
+
   const double cell_volume = fully_periodic ? volume(cell) : 0;
   const double two_pi      = 2 * std::acos(-1.0);
   std::set<Position> distinct;
@@ -61,6 +66,8 @@ OrbitalProvenance makePlaneWaveProvenance(const std::string& name,
       throw std::invalid_argument("Orbital provenance: nonfinite plane-wave vector");
     if (!distinct.insert(k).second)
       throw std::invalid_argument("Orbital provenance: duplicate plane wave");
+
+    // Each real sine/cosine pair already accounts for both k and -k.
     if (!complex && i > 0)
     {
       Position minus = k;
@@ -69,6 +76,8 @@ OrbitalProvenance makePlaneWaveProvenance(const std::string& name,
       if (!distinct.insert(minus).second)
         throw std::invalid_argument("Orbital provenance: duplicate real plane-wave pair");
     }
+
+    // In lattice units, subtracting the twist must leave an integer reciprocal vector.
     if (fully_periodic)
       for (int d = 0; d < 3; ++d)
       {
@@ -82,6 +91,7 @@ OrbitalProvenance makePlaneWaveProvenance(const std::string& name,
           throw std::invalid_argument("Orbital provenance: plane wave does not match the defining cell/twist");
       }
   }
+
   if (!complex)
     for (int d = 0; d < 3; ++d)
       if (twist[d] != 0 || wavevectors.front()[d] != 0)
@@ -96,6 +106,7 @@ OrbitalProvenance makePlaneWaveProvenance(const std::string& name,
     result.sources.push_back(std::move(source));
     return result.sources.size() - 1;
   };
+
   auto addFunction = [&](double norm, bool is_complex, std::vector<SourceTerm> expansion) {
     Function function;
     function.sposet         = name;
@@ -110,6 +121,8 @@ OrbitalProvenance makePlaneWaveProvenance(const std::string& name,
     }
     result.functions.push_back(std::move(function));
   };
+
+  // The constant and complex exponentials have squared norm V. Each sine and cosine has V/2.
   for (std::size_t i = 0; i < wavevectors.size(); ++i)
   {
     const auto positive = addSource(wavevectors[i]);
@@ -125,6 +138,7 @@ OrbitalProvenance makePlaneWaveProvenance(const std::string& name,
       addFunction(cell_volume / 2, false, {{positive, {0, -.5}}, {negative, {0, .5}}});
     }
   }
+
   result.validate(result.functions.size());
   return result;
 }

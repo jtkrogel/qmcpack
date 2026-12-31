@@ -45,6 +45,7 @@ const T* nativeSPO(const SPOSet& spo)
 using Norm   = orbital_provenance::Normalization;
 using Domain = orbital_provenance::NormDomain;
 using Cell   = orbital_provenance::Cell;
+
 Cell cellOf(const Lattice& lattice)
 {
   Cell result;
@@ -53,6 +54,7 @@ Cell cellOf(const Lattice& lattice)
       result[3 * i + j] = lattice.R(i, j);
   return result;
 }
+
 bool closeCell(const Cell& a, const Cell& b)
 {
   for (int d = 0; d < 9; ++d)
@@ -60,6 +62,7 @@ bool closeCell(const Cell& a, const Cell& b)
       return false;
   return true;
 }
+
 bool periodic(const Lattice& lattice)
 {
   int count = 0;
@@ -69,16 +72,19 @@ bool periodic(const Lattice& lattice)
     throw std::runtime_error("1RDM source normalization: mixed periodic/open boundaries are unsupported");
   return count == 3;
 }
+
 void validateDomain(const Norm& norm, const Lattice& lattice)
 {
   norm.validate();
   if (!norm.squared_norm)
     throw std::runtime_error("1RDM source normalization: missing established orbital norm");
+
   const bool pbc = periodic(lattice);
   if ((pbc && (norm.domain != Domain::simulation_cell || !closeCell(norm.cell, cellOf(lattice)))) ||
       (!pbc && norm.domain != Domain::all_space))
     throw std::runtime_error("1RDM source normalization: orbital norm domain differs from the measurement domain");
 }
+
 void validateTiling(const Lattice& primitive, const Lattice& simulation)
 {
   for (int i = 0; i < 3; ++i)
@@ -92,15 +98,18 @@ void validateTiling(const Lattice& primitive, const Lattice& simulation)
         throw std::runtime_error("1RDM source normalization: spline cell is not commensurate with simulation cell");
   }
 }
+
 orbital_provenance::Position gaussianTwist(const LCAOrbitalSet::basis_type& basis, const Lattice& lattice)
 {
   const auto data = basis.getSourceGaussianPeriodicImages();
   if (!data || data->empty() || basis.sourceGaussianIsUnperiodized())
     throw std::runtime_error("1RDM source normalization: periodic Gaussian image construction is unavailable");
+
   const auto k                    = data->front().cartesian_k;
   const double geometry_tolerance = std::max(1e-10, 32. * std::numeric_limits<QMCTraits::RealType>::epsilon());
   if (!orbital_provenance::finite(k))
     throw std::runtime_error("1RDM source normalization: nonfinite Gaussian Cartesian twist");
+
 #ifndef QMC_COMPLEX
   // Native real Gaussian evaluation does not apply the non-Gamma nearest-image
   // correction. Do not claim that it represents the intended Bloch functions.
@@ -114,6 +123,7 @@ orbital_provenance::Position gaussianTwist(const LCAOrbitalSet::basis_type& basi
           "1RDM source normalization: native real non-Gamma Gaussian Bloch phases are unsupported");
   }
 #endif
+
   for (const auto& images : *data)
   {
     std::size_t expected = 1;
@@ -126,6 +136,8 @@ orbital_provenance::Position gaussianTwist(const LCAOrbitalSet::basis_type& basi
     }
     if (expected != images.phases.size() || expected != images.displacements.size())
       throw std::runtime_error("1RDM source normalization: Gaussian periodic table extent differs from image counts");
+
+    // The Gaussian builder enumerates images in the order 0, +1, -1, +2, -2, ... along each axis.
     std::size_t index = 0;
     for (int i = 0; i <= images.counts[0]; ++i)
       for (int j = 0; j <= images.counts[1]; ++j)
@@ -144,6 +156,7 @@ orbital_provenance::Position gaussianTwist(const LCAOrbitalSet::basis_type& basi
               throw std::runtime_error("1RDM source normalization: Gaussian image frame differs from simulation cell");
             angle += k[d] * translation;
           }
+
           const auto phase = images.phases[index];
           if (!orbital_provenance::finite(angle) || !orbital_provenance::finite(phase.real()) ||
               !orbital_provenance::finite(phase.imag()) || std::abs(phase - std::polar(1., angle)) > geometry_tolerance)
@@ -162,9 +175,12 @@ std::vector<Norm> gaussianNorms(const LCAOrbitalSet& localized, const Lattice& l
   const auto atomic = localized.myBasisSet->getSourceGaussianFunctions();
   if (!atomic)
     throw std::runtime_error("1RDM source normalization: Gaussian AO construction is unavailable");
+
+  // Use the same coefficient contraction for the molecular and periodic overlap matrices.
   auto contract = [&](const auto& metric) {
     if (metric.size() != localized.getBasisSetSize())
       throw std::runtime_error("1RDM source normalization: Gaussian AO metric extent differs from coefficient basis");
+
     std::vector<Norm> result;
     std::vector<QMCTraits::ValueType> coefficients(metric.size());
     for (int orbital = 0; orbital < localized.getOrbitalSetSize(); ++orbital)
@@ -180,6 +196,7 @@ std::vector<Norm> gaussianNorms(const LCAOrbitalSet& localized, const Lattice& l
           coefficients[a] = (*localized.C)(orbital, a);
         norm = metric.squaredNorm(coefficients);
       }
+
       result.push_back(
           {norm, pbc ? Domain::simulation_cell : Domain::all_space, pbc ? cellOf(lattice) : Cell{},
            pbc ? "analytic source Bloch Gaussian C^dagger S_AO(k) C before native image truncation/radial "
@@ -188,6 +205,7 @@ std::vector<Norm> gaussianNorms(const LCAOrbitalSet& localized, const Lattice& l
     }
     return result;
   };
+
   if (pbc)
     return contract(PeriodicGaussianMetric(*atomic, cellOf(lattice), gaussianTwist(*localized.myBasisSet, lattice)));
   return contract(gaussian_metric::MolecularMetric(*atomic));
@@ -199,20 +217,25 @@ std::vector<Norm> splineNorms(const Spline& spline, const Lattice& lattice, int 
   if (!periodic(lattice))
     throw std::runtime_error("1RDM source normalization: periodic splines do not define an all-space OBC norm");
   validateTiling(spline.getPrimitiveLattice(), lattice);
+
   const auto& tables  = spline.getCoefficientTable();
   const auto& offsets = tables.getBlockOffsets();
   if (offsets.size() != tables.getNumBlocks() + 1 || offsets.front() != 0 ||
       offsets.back() / components < spline.getOrbitalSetSize())
     throw std::runtime_error("1RDM source normalization: inconsistent spline block coverage");
+
   std::vector<Norm> result(spline.getOrbitalSetSize());
   for (std::size_t block = 0; block < tables.getNumBlocks(); ++block)
   {
     if (offsets[block] % components || offsets[block + 1] % components || offsets[block + 1] < offsets[block])
       throw std::runtime_error("1RDM source normalization: spline block splits a complex coefficient pair");
+
+    // Block offsets count scalar slots. A complex spline occupies two, and the last block may have padding.
     const auto first = offsets[block] / components;
     const auto last  = std::min<std::size_t>(offsets[block + 1] / components, result.size());
     if (first >= last)
       continue;
+
     const auto& table = tables.getBlock(block);
     const auto& half  = spline.getHalfG();
     const std::array<bool, 3> anti{components == 1 && half[0] != 0, components == 1 && half[1] != 0,
@@ -238,6 +261,7 @@ void validateCompletedPairCell(const orbital_provenance::Function& function,
   const auto& source = info.sources[function.expansion.front().source];
   if (!source.defining_cell || !source.reduced_k)
     throw std::runtime_error("1RDM basis: omitted contributor has no primitive cell/k-point");
+
   orbital_provenance::volume(*source.defining_cell);
   Lattice primitive;
   for (int i = 0; i < OHMMS_DIM; ++i)
@@ -245,6 +269,7 @@ void validateCompletedPairCell(const orbital_provenance::Function& function,
       primitive.R(i, j) = (*source.defining_cell)[3 * i + j];
   primitive.BoxBConds = 1;
   primitive.reset();
+
   // A primitive translation acts on psi^2 with phase exp(4*pi*i*k).
   // Its cell integral vanishes in a commensurate simulation torus when this
   // phase is nontrivial and psi^2 is periodic on every simulation translation.
@@ -284,6 +309,7 @@ public:
       : SPOSet(original.getName() + "::measurement_components", original.getOrbitalSetSize()),
         native_(original.makeClone())
   {
+    // The private clone exposes interleaved real and imaginary values. Select only missing partners.
     const auto count = static_cast<SplineC2R<ST>&>(*native_).enableAllPairsForMeasurement(native_count, selection_);
     for (std::size_t index : missing)
     {
@@ -292,10 +318,12 @@ public:
         throw std::runtime_error("1RDM basis: recovered C2R storage index is invalid");
       selection_.push_back(2 * std::size_t(storage) + 1);
     }
+
     packed_values_.resize(count);
     packed_laplacians_.resize(count);
     packed_gradients_.resize(count);
   }
+
   PackedC2RMeasurement(const PackedC2RMeasurement& other)
       : SPOSet(other),
         native_(other.native_->makeClone()),
@@ -304,6 +332,7 @@ public:
         packed_laplacians_(other.packed_laplacians_.size()),
         packed_gradients_(other.packed_gradients_.size())
   {}
+
   std::string getClassName() const override { return "C2RMeasurementComponents"; }
   bool isParticleContextIndependent() const override { return native_->isParticleContextIndependent(); }
   std::shared_ptr<const OrbitalProvenance> getOrbitalProvenance() const override
@@ -311,6 +340,7 @@ public:
     return native_->getOrbitalProvenance();
   }
   std::unique_ptr<SPOSet> makeClone() const override { return std::make_unique<PackedC2RMeasurement>(*this); }
+
   void evaluateValue(const ParticleSet& particles, int particle, ValueVector& values) override
   {
     assert(values.size() <= selection_.size());
@@ -318,6 +348,7 @@ public:
     for (std::size_t i = 0; i < values.size(); ++i)
       values[i] = packed_values_[selection_[i]];
   }
+
   void evaluateVGL(const ParticleSet& particles,
                    int particle,
                    ValueVector& values,
@@ -351,6 +382,7 @@ public:
     this->HalfG = original.getHalfG();
     this->resizeStorage(count);
   }
+
   std::unique_ptr<SPOSet> makeClone() const override { return std::make_unique<ImaginaryMeasurementSpline>(*this); }
 };
 
@@ -361,6 +393,7 @@ std::unique_ptr<SPOSet> recoverImaginaryComponents(const SplineR2R<ST>& original
 {
   if (original.isOMPoffload() || indices.empty())
     throw std::runtime_error("1RDM basis: imaginary-component recovery requires a native CPU R2R set");
+
   const auto& first     = info.functions.at(indices.front());
   const auto first_term = std::find_if(first.expansion.begin(), first.expansion.end(),
                                        [&](const auto& term) { return !info.sources[term.source].conjugated; });
@@ -369,6 +402,7 @@ std::unique_ptr<SPOSet> recoverImaginaryComponents(const SplineR2R<ST>& original
   const auto& source = info.sources[first_term->source];
   if (!source.fourier_mesh)
     throw std::runtime_error("1RDM basis: source FFT mesh is missing");
+
   TinyVector<int, 3> mesh;
   std::size_t points = 1;
   for (int d = 0; d < 3; ++d)
@@ -378,6 +412,8 @@ std::unique_ptr<SPOSet> recoverImaginaryComponents(const SplineR2R<ST>& original
       throw std::runtime_error("1RDM basis: source FFT extent exceeds the supported range");
     points *= mesh[d];
   }
+
+  // Reuse one inverse FFT plan and spline mesh for all missing components in this SPO set.
   Array<std::complex<double>, 3> spectrum(mesh[0], mesh[1], mesh[2]);
   auto plan =
       std::unique_ptr<std::remove_pointer_t<fftw_plan>,
@@ -388,6 +424,7 @@ std::unique_ptr<SPOSet> recoverImaginaryComponents(const SplineR2R<ST>& original
                                                     &fftw_destroy_plan);
   if (!plan)
     throw std::runtime_error("1RDM basis: cannot create the source FFT plan");
+
   Ugrid grids[3]{};
   BCtype_d boundaries[3]{};
   for (int d = 0; d < 3; ++d)
@@ -402,6 +439,7 @@ std::unique_ptr<SPOSet> recoverImaginaryComponents(const SplineR2R<ST>& original
   hdf_archive input;
   std::string opened;
   const double two_pi = 2 * std::acos(-1.);
+
   for (std::size_t slot = 0; slot < indices.size(); ++slot)
   {
     const auto& function = info.functions.at(indices[slot]);
@@ -412,6 +450,7 @@ std::unique_ptr<SPOSet> recoverImaginaryComponents(const SplineR2R<ST>& original
     const auto& band = info.sources[term->source];
     if (band.fourier_mesh != source.fourier_mesh || !band.reduced_k || band.file.empty())
       throw std::runtime_error("1RDM basis: incompatible or unavailable imaginary-component source");
+
     if (opened != band.file)
     {
       input.close();
@@ -419,6 +458,7 @@ std::unique_ptr<SPOSet> recoverImaginaryComponents(const SplineR2R<ST>& original
         throw std::runtime_error("1RDM basis: cannot reopen source orbital file " + band.file);
       opened = band.file;
     }
+
     const auto source_root = band.dataset.substr(0, band.dataset.find("/spin_"));
     std::vector<TinyVector<int, 3>> vectors;
     if (!input.readEntry(vectors, source_root + "/gvectors") &&
@@ -427,8 +467,12 @@ std::unique_ptr<SPOSet> recoverImaginaryComponents(const SplineR2R<ST>& original
     Vector<std::complex<double>> coefficients(vectors.size());
     if (!input.readEntry(coefficients, band.dataset) || coefficients.size() != vectors.size())
       throw std::runtime_error("1RDM basis: cannot read the selected source Fourier coefficients");
+
     unpack4fftw(coefficients, vectors, mesh, spectrum);
     fftw_execute(plan.get());
+
+    // The real projection stores half the construction phase on the unconjugated source. Restore the full phase
+    // before taking the imaginary part.
     const auto phase = 2.0 * term->coefficient;
     for (int ix = 0; ix < mesh[0]; ++ix)
       for (int iy = 0; iy < mesh[1]; ++iy)
@@ -440,6 +484,7 @@ std::unique_ptr<SPOSet> recoverImaginaryComponents(const SplineR2R<ST>& original
           const std::size_t point = (std::size_t(ix) * mesh[1] + iy) * mesh[2] + iz;
           imaginary[point]        = std::imag(phase * std::polar(1., angle) * spectrum(ix, iy, iz));
         }
+
     auto single =
         std::unique_ptr<UBspline_3d_d, decltype(&destroy_Bspline)>(create_UBspline_3d_d(grids[0], grids[1], grids[2],
                                                                                         boundaries[0], boundaries[1],
@@ -451,6 +496,7 @@ std::unique_ptr<SPOSet> recoverImaginaryComponents(const SplineR2R<ST>& original
     MultiBsplineSetter<ST> setter(*table, indices.size());
     setter.setOneSpline(*single, slot);
   }
+
   return std::make_unique<ImaginaryMeasurementSpline<ST>>(original, indices.size(), std::move(table));
 }
 #endif
@@ -489,6 +535,7 @@ GaussianImaginaryComponents recoverGaussianImaginaryComponents(const SPOSet& ori
   const auto* localized = nativeSPO<LCAOrbitalSet>(original);
   if (!localized)
     return result;
+
   using Real = SPOSet::RealType;
   std::map<std::pair<std::string, std::string>, Matrix<Real>> matrices;
   std::vector<const Real*> selected_rows;
@@ -501,6 +548,8 @@ GaussianImaginaryComponents recoverGaussianImaginaryComponents(const SPOSet& ori
     const auto& source = provenance.sources[function.expansion.front().source];
     if (source.format != "gaussian_hdf5" || !source.real_projection)
       continue;
+
+    // Read each imaginary coefficient matrix once, keeping the selected rows in SPO order.
     auto [entry, inserted] = matrices.try_emplace({source.file, source.imaginary_dataset});
     auto& coefficients     = entry->second;
     if (inserted)
@@ -510,6 +559,7 @@ GaussianImaginaryComponents recoverGaussianImaginaryComponents(const SPOSet& ori
         throw std::runtime_error("1RDM Gaussian source: unable to read " + source.file + ":" +
                                  source.imaginary_dataset);
     }
+
     if (source.row < 0 || source.row >= coefficients.rows() || columns != coefficients.cols())
       throw std::runtime_error("1RDM Gaussian source: imaginary coefficient matrix does not match the selected AO row");
     const Real* row = coefficients[source.row];
@@ -519,6 +569,8 @@ GaussianImaginaryComponents recoverGaussianImaginaryComponents(const SPOSet& ori
       selected_rows.push_back(row);
     }
   }
+
+  // Only nonzero imaginary rows need auxiliary SPOs.
   if (!selected_rows.empty())
   {
     auto auxiliary =
@@ -556,6 +608,7 @@ bool needsIndependentImaginaryComponent(const SPOSet& original, const OrbitalPro
   if ((!r2r && !c2r) || function.complex_valued || function.spinor || function.storage_index < 0 ||
       function.expansion.size() != 2)
     return false;
+
   const auto first = std::find_if(function.expansion.begin(), function.expansion.end(),
                                   [&](const auto& term) { return !info.sources[term.source].conjugated; });
   if (first == function.expansion.end())
@@ -564,6 +617,7 @@ bool needsIndependentImaginaryComponent(const SPOSet& original, const OrbitalPro
   if (source.format != "eshdf_plane_wave" || !source.reduced_k || !source.norm_per_volume ||
       !source.square_per_volume || *source.norm_per_volume <= 0)
     return false;
+
   for (int d = 0; d < 3; ++d)
   {
     const double value = 2 * source.reduced_k->at(d);
@@ -572,18 +626,24 @@ bool needsIndependentImaginaryComponent(const SPOSet& original, const OrbitalPro
     if (std::abs(value - std::round(value)) > 1e-8)
       return false;
   }
+
+  // Strict inequality in |<phi^2>| <= <|phi|^2> establishes a second independent component.
   if (std::abs(std::abs(*source.square_per_volume) - *source.norm_per_volume) > 1e-10 * *source.norm_per_volume)
     return true;
+
   // A periodic-part spline times a nonzero Bloch phase need not preserve a
   // real-up-to-phase Fourier construction between mesh nodes. Its stored
   // second component is available without coefficient duplication.
   if (c2r && std::any_of(source.reduced_k->begin(), source.reduced_k->end(), [](double value) { return value != 0; }))
     return true;
+
+  // Near equality can hide a small independent component. Check the Fourier pairs directly.
   if (!source.fourier_mesh || source.file.empty())
     throw std::runtime_error("1RDM basis: source coefficients are required to establish a single real component");
   hdf_archive input;
   if (!input.open(source.file, H5F_ACC_RDONLY))
     throw std::runtime_error("1RDM basis: cannot reopen source for real-component classification");
+
   const auto root = source.dataset.substr(0, source.dataset.find("/spin_"));
   std::vector<TinyVector<int, 3>> vectors;
   if (!input.readEntry(vectors, root + "/gvectors") && !input.readEntry(vectors, "/electrons/kpoint_0/gvectors"))
@@ -619,6 +679,7 @@ void validateNativeConstruction(const SPOSet& functions, const Lattice& lattice)
       validateNativeConstruction(*component, lattice);
     return;
   }
+
   if (const auto* rotated = dynamic_cast<const RotatedSPOs*>(&functions))
     return validateNativeConstruction(*rotated->Phi_, lattice);
 #ifdef QMC_COMPLEX
@@ -629,6 +690,7 @@ void validateNativeConstruction(const SPOSet& functions, const Lattice& lattice)
     return;
   }
 #endif
+
   if (const auto* localized = nativeSPO<LCAOrbitalSet>(functions); localized && periodic(lattice) &&
       localized->myBasisSet && !localized->myBasisSet->sourceGaussianIsUnperiodized() &&
       localized->myBasisSet->getSourceGaussianFunctions())
@@ -641,6 +703,8 @@ std::vector<Norm> deriveNativeNormalization(const SPOSet& functions, const Latti
     throw std::runtime_error("1RDM source normalization: empty orbital set");
   if (periodic(lattice))
     orbital_provenance::volume(cellOf(lattice));
+
+  // Use recorded norms when they cover the entire set and match the integration domain.
   if (auto info = functions.getOrbitalProvenance())
   {
     info->validate(functions.getOrbitalSetSize());
@@ -656,6 +720,8 @@ std::vector<Norm> deriveNativeNormalization(const SPOSet& functions, const Latti
       return result;
     }
   }
+
+  // Otherwise recover norms in native SPO order, descending through wrappers before inspecting coefficients.
   if (const auto* composite = dynamic_cast<const CompositeSPOSet<QMCTraits::ValueType>*>(&functions))
   {
     std::vector<Norm> result;
@@ -666,6 +732,7 @@ std::vector<Norm> deriveNativeNormalization(const SPOSet& functions, const Latti
     }
     return result;
   }
+
   if (const auto* rotated = dynamic_cast<const RotatedSPOs*>(&functions))
     return deriveNativeNormalization(*rotated->Phi_, lattice); // Current functions, never the saved pre-rotation copy.
 #ifdef QMC_COMPLEX
@@ -684,6 +751,7 @@ std::vector<Norm> deriveNativeNormalization(const SPOSet& functions, const Latti
     return result;
   }
 #endif
+
 #ifdef QMC_COMPLEX
   if (const auto* spline = nativeSPO<SplineC2C<float>>(functions))
     return splineNorms(*spline, lattice, 2);
@@ -695,8 +763,10 @@ std::vector<Norm> deriveNativeNormalization(const SPOSet& functions, const Latti
   if (const auto* spline = nativeSPO<SplineR2R<double>>(functions))
     return splineNorms(*spline, lattice, 1);
 #endif
+
   if (const auto* localized = nativeSPO<LCAOrbitalSet>(functions))
     return gaussianNorms(*localized, lattice);
+
   throw std::runtime_error("1RDM source normalization unavailable for " + functions.getClassName());
 }
 } // namespace qmcplusplus::orbital_source

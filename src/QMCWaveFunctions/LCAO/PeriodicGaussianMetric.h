@@ -19,6 +19,7 @@ class PeriodicGaussianMetric
   std::vector<std::complex<double>> values_;
   int converged_shell_          = 0;
   double final_shell_magnitude_ = 0;
+
   // Integer row operations only: change the enumeration basis, not the
   // translation lattice or the Cartesian Bloch vector. This avoids premature
   // shell convergence for an otherwise ordinary cell given with large shear.
@@ -28,12 +29,14 @@ class PeriodicGaussianMetric
     for (int i = 0; i < 3; ++i)
       for (int d = 0; d < 3; ++d)
         rows[i][d] = input[3 * i + d];
+
     const auto length = [](const auto& row) {
       long double norm = 0;
       for (double x : row)
         norm += static_cast<long double>(x) * x;
       return norm;
     };
+
     for (int pass = 0; pass < 128; ++pass)
     {
       std::stable_sort(rows.begin(), rows.end(), [&](const auto& a, const auto& b) { return length(a) < length(b); });
@@ -49,6 +52,7 @@ class PeriodicGaussianMetric
             throw std::runtime_error("1RDM periodic Gaussian metric: ill-conditioned lattice reduction");
           if (multiple == 0)
             continue;
+
           auto candidate = rows[i];
           for (int d = 0; d < 3; ++d)
             candidate[d] -= multiple * rows[j][d];
@@ -58,6 +62,7 @@ class PeriodicGaussianMetric
             changed = true;
           }
         }
+
       if (!changed)
       {
         orbital_provenance::Cell result;
@@ -85,6 +90,8 @@ public:
       throw std::invalid_argument("1RDM periodic Gaussian metric: invalid geometry, size or convergence controls");
     for (const auto& function : functions)
       function.validate();
+
+    // The dual rows convert Cartesian centers to coordinates in the reduced lattice.
     const auto sum_cell = reducedCell(cell);
     auto working        = functions;
     std::array<orbital_provenance::Position, 3> dual;
@@ -101,6 +108,8 @@ public:
     for (auto& row : dual)
       for (double& x : row)
         x /= determinant;
+
+    // Bring each center into the same cell for the image sum. Keep the Bloch phase of its translation.
     std::vector<std::complex<double>> center_phases(size_);
     for (std::size_t a = 0; a < size_; ++a)
     {
@@ -115,6 +124,7 @@ public:
               "1RDM periodic Gaussian metric: source center is outside the supported coordinate range");
         translation_indices[i] = std::floor(coordinate);
       }
+
       long double phase_angle = 0;
       for (int d = 0; d < 3; ++d)
       {
@@ -125,6 +135,8 @@ public:
       }
       center_phases[a] = {double(std::cos(phase_angle)), double(std::sin(phase_angle))};
     }
+
+    // Scale each pair's convergence test by the norms of the two isolated atomic functions.
     gaussian_metric::MolecularMetric molecular(working);
     std::vector<long double> scale(size_ * size_);
     for (std::size_t i = 0; i < size_; ++i)
@@ -134,10 +146,12 @@ public:
       for (std::size_t j = 0; j <= i; ++j)
         scale[i * size_ + j] = std::sqrt(molecular(i, i) * molecular(j, j));
     }
+
     std::vector<std::complex<long double>> accumulated(size_ * size_);
     std::vector<long double> magnitude(size_ * size_);
     auto shifted                 = working; // Reuse source polynomials/primitives, with no per-overlap allocation.
     int consecutive_small_shells = 0;
+
     for (int shell = 0; shell <= maximum_shell; ++shell)
     {
       std::fill(magnitude.begin(), magnitude.end(), 0);
@@ -147,6 +161,7 @@ public:
           {
             if (std::max({std::abs(x), std::abs(y), std::abs(z)}) != shell)
               continue;
+
             orbital_provenance::Position translation;
             for (int d = 0; d < 3; ++d)
               translation[d] = x * sum_cell[d] + y * sum_cell[3 + d] + z * sum_cell[6 + d];
@@ -154,6 +169,8 @@ public:
             for (int d = 0; d < 3; ++d)
               angle += static_cast<long double>(cartesian_k[d]) * translation[d];
             const std::complex<long double> phase{std::cos(angle), std::sin(angle)};
+
+            // Translate the ket center. Hermiticity supplies the other triangle after summing over images.
             for (std::size_t j = 0; j < size_; ++j)
             {
               for (int d = 0; d < 3; ++d)
@@ -170,6 +187,7 @@ public:
               }
             }
           }
+
       bool small             = shell >= 2;
       final_shell_magnitude_ = 0;
       for (std::size_t i = 0; i < size_; ++i)
@@ -179,6 +197,7 @@ public:
           final_shell_magnitude_ = std::max(final_shell_magnitude_, relative);
           small                  = small && relative < tolerance;
         }
+
       consecutive_small_shells = small ? consecutive_small_shells + 1 : 0;
       if (consecutive_small_shells == 2)
       {
@@ -186,9 +205,12 @@ public:
         break;
       }
     }
+
     if (!converged_shell_)
       throw std::runtime_error(
           "1RDM periodic Gaussian metric: image-overlap series did not converge within the shell bound");
+
+    // Restore the original center phases, conjugating the phase on the bra.
     values_.resize(size_ * size_);
     for (std::size_t i = 0; i < size_; ++i)
       for (std::size_t j = 0; j <= i; ++j)
@@ -201,15 +223,18 @@ public:
         values_[j * size_ + i] = std::conj(value);
       }
   }
+
   std::size_t size() const { return size_; }
   int convergedShell() const { return converged_shell_; }
   double finalShellMagnitude() const { return final_shell_magnitude_; }
+
   std::complex<double> operator()(std::size_t i, std::size_t j) const
   {
     if (i >= size_ || j >= size_)
       throw std::out_of_range("1RDM periodic Gaussian metric: AO index out of range");
     return values_[i * size_ + j];
   }
+
   template<class Coefficients>
   double squaredNorm(const Coefficients& coefficients) const
   {
@@ -218,6 +243,8 @@ public:
     for (const auto& c : coefficients)
       if (!orbital_provenance::finite(std::real(c)) || !orbital_provenance::finite(std::imag(c)))
         throw std::invalid_argument("1RDM periodic Gaussian metric: nonfinite MO coefficient");
+
+    // In c^H S c, each off-diagonal pair contributes twice the real part of its lower entry.
     long double norm = 0;
     for (std::size_t i = 0; i < size_; ++i)
     {
@@ -228,6 +255,7 @@ public:
             std::real(std::conj(ci) * std::complex<long double>(coefficients[j]) *
                       std::complex<long double>(values_[i * size_ + j]));
     }
+
     const double result = norm;
     if (!orbital_provenance::finite(result) || result < 0)
       throw std::runtime_error("1RDM periodic Gaussian metric: invalid contracted norm");

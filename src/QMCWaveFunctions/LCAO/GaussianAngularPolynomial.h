@@ -23,6 +23,7 @@ inline long double factorial(int n)
     value *= i;
   return value;
 }
+
 inline double evaluate(const std::vector<Monomial>& polynomial, const Position& point)
 {
   long double value = 0;
@@ -32,6 +33,7 @@ inline double evaluate(const std::vector<Monomial>& polynomial, const Position& 
         std::pow(static_cast<long double>(point[2]), term.powers[2]);
   return value;
 }
+
 // Analytic solid harmonic from the differentiated Legendre polynomial.
 // Its overall scale/sign is supplied by the actual native angular constructor.
 inline std::vector<Monomial> solidHarmonic(int l, int m)
@@ -43,6 +45,8 @@ inline std::vector<Monomial> solidHarmonic(int l, int m)
   {
     const long double legendre = (j % 2 ? -1 : 1) * factorial(2 * l - 2 * j) /
         (std::pow(2.L, l) * factorial(j) * factorial(l - j) * factorial(l - magnitude - 2 * j));
+
+    // Expand (x + i y)^|m| and (x^2 + y^2 + z^2)^j into Cartesian monomials.
     for (int y = 0; y <= magnitude; ++y)
       for (int rx = 0; rx <= j; ++rx)
         for (int ry = 0; ry <= j - rx; ++ry)
@@ -53,6 +57,7 @@ inline std::vector<Monomial> solidHarmonic(int l, int m)
               (factorial(rx) * factorial(ry) * factorial(rz));
         }
   }
+
   std::vector<Monomial> result;
   for (const auto& [power, value] : coefficients)
   {
@@ -82,10 +87,12 @@ std::vector<Monomial> nativeScale(Angular& angular, int index, std::vector<Monom
       scale = values[index] / raw;
     }
   }
+
   if (best == 0 || !orbital_provenance::finite(scale) || scale == 0)
     throw std::runtime_error("Gaussian angular metric: native polynomial scale is unavailable");
   for (auto& term : polynomial)
     term.coefficient *= scale;
+
   const double tolerance = 256 * std::numeric_limits<T>::epsilon();
   for (const auto& point : points)
   {
@@ -108,6 +115,7 @@ std::vector<Monomial> angularPolynomial(SoaSphericalTensor<T>& angular, int inde
   const int m = index - l * (l + 1);
   return angular_detail::nativeScale(angular, index, angular_detail::solidHarmonic(l, m));
 }
+
 template<class T>
 std::vector<Monomial> angularPolynomial(SoaCartesianTensor<T>& angular, int index)
 {

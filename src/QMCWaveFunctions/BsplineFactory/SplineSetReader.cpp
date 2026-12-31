@@ -168,6 +168,7 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
     }
     catch (const std::filesystem::filesystem_error&)
     {}
+
   std::vector<int> input_bands{bandgroup.getNumSPOs(), int(use_duplex_splines_), int(rotate), int(checkNorm)};
   std::vector<double> input_frame;
   for (int d = 0; d < 3; ++d)
@@ -179,6 +180,7 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
       input_frame.push_back(mybuilder->TargetPtcl.getLattice().R(d, j));
     }
   }
+
   for (int i = 0; i < N; ++i)
   {
     const int original = bspline->BandIndexMap[i];
@@ -189,6 +191,7 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
     for (int d = 0; d < 3; ++d)
       input_frame.push_back(mybuilder->primcell_kpoints[band.TwistIndex][d]);
   }
+
   SplineConstructionData construction(N);
   bool foundspline = lookforSplineDataDumpFile(bandgroup, bspline->getKeyword(), sizeof(ST));
   if (foundspline && myComm.rank() == 0)
@@ -197,6 +200,7 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
     hdf_archive h5f;
     const auto splinefile = getSplineDumpFileName(bandgroup);
     h5f.open(splinefile, H5F_ACC_RDONLY);
+
     std::string cached_source_file, cached_source_stamp;
     std::vector<int> cached_bands;
     std::vector<double> cached_frame;
@@ -205,6 +209,7 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
         cached_source_stamp == input_source_stamp && h5f.readEntry(cached_bands, "orbital_source_bands") &&
         cached_bands == input_bands && h5f.readEntry(cached_frame, "orbital_source_frame") &&
         cached_frame == input_frame;
+
     int metric_schema = 0;
     foundspline       = same_inputs && h5f.readEntry(metric_schema, "orbital_metric_schema") &&
         metric_schema == SplineConstructionData::schema_version &&
@@ -245,6 +250,7 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
       app_log() << "  SplineSetReader initialize_spline_pio " << now.elapsed() << " sec" << std::endl;
     }
 
+    // Each band has one contributing rank. Summing the ownership flags also detects missing or duplicate bands.
     myComm.allreduce(construction.values);
     myComm.allreduce(construction.owners);
     myComm.allreduce(construction.errors);
@@ -299,6 +305,8 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
       primitive_cell[3 * d + j]  = mybuilder->PrimCell.R(d, j);
     }
   }
+
+  // Follow spline storage order here and retain the original ES-HDF band indices for the orbital manifest.
   std::vector<SplineBandConstruction> source_bands;
   source_bands.reserve(N);
   for (int i = 0; i < N; ++i)
@@ -307,6 +315,7 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
     const auto& band     = bandgroup.myBands[original];
     const auto& k        = mybuilder->primcell_kpoints[band.TwistIndex];
     const auto cartesian = mybuilder->PrimCell.k_cart(k);
+
     orbital_provenance::SourceOrbital source;
     source.format           = "eshdf_plane_wave";
     source.file             = input_source_file;
@@ -321,6 +330,7 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
     source.reduced_k        = orbital_provenance::Position{k[0], k[1], k[2]};
     source.cartesian_k      = orbital_provenance::Position{cartesian[0], cartesian[1], cartesian[2]};
     source.fourier_mesh = std::array<int, 3>{mybuilder->MeshSize[0], mybuilder->MeshSize[1], mybuilder->MeshSize[2]};
+
     const auto* row     = construction.values.data() + i * SplineConstructionData::columns;
 #ifdef QMC_COMPLEX
     const FourierOrbitalNorms moments{row[0], std::nullopt};
@@ -330,6 +340,7 @@ std::unique_ptr<SPOSet> SplineSetReader<ST>::create_spline_set(const std::string
     source_bands.push_back(
         {std::move(source), moments, {row[3], row[4]}, use_duplex_splines_ && bspline->MakeTwoCopies[original]});
   }
+
 #ifdef QMC_COMPLEX
   constexpr bool complex_build = true;
 #else
@@ -394,6 +405,8 @@ void SplineSetReader<ST>::initialize_spline_pio_gather(const int spin,
           readOneOrbitalCoefs(psi_g_path(ti, spin, cur_band.BandIndex), h5f, cG);
           const auto& k      = mybuilder->primcell_kpoints[ti];
           const auto moments = metrics.evaluate(ti, {k[0], k[1], k[2]}, cG, mybuilder->TargetPtcl.isSpinor());
+
+          // The FFT step chooses the rotation used to construct the native spline from this band.
           oneband.fft_spline(cG, mybuilder->Gvecs[0], k, rotate);
           construction.record(iorb, moments, oneband.getRotatePhase());
           if (use_duplex_splines_)

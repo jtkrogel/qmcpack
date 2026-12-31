@@ -33,6 +33,7 @@ constexpr std::array<double, 4> cubicMassWeights()
     }
   return weights;
 }
+
 inline std::size_t checkedProduct(std::size_t a, std::size_t b)
 {
   if (b && a > std::numeric_limits<std::size_t>::max() / b)
@@ -62,10 +63,12 @@ std::vector<double> cubicSplineSquaredNorms(const ST* coefficients,
       throw std::invalid_argument("1RDM coefficient norm: invalid mesh or stride");
   if (detail::checkedProduct(orbitals, complex_components) > strides[2])
     throw std::invalid_argument("1RDM coefficient norm: orbital slots exceed coefficient stride");
+
   const auto points      = detail::checkedProduct(detail::checkedProduct(mesh[0], mesh[1]), mesh[2]);
   constexpr auto weights = detail::cubicMassWeights();
   std::vector<double> original(points), current(points), next(points), norms(orbitals, 0);
   const auto index = [&](int x, int y, int z) { return (std::size_t(x) * mesh[1] + y) * mesh[2] + z; };
+
   for (std::size_t orbital = 0; orbital < orbitals; ++orbital)
     for (int component = 0; component < complex_components; ++component)
     {
@@ -79,6 +82,8 @@ std::vector<double> cubicSplineSquaredNorms(const ST* coefficients,
               throw std::invalid_argument("1RDM coefficient norm: nonfinite coefficient");
             original[index(x, y, z)] = current[index(x, y, z)] = coefficient;
           }
+
+      // Apply the separable cubic overlap matrix one axis at a time.
       for (int axis = 0; axis < 3; ++axis)
       {
         for (int x = 0; x < mesh[0]; ++x)
@@ -97,6 +102,8 @@ std::vector<double> cubicSplineSquaredNorms(const ST* coefficients,
                   coordinate += mesh[axis];
                   --images;
                 }
+
+                // Each crossing of an antiperiodic boundary reverses the coefficient sign.
                 auto neighbor     = position;
                 neighbor[axis]    = coordinate;
                 const double sign = antiperiodic[axis] && images % 2 != 0 ? -1 : 1;
@@ -106,11 +113,14 @@ std::vector<double> cubicSplineSquaredNorms(const ST* coefficients,
             }
         current.swap(next);
       }
+
+      // Contract with the original coefficients and scale by the volume of one mesh cell.
       long double integral = 0;
       for (std::size_t point = 0; point < points; ++point)
         integral += static_cast<long double>(original[point]) * current[point];
       norms[orbital] += double(integral * volume / points);
     }
+
   for (double norm : norms)
     if (!orbital_provenance::finite(norm) || norm < 0)
       throw std::runtime_error("1RDM coefficient norm: invalid squared norm");
@@ -128,6 +138,7 @@ bool sourceIsRealUpToPhase(const GVectors& vectors,
 {
   if (vectors.size() != coefficients.size())
     throw std::invalid_argument("1RDM source conjugation: coefficient/vector extent mismatch");
+
   using Index = std::array<std::int64_t, 3>;
   std::array<std::int64_t, 3> shift;
   for (int d = 0; d < 3; ++d)
@@ -139,6 +150,7 @@ bool sourceIsRealUpToPhase(const GVectors& vectors,
       return false;
     shift[d] = std::llround(value);
   }
+
   std::map<Index, std::complex<double>> retained;
   const FourierMeshBounds bounds(mesh);
   for (std::size_t i = 0; i < vectors.size(); ++i)
@@ -150,6 +162,8 @@ bool sourceIsRealUpToPhase(const GVectors& vectors,
         !retained.emplace(Index{vectors[i][0], vectors[i][1], vectors[i][2]}, coefficient).second)
       throw std::invalid_argument("1RDM source conjugation: duplicate reciprocal vector");
   }
+
+  // Conjugation reverses the full frequency G + twist, modulo the FFT mesh.
   const auto opposite = [&](const Index& g) {
     Index result;
     for (int d = 0; d < 3; ++d)
@@ -160,6 +174,8 @@ bool sourceIsRealUpToPhase(const GVectors& vectors,
     }
     return result;
   };
+
+  // Use the strongest pair to determine the common phase, then test every pair against it.
   const auto largest = std::max_element(retained.begin(), retained.end(), [](const auto& a, const auto& b) {
     return std::abs(a.second) < std::abs(b.second);
   });
@@ -168,11 +184,13 @@ bool sourceIsRealUpToPhase(const GVectors& vectors,
   const auto partner = retained.find(opposite(largest->first));
   if (partner == retained.end() || std::abs(partner->second) == 0)
     return false;
+
   auto phase_squared     = partner->second / std::conj(largest->second);
   const double tolerance = 64 * std::numeric_limits<double>::epsilon();
   if (std::abs(std::abs(phase_squared) - 1) > tolerance)
     return false;
   phase_squared /= std::abs(phase_squared);
+
   for (const auto& [g, coefficient] : retained)
   {
     const auto found  = retained.find(opposite(g));

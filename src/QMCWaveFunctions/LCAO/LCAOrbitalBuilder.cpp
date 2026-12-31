@@ -743,6 +743,8 @@ void LCAOrbitalBuilder::setCoefficientProvenance(LCAOrbitalSet& spo,
   OrbitalProvenance info;
   info.sources.reserve(rows.size());
   info.functions.reserve(rows.size());
+
+  // Occupations select rows of the source matrix. The SPO indices are dense even if those rows have gaps.
   for (int row : rows)
   {
     auto source             = input;
@@ -759,6 +761,7 @@ void LCAOrbitalBuilder::setCoefficientProvenance(LCAOrbitalSet& spo,
       for (std::size_t column = 0; column < spo.C->cols(); ++column)
         function.complex_valued |= (*spo.C)(index, column).imag() != 0;
 #endif
+
     if (source.defining_cell && source.reduced_k)
       function.sector = {*source.reduced_k, *source.defining_cell};
     function.expansion = {{index}};
@@ -778,12 +781,15 @@ void LCAOrbitalBuilder::attachBasisProvenance(LCAOrbitalSet& spo, const std::str
   context->center_set              = sourcePtcl.getName();
   for (int axis = 0; axis < 3; ++axis)
     context->periodic_images[axis] = PBCImages[axis];
+
   for (int ion = 0; ion < sourcePtcl.getTotalNum(); ++ion)
   {
     const auto& r = sourcePtcl.R[ion];
     context->centers.push_back({r[0], r[1], r[2]});
     context->center_species.push_back(sourcePtcl.getSpeciesSet().speciesName[sourcePtcl.GroupID[ion]]);
   }
+
+  // An identity coefficient matrix has no input rows to trace. Its SPOs follow the atomic basis order.
   auto info = spo.getOrbitalProvenance();
   if (!info && spo.isIdentity())
   {
@@ -798,6 +804,7 @@ void LCAOrbitalBuilder::attachBasisProvenance(LCAOrbitalSet& spo, const std::str
     setCoefficientProvenance(spo, rows, source);
     info = spo.getOrbitalProvenance();
   }
+
   if (info)
   {
     auto annotated = *info;
@@ -1017,6 +1024,7 @@ bool LCAOrbitalBuilder::putPBCFromH5(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr)
     for (std::size_t i = 0; i < rows.size(); ++i)
       std::copy_n(Ctemp[rows[i]], columns_available, (*spo.C)[i]);
   myComm.bcast(*spo.C);
+
   OrbitalProvenance::Source source;
   source.format           = "gaussian_hdf5";
   source.file             = h5_path;
@@ -1025,6 +1033,8 @@ bool LCAOrbitalBuilder::putPBCFromH5(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr)
   source.representation   = "MO coefficient row in native AO order";
   source.phase_convention = "exp(+i k.T) on Gaussian lattice images";
   source.cartesian_k      = orbital_provenance::Position{SuperTwist[0], SuperTwist[1], SuperTwist[2]};
+
+  // Project the Cartesian wave vector onto the direct lattice to obtain the reduced twist.
   orbital_provenance::Cell cell;
   orbital_provenance::Position reduced{};
   const auto& lattice = targetPtcl.getLattice();
@@ -1036,6 +1046,7 @@ bool LCAOrbitalBuilder::putPBCFromH5(LCAOrbitalSet& spo, xmlNodePtr coeff_ptr)
     }
   source.defining_cell = cell;
   source.reduced_k     = reduced;
+
   if (IsComplex)
   {
     source.imaginary_dataset = source.dataset + "_imag";

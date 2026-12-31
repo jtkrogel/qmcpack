@@ -34,6 +34,8 @@ std::shared_ptr<const OrbitalProvenance> SPOSetT<T>::OrbitalConstruction::resolv
 {
   if (!parent)
     return resolved;
+
+  // Clones share the rotation history. Expand it once, when a consumer first asks for the sources.
   std::call_once(resolve_once, [this]() {
     const auto original = parent->resolve();
     auto result         = std::make_shared<OrbitalProvenance>();
@@ -47,6 +49,7 @@ std::shared_ptr<const OrbitalProvenance> SPOSetT<T>::OrbitalConstruction::resolv
       output.sposet      = target.sposet;
       output.local_index = target.local_index;
       output.spinor      = target.spinor;
+
       bool complete      = true;
       bool first         = true;
       using orbital_provenance::Position;
@@ -56,6 +59,7 @@ std::shared_ptr<const OrbitalProvenance> SPOSetT<T>::OrbitalConstruction::resolv
         const std::complex<double> coefficient(rotation[k][j]);
         if (coefficient == std::complex<double>{})
           continue;
+
         const auto& input = original->functions[k];
         output.complex_valued |= input.complex_valued || coefficient.imag() != 0;
         complete &= !input.expansion.empty();
@@ -64,6 +68,8 @@ std::shared_ptr<const OrbitalProvenance> SPOSetT<T>::OrbitalConstruction::resolv
         else if (output.sector.cell != input.sector.cell || output.sector.reduced_k != input.sector.reduced_k)
           output.sector = {};
         first = false;
+
+        // Rotating periodic parts moves each contribution from its input Bloch phase to the output phase.
         for (const auto& term : input.expansion)
         {
           auto phase = term.phase_shift;
@@ -73,8 +79,11 @@ std::shared_ptr<const OrbitalProvenance> SPOSetT<T>::OrbitalConstruction::resolv
           terms[{term.source, term.spin_harmonic, phase}] += coefficient * term.coefficient;
         }
       }
+
       if (periodic_parts)
         output.sector = target.sector;
+
+      // Publish an expansion only when every contributing orbital could be traced.
       if (complete)
         for (const auto& [key, coefficient] : terms)
           if (coefficient != std::complex<double>{})
@@ -83,6 +92,7 @@ std::shared_ptr<const OrbitalProvenance> SPOSetT<T>::OrbitalConstruction::resolv
             output.expansion.push_back({source, coefficient, harmonic, phase});
           }
     }
+
     result->validate(result->functions.size());
     resolved = std::move(result);
   });
@@ -101,6 +111,7 @@ void SPOSetT<T>::setOrbitalProvenance(OrbitalProvenance provenance)
   provenance.validate(OrbitalSetSize);
   if (!orbital_construction_)
     orbital_construction_ = std::make_shared<OrbitalConstructionState>();
+
   auto construction              = std::make_shared<OrbitalConstruction>();
   construction->resolved         = std::make_shared<const OrbitalProvenance>(std::move(provenance));
   orbital_construction_->current = std::move(construction);
@@ -121,6 +132,8 @@ void SPOSetT<T>::recordOrbitalRotation(const ValueMatrix& rotation,
 {
   if (!orbital_construction_)
     return;
+
+  // Match the reference coefficients used by the rotation, including repeated trials from a stored copy.
   auto& state = *orbital_construction_;
   if (!use_stored_copy)
     state.rotation_reference = state.current;
@@ -129,6 +142,7 @@ void SPOSetT<T>::recordOrbitalRotation(const ValueMatrix& rotation,
     state.current.reset();
     return;
   }
+
   auto construction           = std::make_shared<OrbitalConstruction>();
   construction->parent        = state.rotation_reference;
   construction->rotation      = rotation;

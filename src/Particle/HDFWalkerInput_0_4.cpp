@@ -71,11 +71,14 @@ void validateWalkerWeights(Communicate& comm, bool read_ok, const std::vector<QM
   if (invalid)
     throw UniformCommunicateError("HDFWalkerInput_0_4: found malformed or invalid walker_weights in dataset.");
 }
+
+// Only nonspinor restarts can omit walker_spins. Any stored array must match the walker and particle counts.
 int walkerSpinStatus(hdf_archive& archive, size_t count, size_t particles)
 {
   const auto exists = H5Lexists(archive.top(), hdf::walker_spins, H5P_DEFAULT);
   if (exists == 0)
     return 0;
+
   std::vector<int> shape;
   return exists > 0 && archive.getShape<QMCTraits::FullPrecRealType>(hdf::walker_spins, shape) && shape.size() == 2 &&
           shape[0] == count && shape[1] == particles
@@ -380,10 +383,12 @@ bool HDFWalkerInput_0_4::read_hdf5_scatter(const std::filesystem::path& h5name)
     return false;
   validateWalkerWeights(myComm, weights_ok, weights_in); // coordinate errors and abort if needed
   validateWalkerSpins(myComm, spins_ok, spins_in);
+
   myComm.bcast(has_spins);
   std::vector<QMCTraits::FullPrecRealType> spins_out;
   if (has_spins)
   {
+    // Each walker contributes one spin coordinate per particle.
     std::vector<int> spin_counts(counts_weights), spin_offsets(woffsets_weights);
     for (auto& count : spin_counts)
       count *= num_ptcls_;

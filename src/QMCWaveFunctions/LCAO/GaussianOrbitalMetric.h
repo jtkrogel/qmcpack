@@ -16,10 +16,12 @@ struct Monomial
   std::array<int, 3> powers;
   double coefficient;
 };
+
 struct Primitive
 {
   double exponent, coefficient; // coefficient after native primitive normalization
 };
+
 // Read-only snapshot of native periodic construction, separate from the
 // ideal source AO functions. Consumers validate the phase and lattice frame.
 struct PeriodicImages
@@ -29,6 +31,7 @@ struct PeriodicImages
   std::vector<Position> displacements;
   std::vector<std::complex<double>> phases;
 };
+
 struct AtomicFunction
 {
   Position center;
@@ -44,6 +47,7 @@ struct AtomicFunction
       throw std::invalid_argument("Gaussian orbital metric: incomplete atomic function");
     if (radial_cutoff && (!finite(*radial_cutoff) || *radial_cutoff <= 0))
       throw std::invalid_argument("Gaussian orbital metric: invalid native radial cutoff");
+
     for (const auto& primitive : radial)
       if (!finite(primitive.exponent) || primitive.exponent <= 0 || !finite(primitive.coefficient))
         throw std::invalid_argument("Gaussian orbital metric: invalid primitive");
@@ -67,6 +71,7 @@ inline long double binomial(int n, int k)
     value *= static_cast<long double>(n - k + j) / j;
   return value;
 }
+
 // Product-center expansion and analytic Gaussian moments. No spatial quadrature.
 inline long double axisOverlap(int a, int b, long double alpha, long double beta, long double separation)
 {
@@ -79,9 +84,12 @@ inline long double axisOverlap(int a, int b, long double alpha, long double beta
     powers_a[n] = powers_a[n - 1] * pa;
   for (int n = 1; n <= b; ++n)
     powers_b[n] = powers_b[n - 1] * pb;
+
+  // Odd moments about the product center vanish by symmetry.
   moments[0] = std::sqrt(std::acos(-1.L) / p);
   for (int n = 2; n <= a + b; n += 2)
     moments[n] = (n - 1) * moments[n - 2] / (2 * p);
+
   long double result   = 0;
   long double choose_a = 1;
   for (int i = 0; i <= a; ++i)
@@ -97,6 +105,7 @@ inline long double axisOverlap(int a, int b, long double alpha, long double beta
   }
   return result;
 }
+
 inline long double overlapUnchecked(const AtomicFunction& left, const AtomicFunction& right)
 {
   long double distance_squared = 0;
@@ -105,6 +114,7 @@ inline long double overlapUnchecked(const AtomicFunction& left, const AtomicFunc
     const long double distance = static_cast<long double>(right.center[d]) - left.center[d];
     distance_squared += distance * distance;
   }
+
   long double result = 0;
   for (const auto& p : left.radial)
     for (const auto& q : right.radial)
@@ -120,6 +130,8 @@ inline long double overlapUnchecked(const AtomicFunction& left, const AtomicFunc
                                     static_cast<long double>(right.center[d]) - left.center[d]);
           angular_integral += integral;
         }
+
+      // The separation factor is common to all angular terms of this primitive pair.
       result += static_cast<long double>(p.coefficient) * q.coefficient * angular_integral *
           std::exp(-alpha * beta * distance_squared / (alpha + beta));
     }
@@ -149,6 +161,7 @@ public:
       throw std::invalid_argument("Gaussian orbital metric: invalid basis size");
     for (const auto& function : functions)
       function.validate();
+
     overlaps_.resize(size_ * size_);
     for (std::size_t i = 0; i < size_; ++i)
       for (std::size_t j = 0; j <= i; ++j)
@@ -159,7 +172,9 @@ public:
         overlaps_[i * size_ + j] = overlaps_[j * size_ + i] = value;
       }
   }
+
   std::size_t size() const { return size_; }
+
   double operator()(std::size_t i, std::size_t j) const
   {
     if (i >= size_ || j >= size_)
@@ -175,6 +190,8 @@ public:
     for (const auto& c : coefficients)
       if (!orbital_provenance::finite(std::real(c)) || !orbital_provenance::finite(std::imag(c)))
         throw std::invalid_argument("Gaussian orbital metric: nonfinite MO coefficient");
+
+    // Combine the symmetric off-diagonal terms of c^H S c in a single traversal of the lower triangle.
     long double result = 0;
     for (std::size_t i = 0; i < size_; ++i)
     {
@@ -186,6 +203,7 @@ public:
         result += 2 * std::real(std::conj(ci) * cj) * overlaps_[i * size_ + j];
       }
     }
+
     const double value = result;
     if (!orbital_provenance::finite(value) || value < 0)
       throw std::runtime_error("Gaussian orbital metric: invalid contracted orbital norm");
