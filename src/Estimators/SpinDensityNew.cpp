@@ -39,7 +39,7 @@ SpinDensityNew::SpinDensityNew(SpinDensityInput&& input,
       input_(std::move(input)),
       species_(species),
       species_size_(getSpeciesSize(species)),
-      grid_(input_, simulation),
+      grid_(input_.get_geometry(), simulation),
       full_data_size_(checkedDataSize(species, grid_)),
       sparse_limit_(full_data_size_ * sizeof(Real) / sizeof(Entry))
 {

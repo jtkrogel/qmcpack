@@ -10,16 +10,10 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include "EnergyDensityInput.h"
-#include "EstimatorInput.h"
-#include <set>
+#include "Message/UniformCommunicateError.h"
 
 namespace qmcplusplus
 {
-void EnergyDensityInput::EnergyDensityInputSection::checkParticularValidity()
-{
-  SpinDensityInput::validateParameters(*this, "EnergyDensity input: ");
-}
-
 EnergyDensityInput::EnergyDensityInput(xmlNodePtr node)
 {
   input_section_.readXML(node);
@@ -28,10 +22,5 @@ EnergyDensityInput::EnergyDensityInput(xmlNodePtr node)
   input_section_.setIfInInput(static_, "static");
   if (dynamic_.empty() || dynamic_ == static_)
     throw UniformCommunicateError("EnergyDensity: dynamic and fixed particle sets must be distinct");
-  geometry_.emplace(input_section_, name_);
-  input_section_.recordEffective("dynamic", dynamic_);
-  input_section_.recordEffective("folding", geometry_->hasFolding());
-  if (input_section_.has("grid"))
-    input_section_.recordEffective("grid", geometry_->get_grid());
 }
 } // namespace qmcplusplus

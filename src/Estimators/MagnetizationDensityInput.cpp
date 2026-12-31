@@ -41,12 +41,6 @@ MagnetizationDensityInput::MagnetizationDensityInput(xmlNodePtr cur)
   setIfInInput(integrator_, "integrator");
   setIfInInput(write_report_, "report");
   setIfInInput(save_memory_, "save_memory");
-  geometry_.emplace(input_section_, name_);
-  input_section_.recordEffective("folding", geometry_->hasFolding());
-  have_center_ = setIfInInput(center_, "center");
-  have_corner_ = setIfInInput(corner_, "corner");
-  have_grid_   = setIfInInput(grid_real_, "grid");
-  have_dr_     = setIfInInput(dr_, "dr");
 }
 
 MagnetizationDensityInput::DerivedParameters MagnetizationDensityInput::calculateDerivedParameters(
@@ -64,7 +58,7 @@ std::any MagnetizationDensityInput::MagnetizationDensityInputSection::assignAnyE
 void MagnetizationDensityInput::MagnetizationDensityInputSection::checkParticularValidity()
 {
   const std::string context = "MagnetizationDensity input: ";
-  SpinDensityInput::validateParameters(*this, context);
+  RectilinearGridInput::checkParticularValidity();
   const int samples           = has("samples") ? get<int>("samples") : 9;
   const Integrator integrator = has("integrator") ? get<Integrator>("integrator") : Integrator::SIMPSONS;
   if (samples < 1)

@@ -91,12 +91,6 @@ public:
   void recordEffective(const std::string& key, std::any value) const { effective_values_[key] = std::move(value); }
 
   bool wasSupplied(const std::string& key) const { return supplied_.count(key) != 0; }
-  void recordBorrowed(const InputSection& source, const std::string& key, std::any value)
-  {
-    recordEffective(key, std::move(value));
-    if (source.wasSupplied(key))
-      supplied_.insert(key);
-  }
 
   // Query if a variable has been set
   bool has(const std::string& name) const { return values_.find(name) != values_.end(); }

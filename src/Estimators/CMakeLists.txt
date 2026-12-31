@@ -30,6 +30,7 @@ set(QMCEST_SRC
     CollectablesEstimator.cpp
     OperatorEstBase.cpp
     SpinDensityNew.cpp
+    RectilinearGridInput.cpp
     RectilinearGrid.cpp
     EstimatorKSpaceGrid.cpp
     MomentumDistribution.cpp

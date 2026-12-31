@@ -12,6 +12,7 @@
 #ifndef QMCPLUSPLUS_SPINDENSITYNEW_H
 #define QMCPLUSPLUS_SPINDENSITYNEW_H
 #include "OperatorEstBase.h"
+#include "SpinDensityInput.h"
 #include "RectilinearGrid.h"
 
 namespace qmcplusplus

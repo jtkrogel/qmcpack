@@ -5,7 +5,7 @@
 //////////////////////////////////////////////////////////////////////////////////////
 #ifndef QMCPLUSPLUS_RECTILINEAR_GRID_H
 #define QMCPLUSPLUS_RECTILINEAR_GRID_H
-#include "SpinDensityInput.h"
+#include "RectilinearGridInput.h"
 #include "CPU/math.hpp"
 #include "CPU/finite.hpp"
 #include <algorithm>
@@ -28,7 +28,7 @@ class RectilinearGrid
 public:
   using Real       = QMCTraits::FullPrecRealType;
   using Position   = TinyVector<Real, 3>;
-  using Parameters = SpinDensityInput::DerivedParameters;
+  using Parameters = RectilinearGridInput::DerivedParameters;
   struct Bounds
   {
     Position lo, hi, origin, image_error_scale, inverse_column_norm;
@@ -39,7 +39,7 @@ public:
     bool direct_map = false;
   };
 
-  RectilinearGrid(const SpinDensityInput& input, const Lattice& simulation)
+  RectilinearGrid(const RectilinearGridInput& input, const Lattice& simulation)
       : simulation_(simulation),
         custom_(input.hasCustomCell() ? std::optional<Lattice>(input.get_cell()) : std::nullopt),
         folding_(input.hasFolding()),
@@ -303,7 +303,7 @@ private:
     }
     return cell;
   }
-  static Parameters validatedParameters(const SpinDensityInput& input,
+  static Parameters validatedParameters(const RectilinearGridInput& input,
                                         const Lattice& simulation,
                                         const std::optional<Lattice>& custom)
   {

@@ -12,15 +12,13 @@
 #ifndef QMCPLUSPLUS_ENERGY_DENSITY_INPUT_H
 #define QMCPLUSPLUS_ENERGY_DENSITY_INPUT_H
 
-#include "InputSection.h"
-#include "SpinDensityInput.h"
-#include <optional>
+#include "RectilinearGridInput.h"
 
 namespace qmcplusplus
 {
 class NEEnergyDensityEstimator;
 
-/// One Cartesian histogram using the SpinDensity geometry inputs.
+/// Dynamic and fixed particles for one Cartesian energy histogram.
 class EnergyDensityInput
 {
 public:
@@ -28,21 +26,14 @@ public:
   using Real     = QMCTraits::FullPrecRealType;
   static constexpr std::string_view type_tag{"EnergyDensity"};
 
-  class EnergyDensityInputSection : public InputSection
+  class EnergyDensityInputSection : public RectilinearGridInput
   {
   public:
-    EnergyDensityInputSection()
+    EnergyDensityInputSection() : RectilinearGridInput(type_tag)
     {
-      section_name = type_tag;
-      attributes   = {"name", "dynamic", "static"};
-      parameters   = {"grid", "dr", "cell", "corner", "center", "folding"};
-      strings      = {"name", "dynamic", "static"};
-      bools        = {"folding"};
-      positions    = {"grid", "dr", "corner", "center"};
-      multi_reals  = {"cell"};
+      attributes = {"name", "dynamic", "static"};
+      strings    = {"name", "dynamic", "static"};
     }
-
-    void checkParticularValidity() override;
   };
 
   EnergyDensityInput(xmlNodePtr node);
@@ -50,14 +41,13 @@ public:
   const std::string& get_name() const { return name_; }
   const std::string& get_dynamic() const { return dynamic_; }
   const std::string& get_static() const { return static_; }
-  const SpinDensityInput& get_geometry() const { return *geometry_; }
+  const RectilinearGridInput& get_geometry() const { return input_section_; }
 
 private:
   std::string name_{type_tag};
   std::string dynamic_{"e"};
   std::string static_;
   EnergyDensityInputSection input_section_;
-  std::optional<SpinDensityInput> geometry_;
 };
 
 } // namespace qmcplusplus

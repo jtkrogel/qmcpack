@@ -804,7 +804,7 @@ TEST_CASE("Rectilinear implicit cells wrap only periodic axes", "[estimators][re
   lattice.R.diagonal(1);
   lattice.BoxBConds = {1, 1, 0};
   lattice.reset();
-  RectilinearGrid grid(SpinDensityInput(doc.getRoot()), lattice);
+  RectilinearGrid grid(SpinDensityInput(doc.getRoot()).get_geometry(), lattice);
   const auto bounds = grid.makeBounds();
   CHECK(grid.index({-0.25, 0.25, 0.25}, bounds) == std::optional<std::size_t>(4));
   CHECK(grid.index({2.75, 0.25, 0.25}, bounds) == std::optional<std::size_t>(4));
@@ -831,7 +831,7 @@ TEST_CASE("Folded rectilinear cells preserve adjacent native coordinates at half
         "<parameter name='cell'>" + (skew ? "1 .25 0 0 1 .25 0 0 1" : "1 0 0 0 1 0 0 0 1") +
         "</parameter><parameter name='corner'>" + (shifted ? ".25 .125 .25" : "0 0 0") +
         "</parameter><parameter name='folding'>yes</parameter></estimator>"));
-    RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
+    RectilinearGrid grid(SpinDensityInput(doc.getRoot()).get_geometry(), simulation);
     const auto bounds = grid.makeBounds();
     for (const int image : {-1, 0, 1, 2})
     {
@@ -858,7 +858,8 @@ TEST_CASE("Folding commensurability uses full-precision cell arithmetic", "[esti
   {
     Lattice simulation;
     simulation.BoxBConds = true; simulation.R.diagonal(2); simulation.R(0, 0) += mismatch; simulation.reset();
-    CHECK_THROWS_AS(RectilinearGrid(SpinDensityInput(doc.getRoot()), simulation), UniformCommunicateError);
+    CHECK_THROWS_AS(RectilinearGrid(SpinDensityInput(doc.getRoot()).get_geometry(), simulation),
+                    UniformCommunicateError);
   }
   Lattice primitive;
   primitive.BoxBConds = true;
@@ -870,7 +871,7 @@ TEST_CASE("Folding commensurability uses full-precision cell arithmetic", "[esti
   REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>2 2 2</parameter>"
       "<parameter name='cell'>.7 .13 .04 .1 .9 -.05 .02 .11 1.2</parameter><parameter name='corner'>0 0 0</parameter>"
       "<parameter name='folding'>yes</parameter></estimator>"));
-  CHECK_NOTHROW(RectilinearGrid(SpinDensityInput(doc.getRoot()), simulation));
+  CHECK_NOTHROW(RectilinearGrid(SpinDensityInput(doc.getRoot()).get_geometry(), simulation));
 }
 
 
@@ -881,7 +882,7 @@ TEST_CASE("Folded face precision scratch is independent across actual threads", 
   REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>4 4 4</parameter>"
       "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>.25 .125 .25</parameter>"
       "<parameter name='folding'>yes</parameter></estimator>"));
-  RectilinearGrid grid(SpinDensityInput(doc.getRoot()), lattice);
+  RectilinearGrid grid(SpinDensityInput(doc.getRoot()).get_geometry(), lattice);
   const auto bounds = grid.makeBounds();
   const int threads = omp_get_max_threads(), count = std::max(64, 2 * threads);
   std::vector<int> observed(threads, -1);
@@ -911,7 +912,7 @@ TEST_CASE("Periodic image shifts preserve a finite grid face", "[estimators][rec
   REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>2 1 1</parameter>"
       "<parameter name='cell'>.5 0 0 0 1 0 0 0 1</parameter>"
       "<parameter name='corner'>1.25 0 0</parameter></estimator>"));
-  RectilinearGrid grid(SpinDensityInput(doc.getRoot()), lattice);
+  RectilinearGrid grid(SpinDensityInput(doc.getRoot()).get_geometry(), lattice);
   const auto bounds = grid.makeBounds();
   const double edge = 0.25;
   // Adding the image translation in double precision would round the point
@@ -935,7 +936,7 @@ TEST_CASE("Cached full-cell maps match explicit images and half-open boundaries"
     REQUIRE(doc.parseFromString(std::string("<estimator type='SpinDensity'><parameter name='grid'>4 4 4</parameter>") +
         "<parameter name='cell'>" + (skew ? "1 .25 0 0 1 .25 0 0 1" : "1 0 0 0 1 0 0 0 1") +
         "</parameter><parameter name='corner'>.25 .125 .25</parameter></estimator>"));
-    RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
+    RectilinearGrid grid(SpinDensityInput(doc.getRoot()).get_geometry(), simulation);
     const auto fast = grid.makeBounds();
     auto general = fast; general.direct_map = false; general.wrap_axes.fill(false);
     for (const RectilinearGrid::Position local : {RectilinearGrid::Position(0.125, 0.375, 0.625),
@@ -975,7 +976,7 @@ TEST_CASE("Affine bounds refresh current cells and rebound folded frames", "[est
   Libxml2Document doc;
   REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>4 4 4</parameter>"
       "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>0 0 0</parameter></estimator>"));
-  RectilinearGrid fixed(SpinDensityInput(doc.getRoot()), simulation);
+  RectilinearGrid fixed(SpinDensityInput(doc.getRoot()).get_geometry(), simulation);
   CHECK(fixed.index({1.25, 0.25, 0.25}, fixed.makeBounds()) == std::optional<std::size_t>(21));
   simulation.R.diagonal(2); simulation.reset();
   CHECK_FALSE(fixed.index({1.25, 0.25, 0.25}, fixed.makeBounds()));
@@ -985,7 +986,7 @@ TEST_CASE("Affine bounds refresh current cells and rebound folded frames", "[est
   REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>4 4 4</parameter>"
       "<parameter name='cell'>1 0 0 0 1 0 0 0 1</parameter><parameter name='corner'>0 0 0</parameter>"
       "<parameter name='folding'>yes</parameter></estimator>"));
-  RectilinearGrid folded(SpinDensityInput(doc.getRoot()), simulation);
+  RectilinearGrid folded(SpinDensityInput(doc.getRoot()).get_geometry(), simulation);
   Lattice expanded(simulation); expanded.R.diagonal(4); expanded.reset();
   RectilinearGrid rebound(folded, expanded);
   CHECK(folded.index({1.25, 0.25, 0.25}, folded.makeBounds()) == std::optional<std::size_t>(21));
@@ -1006,7 +1007,7 @@ TEST_CASE("Diagonal exact predicates agree with rational bins", "[estimators][re
     REQUIRE(doc.parseFromString("<estimator type='SpinDensity'><parameter name='grid'>11 1 1</parameter>"
         "<parameter name='cell'>" + std::to_string(length) + " 0 0 0 1 0 0 0 1</parameter>"
         "<parameter name='corner'>.125 0 0</parameter></estimator>"));
-    RectilinearGrid grid(SpinDensityInput(doc.getRoot()), simulation);
+    RectilinearGrid grid(SpinDensityInput(doc.getRoot()).get_geometry(), simulation);
     const auto bounds = grid.makeBounds();
     for (int numerator = -22; numerator <= 33; ++numerator)
     for (const int side : {-1, 0, 1})

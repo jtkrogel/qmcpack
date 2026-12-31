@@ -13,11 +13,8 @@
 #ifndef QMCPLUSPLUS_MAGNETIZATION_DENSITY_INPUT_H
 #define QMCPLUSPLUS_MAGNETIZATION_DENSITY_INPUT_H
 
-#include "Configuration.h"
-#include "Containers/OhmmsPETE/TinyVector.h"
-#include "Estimators/InputSection.h"
-#include "Estimators/SpinDensityInput.h"
-#include <optional>
+#include "RectilinearGridInput.h"
+
 namespace qmcplusplus
 {
 class MagnetizationDensity;
@@ -25,12 +22,7 @@ class MagnetizationDensity;
 class MagnetizationDensityInput
 {
 public:
-  void writeHDF(hdf_archive& file, bool include_name = true) const
-  {
-    if (have_grid_)
-      input_section_.recordEffective("grid", get_geometry().get_grid());
-    input_section_.writeHDF(file, include_name);
-  }
+  void writeHDF(hdf_archive& file, bool include_name = true) const { input_section_.writeHDF(file, include_name); }
 
   static constexpr std::string_view type_tag{"MagnetizationDensity"};
 
@@ -49,60 +41,36 @@ public:
   using Real               = QMCTraits::FullPrecRealType;
   using PosType            = TinyVector<Real, OHMMS_DIM>;
   using Consumer           = MagnetizationDensity;
+  using DerivedParameters  = RectilinearGridInput::DerivedParameters;
   static constexpr int DIM = QMCTraits::DIM;
 
-public:
   MagnetizationDensityInput(xmlNodePtr node);
-  /** default copy constructor
-   *  This is required due to SDI being part of a variant used as a vector element.
-   */
-  MagnetizationDensityInput(const MagnetizationDensityInput&) = default;
   const std::string& get_name() const { return name_; }
-  PosType get_corner() const { return corner_; }
-  PosType get_center() const { return center_; }
-  PosType get_grid() const { return grid_real_; }
-  PosType get_dr() const { return dr_; }
-  bool get_corner_defined() const { return have_corner_; }
-  bool get_center_defined() const { return have_center_; }
+  const RectilinearGridInput& get_geometry() const { return input_section_; }
+  PosType get_corner() const { return input_section_.get_corner(); }
+  PosType get_center() const { return get_center_defined() ? input_section_.get<PosType>("center") : PosType(0); }
+  PosType get_grid() const { return input_section_.has("grid") ? input_section_.get<PosType>("grid") : PosType(10); }
+  PosType get_dr() const { return input_section_.has("dr") ? input_section_.get<PosType>("dr") : PosType(0.1); }
+  bool get_corner_defined() const { return input_section_.has("corner"); }
+  bool get_center_defined() const { return input_section_.has("center"); }
   int get_nsamples() const { return nsamples_; }
   Integrator get_integrator() const { return integrator_; }
   bool get_write_report() const { return write_report_; }
   bool get_save_memory() const { return save_memory_; }
 
-  using DerivedParameters = SpinDensityInput::DerivedParameters;
-  const SpinDensityInput& get_geometry() const { return geometry_.value(); }
-
-  /** Derived parameters of SpinDensity
-   *
-   *  These require the cell the SpinDensity is evaluated over,
-   *  the caller (SpinDensityNew) either gets this from the input and
-   *  passes it back or passes in the cell from the relevant ParticleSet.
-   *
-   */
   DerivedParameters calculateDerivedParameters(const Lattice& lattice) const;
 
-  class MagnetizationDensityInputSection : public InputSection
+  class MagnetizationDensityInputSection : public RectilinearGridInput
   {
   public:
-    /** parse time definition of input parameters */
-    MagnetizationDensityInputSection()
+    MagnetizationDensityInputSection() : RectilinearGridInput(type_tag)
     {
-      // clang-format off
-      section_name  = type_tag;
-      attributes    = {"name", "report", "save_memory"};
-      parameters    = {"integrator",
-                       "corner", "center", "samples", "grid", "dr", "cell", "folding"
-                      };
-      bools         = {"report", "save_memory", "folding"};
-      multi_reals   = {"cell"};
-      enums         = {"integrator"};
-      strings       = {"name"};
-      multi_strings = {};
-      integers      = {"samples"};
-      reals         = {};
-      positions     = {"center", "corner", "grid", "dr"};
-      // I'd much rather see the default defined in simple native c++ as below
-      // clang-format on
+      attributes = {"name", "report", "save_memory"};
+      strings    = {"name"};
+      enums      = {"integrator"};
+      integers   = {"samples"};
+      parameters.insert({"integrator", "samples"});
+      bools.insert({"report", "save_memory"});
     }
     std::any assignAnyEnum(const std::string& name) const override;
     void writeCustomValue(hdf_archive& file, const std::string& key, const std::any& value) const override;
@@ -111,28 +79,11 @@ public:
 
 private:
   MagnetizationDensityInputSection input_section_;
-  std::optional<SpinDensityInput> geometry_;
-  //Default Values
   std::string name_{type_tag};
   Integrator integrator_ = Integrator::SIMPSONS;
-  int nsamples_          = 9; //Number of grid points for spin quadrature, or samples for Monte Carlo.
-
-  PosType corner_ = {0.0, 0.0, 0.0};
-  //These two are coupled.  dr determines the grid, and visa versa.
-  PosType dr_        = {0.1, 0.1, 0.1};
-  PosType grid_real_ = {10, 10, 10};
-  PosType center_    = {0.0, 0.0, 0.0};
-  bool write_report_ = false;
-  bool save_memory_  = false;
-  /** these are necessary for calculateDerivedParameters
-   *
-   *  If we are going to later write out a canonical input for
-   *  this input then they are needed as well.
-   */
-  bool have_dr_     = false;
-  bool have_grid_   = false;
-  bool have_center_ = false;
-  bool have_corner_ = false;
+  int nsamples_          = 9;
+  bool write_report_     = false;
+  bool save_memory_      = false;
 };
 
 extern template bool InputSection::setIfInInput<qmcplusplus::MagnetizationDensityInput::Integrator>(
