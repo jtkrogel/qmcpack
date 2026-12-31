@@ -1,6 +1,5 @@
 """Local execution, stage selection and saved controls."""
 
-import hashlib
 import json
 import os
 import shlex
@@ -20,6 +19,8 @@ from .workflow_support import (
     require_precondition,
     run_project,
     run_script,
+    set_flags,
+    stage_historical,
     starts,
 )
 
@@ -174,7 +175,7 @@ def test_pending_analysis(tmp_path):
 
 
 def test_status_only(tmp_path):
-    """Reading status must preserve the contents and timestamps of completed inputs."""
+    """Status inspection must leave completed and in-flight runs untouched."""
     manifest = tmp_path/'manifest.json'
     specification = {'nodes': [
         {'label': 'A', 'seed': 5},
@@ -184,16 +185,18 @@ def test_status_only(tmp_path):
     manifest.write_text(json.dumps(specification))
     run_script(tmp_path, manifest, 'reference')
     layout = json.loads((tmp_path/'layout.json').read_text())
-    def inputs():
-        return {label: (hashlib.sha256(Path(row['input']).read_bytes()).hexdigest(),
-                        Path(row['input']).stat().st_mtime_ns)
-                for label, row in layout.items()}
-    before = inputs()
-    specification['status_only'] = True
+    # B has produced output but Nexus has not recorded its completion.
+    set_flags(Path(layout['B']['image']), 'unset', 'finished', 'got_output', 'analyzed')
+    def snapshot():
+        paths = (Path(row[key]) for row in layout.values() for key in ('input', 'image'))
+        return {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in paths}
+    before = snapshot()
+    specification.update(status_only=True, expect_complete=False)
     manifest.write_text(json.dumps(specification))
     run_script(tmp_path, manifest, 'status-only')
-    assert inputs() == before, \
-        'Status inspection must not rewrite prepared inputs or change their timestamps'
+    assert snapshot() == before, 'Reading status must not rewrite inputs or checkpoints'
+    report = json.loads((tmp_path/'driver_result.json').read_text())
+    assert report['A']['completed'] and not report['B']['completed']
     assert Counter(e['label'] for e in starts(tmp_path)) == Counter(A=1, B=1)
 #end def test_status_only
 
@@ -274,8 +277,6 @@ def test_pwscf_setup(workflow_context, monkeypatch, producer_complete):
     """Use available structures during setup and defer missing ones."""
     @isolate_nexus_core
     def check():
-        import shutil
-
         import numpy as np
 
         from ..machines import job
@@ -283,9 +284,9 @@ def test_pwscf_setup(workflow_context, monkeypatch, producer_complete):
         from ..pwscf_input import PwscfInput
         from . import create_pseudo_files
         context = workflow_context
-        fixture = Path(__file__).with_name('historical_workflow_files')/'pwscf_analyzers/pre_package'
-        shutil.copytree(fixture, context.root, dirs_exist_ok=True)
-        nexus_config.runs                            = ''; nexus_config.results = 'results'
+        provenance = stage_historical('pwscf_analyzers/pre_package', context.root)
+        nexus_config.runs    = ''
+        nexus_config.results = 'results'
         create_pseudo_files(context.root, ['C.BFD.upf'])
         initial = PwscfInput(context.root/'relax/relax.in')
         system = initial.return_system(C=4)
@@ -315,7 +316,7 @@ def test_pwscf_setup(workflow_context, monkeypatch, producer_complete):
         assert b.setup and b.sent_files and not b.submitted and not b.failed
         written = PwscfInput(Path(b.locdir)/b.infile).return_structure(); written.change_units('B')
         if producer_complete:
-            expected = json.loads((fixture/'provenance.json').read_text())['expected']
+            expected = provenance['expected']
             axes = np.asarray(expected['axes_bohr'])
             assert written.axes.shape == axes.shape
             assert np.isfinite(written.axes).all() and np.isfinite(written.pos).all()

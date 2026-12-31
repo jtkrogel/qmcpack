@@ -1,9 +1,11 @@
 """Observable non-scientific simulations for static workflow regression tests."""
 
+import hashlib
 import json
 import os
 import pickle
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -109,6 +111,25 @@ def read_simulation_state(path):
 
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
+
+
+def stage_historical(case, destination):
+    tests = Path(__file__).parent
+    original = tests/'historical_workflow_files'/case
+    provenance = json.loads((original/'provenance.json').read_text())
+    assert provenance['state_files_rewritten'] is False
+    for name, digest in provenance['files'].items():
+        source = original/name
+        # Both old analyzer versions used the same recorded QE relaxation.
+        if name.startswith('relax/'):
+            source = tests/'test_pwscf_analyzer_files/relax_output'/source.name
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == digest, \
+            f'Historical fixture {case}/{name} changed before the resume test ran'
+        target = destination/name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    return provenance
+#end def stage_historical
 
 
 def require_precondition(condition, message):

@@ -142,19 +142,20 @@ def test_ordering_edge(workflow_context):
     named = make_sim(context, 'named', 5, [(a, 'value')])
     joined = make_sim(context, 'joined', 13, [(b, 'value', 'artifact'), (named, 'artifact')])
     independent = make_sim(context, 'independent', 11)
-    observed = []
     def release_after_independent_finishes():
-        if len(observed) == 0 and independent.completed():
+        if not release.exists() and independent.completed():
             assert not a.finished
             assert not b.setup and not b.submitted, \
                 'An ordering-only dependency must still delay B until A finishes'
-            assert read_starts(context) == Counter(A=1, independent=1)
-            observed.append(True)
-            release.touch()
+            # The independent job can finish before A records its start.
+            launched = read_starts(context)
+            if 'A' in launched:
+                assert launched == Counter(A=1, independent=1)
+                release.touch()
     try:
         run_project(context, [a, b, named, joined, independent],
                     on_progress=release_after_independent_finishes)
-        assert len(observed) > 0
+        assert release.exists()
         assert json.loads(b.result_path().read_text())['value'] == 3
         assert json.loads(joined.result_path().read_text())['value'] == 26
         written = json.loads((Path(b.locdir)/b.infile).read_text())

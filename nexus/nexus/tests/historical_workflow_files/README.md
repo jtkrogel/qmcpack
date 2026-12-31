@@ -43,9 +43,9 @@ The generator is `workflow_generate_historical_analyzers.py`, selected with
 the same source/layout/revision variables above and
 `NEXUS_WORKFLOW_RECORDED_RELAX` pointing to the repository's
 `test_pwscf_analyzer_files/relax_output`. Run it in a new empty case directory.
-Provenance records interpreter/packages, exact generator and artifact hashes,
-source import origins, and unchanged native cache bytes. These are analyzer
-compatibility fixtures, distinct from the six old workflow lifecycle fixtures.
+The tests copy the shared relaxation files and verify their hashes along with
+the original cache bytes. Generator and helper hashes in the manifests refer
+to the scripts used at generation time. The current helpers have since changed.
 
 These fixtures cover legacy analyzer fields and the removed serialized
 `obj_nexus` type through current compatibility loading. Their original
@@ -67,9 +67,4 @@ analysis and passes the genuine density to a real Pwscf consumer's written
 input. It performs no scientific execution or job submission. The existing
 full C.BFD.upf example asset supplies the pseudopotential for local analysis.
 The actual Riker continuation separately completed NSCF with the same density
-datasets and no rerun of the old SCF. The generating/continuation helpers are
-`workflow_riker_historical_prepare.py` and
-`workflow_riker_historical_continue.py`; both restrict execution to Riker.
-
-Separate completed-analyzer fixtures test compatibility loading of old
-caches without running a scientific executable.
+datasets and no rerun of the old SCF.

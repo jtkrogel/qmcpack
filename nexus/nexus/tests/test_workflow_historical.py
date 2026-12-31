@@ -23,12 +23,11 @@ from ..pwscf import Pwscf
 from ..pwscf_input import PwscfInput
 from ..testing import value_eq
 from . import NexusTestOrder, create_pseudo_files, isolate_nexus_core
-from .workflow_support import SOURCE_ROOT, run_script, starts
+from .workflow_support import SOURCE_ROOT, run_script, stage_historical, starts
 
 pytestmark = pytest.mark.order(NexusTestOrder.PWSCF_SIMULATION)
 
 
-FIXTURES = Path(__file__).with_name('historical_workflow_files')
 CASES = [prefix+'_'+boundary for prefix in ('pre_package', 'pre_timestamps')
        for boundary in ('setup', 'finished', 'completed')]
 
@@ -38,13 +37,7 @@ def test_historical_resume(tmp_path, case, monkeypatch):
     """Rewriting these images with current defaults would hide missing fields from
     older Nexus versions.
     """
-    original = FIXTURES/case
-    provenance = json.loads((original/'provenance.json').read_text())
-    assert provenance['state_files_rewritten'] is False
-    for filename, digest in provenance['files'].items():
-        assert hashlib.sha256((original/filename).read_bytes()).hexdigest() == digest, \
-            f'Historical fixture {case}/{filename} changed before the resume test ran'
-    shutil.copytree(original, tmp_path, dirs_exist_ok=True)
+    stage_historical(case, tmp_path)
     manifest = tmp_path/'manifest.json'
     manifest.write_text(json.dumps({'nodes': [
         {'label': 'D', 'seed': 11, 'dependencies': [
@@ -131,14 +124,9 @@ def test_native_scf(tmp_path):
     """A new density consumer must be able to use an old SCF run even when QE is
     unavailable locally.
     """
-    original = Path(__file__).with_name('historical_workflow_files')/'native_pwscf_finished'
-    provenance = json.loads((original/'provenance.json').read_text())
-    assert provenance['scientific_executable_invoked'] is True
-    assert provenance['state_files_rewritten'] is False
-    for name, digest in provenance['files'].items():
-        assert hashlib.sha256((original/name).read_bytes()).hexdigest() == digest
     case = tmp_path/'case'
-    shutil.copytree(original, case)
+    provenance = stage_historical('native_pwscf_finished', case)
+    assert provenance['scientific_executable_invoked'] is True
     pseudo = Path(__file__).parents[1]/'examples/qmcpack/pseudopotentials/C.BFD.upf'
     create_pseudo_files(tmp_path, ['C.BFD.upf'], [pseudo.read_text()])
     shutil.copyfile(pseudo, case/'runs/diamond/scf/C.BFD.upf')
@@ -201,8 +189,6 @@ def test_native_scf(tmp_path):
 #end def test_native_scf
 
 
-ANALYZERS = Path(__file__).with_name('historical_workflow_files') / 'pwscf_analyzers'
-
 
 @pytest.mark.parametrize('version', [
     'current',
@@ -213,13 +199,9 @@ def test_relaxation_cache(tmp_path, version, cache_only):
     """Read an older relaxed structure even when the raw output is no longer present."""
     @isolate_nexus_core
     def check(tmp_path):
-        original = ANALYZERS / ('pre_package' if version == 'current' else version)
-        provenance = json.loads((original / 'provenance.json').read_text())
-        assert provenance['state_files_rewritten'] is False
+        layout = 'pre_package' if version == 'current' else version
+        provenance = stage_historical('pwscf_analyzers/'+layout, tmp_path)
         assert provenance['scientific_executable_invoked'] is False
-        for name, digest in provenance['files'].items():
-            assert hashlib.sha256((original / name).read_bytes()).hexdigest() == digest
-        shutil.copytree(original, tmp_path, dirs_exist_ok=True)
         nexus_config.local_directory  = str(tmp_path)
         nexus_config.remote_directory = str(tmp_path)
         nexus_config.runs             = ''

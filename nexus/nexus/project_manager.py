@@ -106,8 +106,8 @@ class ProjectManager(NexusCore):
         self.nxs_print(
             f"\nProject Starting ({start_time.strftime('%Y-%m-%d %T %Z')})\n"
         )
-        self.init_cascades()
         status_only = status_only or nexus_config.status_only
+        self.init_cascades(status_only=status_only)
         status = status or status_only or nexus_config.status is not ShowStatusMode.none
         if status:
             self.write_simulation_status()
@@ -120,7 +120,6 @@ class ProjectManager(NexusCore):
         # Otherwise a second submission can race with recovery of the first.
         if nexus_config.dependent_modes in nexus_config.effective_stages:
             if nexus_config.monitor:
-                ipoll = 0
                 while len(self.progressing_cascades)>0:
                     if not nexus_config.quiet:
                         self.nxs_print(
@@ -129,7 +128,6 @@ class ProjectManager(NexusCore):
                             progress = True,
                             )
                     NexusCore.wrote_something = False
-                    ipoll+=1
                     self.query_queue()
                     self.reconcile_submissions()
                     self.progress_cascades()
@@ -160,7 +158,7 @@ class ProjectManager(NexusCore):
     #end def run_project
 
 
-    def init_cascades(self):
+    def init_cascades(self, *, status_only=False):
         # Keep member roots for validation/traversal, but execute their bundle
         # owner even when callers supplied only the constituent simulations.
         for root in list(self.cascades.values()):
@@ -172,7 +170,11 @@ class ProjectManager(NexusCore):
         self.propagate_blockages()
         self.nxs_print('Loading cascade images...',n=1)
         if nexus_config.load_images:
-            self.load_cascades()
+            if status_only:
+                # Reporting saved state must not adopt jobs or rewrite checkpoints.
+                self.traverse_cascades(Simulation.load_saved_image)
+            else:
+                self.load_cascades()
         else:
             # Reusing a manager for another stage starts from its graph roots,
             # just as load_cascades does, without copying simulation objects.
@@ -311,14 +313,11 @@ class ProjectManager(NexusCore):
 
     def load_cascades(self):
         cascades = obj()
-        progressing_cascades = obj()
         for cascade in self.cascades.values():
             rc = cascade.reconstruct_cascade()
             cascades[rc.simid] = rc
-            progressing_cascades[rc.simid] = rc
-        #end for
         self.cascades = cascades
-        self.progressing_cascades = progressing_cascades
+        self.progressing_cascades = cascades.copy()
     #end def load_cascades
 
 

@@ -1815,11 +1815,16 @@ class Simulation(NexusCore):
     #end def progress
 
 
+    def load_saved_image(self):
+        imagefile = os.path.join(self.imlocdir, self.sim_image)
+        return (not self.loaded and os.path.exists(imagefile)
+                and self.load_image(imagefile, preserve_paths=True))
+    #end def load_saved_image
+
+
     def reconstruct_cascade(self):
-        imagefile = os.path.join(self.imlocdir,self.sim_image)
-        if os.path.exists(imagefile) and not self.loaded:
-            loaded_image = self.load_image(preserve_paths=True)
-            if loaded_image and self.job.batch_submission and nexus_config.submit_enabled:
+        if self.load_saved_image():
+            if self.job.batch_submission and nexus_config.submit_enabled:
                 if not self.bundled:
                     submission_recovery.bind_checkpoint(self)
                 # A member's external execution is owned by its bundle. Only
