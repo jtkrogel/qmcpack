@@ -49,9 +49,6 @@
 #include "CPU/math.hpp"
 
 #include "OneBodyDensityMatricesTest.h"
-#include <catch2/matchers/catch_matchers.hpp>
-#include <catch2/matchers/catch_matchers_string.hpp>
-#include "EstimatorAppendTest.h"
 #include "FakeRandom.h"
 
 namespace qmcplusplus
@@ -926,7 +923,7 @@ TEST_CASE("1RDM stores only requested spin channels", "[estimators][spin_contrac
   }
 }
 
-TEST_CASE("1RDM contracts and appends actual noncontiguous ragged sectors", "[estimators][obdm_kpoint]")
+TEST_CASE("1RDM contracts and writes noncontiguous k-point sectors of unequal size", "[estimators][obdm_kpoint]")
 {
   const auto lattice = densityCell(2 * M_PI);
   SimulationCell cell(lattice);
@@ -1014,6 +1011,14 @@ TEST_CASE("1RDM contracts and appends actual noncontiguous ragged sectors", "[es
           file.readEntry(recorded,
                          "ragged/output_metadata/species/0/block_" + std::to_string(block) + "/matrix_axis_indices"));
       CHECK(recorded == indices[block]);
+
+      const int size = indices[block].size();
+      std::vector<int> shape;
+      REQUIRE(file.getShape<double>("ragged/species/0/block_" + std::to_string(block) + "/value", shape));
+      std::vector<int> expected{2, size, size};
+      if (width == 2)
+        expected.push_back(2);
+      CHECK(shape == expected);
     }
     std::string manifest;
     REQUIRE(file.readEntry(manifest, "ragged/output_metadata/species/0/basis_manifest"));
@@ -1021,20 +1026,7 @@ TEST_CASE("1RDM contracts and appends actual noncontiguous ragged sectors", "[es
     std::string convention;
     file.read(convention, "ragged/output_metadata/matrix_convention");
     CHECK(convention == "direct");
-    testing::checkCustomOutputAppend(blocked, file,
-                                     {"ragged/species/0/block_0/value", "ragged/species/0/block_1/value"});
     CHECK(file.group_path_as_string() == "parent");
-    // A valid history in the opposite convention must survive a rejected restart.
-    const auto history = testing::readAppendHistory(file, "ragged/species/0/block_0/value");
-    const char* field  = "ragged/output_metadata/matrix_convention";
-    REQUIRE(H5Ldelete(file.top(), field, H5P_DEFAULT) >= 0);
-    file.write(std::string("adjoint"), field);
-    CHECK_THROWS_WITH(blocked.registerOperatorEstimator(file),
-                      Catch::Matchers::ContainsSubstring("changed output field matrix_convention"));
-    CHECK(file.group_path_as_string() == "parent");
-    file.read(convention, field);
-    CHECK(convention == "adjoint");
-    CHECK(testing::readAppendHistory(file, "ragged/species/0/block_0/value") == history);
     file.pop();
   }
 }

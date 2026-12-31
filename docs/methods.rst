@@ -52,18 +52,17 @@ the particular type of QMC methods that will be run.
   +----------------+--------------+--------------+-------------+---------------------------------+
   | ``completed``  | text         |              |             | ???                             |
   +----------------+--------------+--------------+-------------+---------------------------------+
-  | ``append``     | text         | yes/no       | no          | Append to existing output       |
+  | ``append``     | text         | yes/no       | no          | Reuse current series number     |
   +----------------+--------------+--------------+-------------+---------------------------------+
 
 Additional information:
 
--  ``append``: For batched VMC and DMC, ``yes`` appends to existing
-   ``scalar.dat`` and ``stat.h5`` histories for the selected output root.
-   Existing rows are preserved, and scalar record indices continue from the
-   previous run. The estimator definitions, orbital basis and output layout
-   are assumed unchanged between runs. If the HDF history does not exist,
-   a new history is created. ``no`` starts a fresh history. Loading a walker
-   checkpoint is configured separately from appending estimator output.
+-  ``append``: For consecutive VMC or DMC sections, ``yes`` keeps the
+   current series number. **This can overwrite existing results.** Each
+   section creates fresh ``.scalar.dat`` and ``.stat.h5`` files and starts
+   block numbering at zero. To preserve earlier results, choose an unused
+   starting series and leave ``append`` at its default of ``no``. Use
+   ``mcwalkerset`` to load a walker checkpoint independently.
 
 -  ``move``: There are two ways to move electrons. The more used method
    is the particle-by-particle move. In this method, only one electron

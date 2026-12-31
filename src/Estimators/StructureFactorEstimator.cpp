@@ -284,17 +284,6 @@ void StructureFactorEstimator::registerOperatorEstimator(hdf_archive& file)
   // Increment when any public stat.h5 path, field, type, axis, encoding,
   // units, or measurement convention changes. Run-specific values do not change it.
   constexpr int schema_version = 0;
-  const bool continuing        = validateOutputIdentity(file, schema_version);
-  if (continuing)
-  {
-    requireOutputField(file, "kpoints", grid_->cartesian);
-    validateFixedSpecies(file, ions_);
-
-    bool previous_write_rho = false;
-    if (!file.readEntry(previous_write_rho, my_name_ + "/input/writerho") ||
-        previous_write_rho != input_.get_write_rho())
-      throw std::runtime_error("StructureFactor: writerho changed on continuation");
-  }
 
   const int nk = getNumKPoints();
   int offset   = 0;
@@ -313,7 +302,7 @@ void StructureFactorEstimator::registerOperatorEstimator(hdf_archive& file)
     for (int species = 0; species < elec_num_species_; ++species)
       add_history("rho/species/" + std::to_string(species), {nk, 2});
 
-  writeVersionedMetadata(file, input_, schema_version, continuing, "reciprocal_vector");
+  writeVersionedMetadata(file, input_, schema_version, "reciprocal_vector");
   file.push(my_name_);
   file.push("output_metadata");
 

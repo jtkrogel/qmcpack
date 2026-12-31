@@ -9,7 +9,6 @@
 #include <MinimalParticlePool.h>
 #include "OhmmsData/Libxml2Doc.h"
 #include "FakeRandom.h"
-#include "EstimatorAppendTest.h"
 #include <numeric>
 #include <array>
 #include <limits>
@@ -77,7 +76,7 @@ using Access                = testing::EnergyDensityAccess;
 } // namespace
 
 TEST_CASE("EnergyDensity conserves weighted dynamic fields and fixed-site energies",
-          "[estimators][energy_direct][estimator_append]")
+          "[estimators][energy_direct]")
 {
   if (OHMMS::Controller->rank() != 0)
     return;
@@ -122,11 +121,10 @@ TEST_CASE("EnergyDensity conserves weighted dynamic fields and fixed-site energi
     estimator.write(file);
     CHECK(file.group_path_as_string() == "parent");
   }
-  testing::checkCustomOutputAppend(estimator, file,
-                                   {"ed/species/0/weight/value", "ed/species/0/kinetic/value",
-                                    "ed/species/0/potential/value", "ed/outside/species/0/weight/value",
-                                    "ed/outside/species/0/kinetic/value", "ed/outside/species/0/potential/value",
-                                    "ed/fixed_species/0/potential/value", "ed/variables/nsamples"});
+
+  std::vector<std::uint64_t> counts;
+  file.readSlabReshaped(counts, std::array<std::size_t, 2>{2, 1}, "ed/variables/nsamples");
+  CHECK(counts == std::vector<std::uint64_t>{2, 2});
   std::vector<int> grid_indices;
   REQUIRE(file.readEntry(grid_indices, "ed/output_metadata/fixed_species/0/grid_indices"));
   CHECK(grid_indices == std::vector<int>{1});

@@ -132,17 +132,7 @@ void SelfHealingOverlap::registerOperatorEstimator(hdf_archive& file)
 {
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
   constexpr int schema_version  = 0;
-  const bool continuing         = validateOutputIdentity(file, schema_version);
   const std::string source_kind = determinant_source_ ? "hdf5" : "inline";
-  if (continuing)
-  {
-    requireOutputField(file, "source_kind", source_kind);
-    if (determinant_source_)
-    {
-      requireOutputField(file, "source_file", determinant_source_->file);
-      requireOutputField(file, "source_indices", determinant_source_->indices);
-    }
-  }
 
   h5desc_.clear();
   h5desc_.emplace_back(hdf_path(my_name_));
@@ -152,7 +142,7 @@ void SelfHealingOverlap::registerOperatorEstimator(hdf_archive& file)
   h5desc_.back().set_dimensions(shape, 0);
 
   // Coefficient indices follow the active expansion. Source indices refer to the original determinant file.
-  writeVersionedMetadata(file, input_, schema_version, continuing, "determinant_basis");
+  writeVersionedMetadata(file, input_, schema_version, "determinant_basis");
   file.push(hdf_path(my_name_) / "output_metadata");
   std::vector<int> indices(det_ratios.size());
   std::iota(indices.begin(), indices.end(), 0);

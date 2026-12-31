@@ -207,15 +207,12 @@ void MagnetizationDensity::registerOperatorEstimator(hdf_archive& file)
 {
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
   constexpr int schema_version = 0;
-  const bool continuing        = validateOutputIdentity(file, schema_version);
-  if (continuing)
-    geometry_.validateMetadata(file, my_name_, my_type_);
 
   h5desc_.clear();
   h5desc_.emplace_back(hdf_path(my_name_) / "species" / "0");
   h5desc_.back().set_dimensions({static_cast<int>(geometry_.parameters().npoints), DIM}, 0);
 
-  writeVersionedMetadata(file, input_, schema_version, continuing, "cartesian_histogram");
+  writeVersionedMetadata(file, input_, schema_version, "cartesian_histogram");
   file.push(hdf_path(my_name_) / "output_metadata");
   geometry_.writeMetadata(file);
   file.write(std::vector<std::string>{"x", "y", "z"}, "components");

@@ -287,15 +287,6 @@ void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
 {
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
   constexpr int schema_version = 0;
-  const bool continuing        = validateOutputIdentity(file, schema_version);
-  if (continuing)
-  {
-    geometry_.validateMetadata(file, my_name_, my_type_);
-    validateFixedSpecies(file, fixed_);
-    requireOutputField(file, "hamiltonian_term_count", static_cast<int>(term_names_.size()));
-    for (std::size_t i = 0; i < term_names_.size(); ++i)
-      requireOutputField(file, "hamiltonian_terms/" + std::to_string(i) + "/name", term_names_[i]);
-  }
 
   // Each field occupies one contiguous array. Expose its final bin separately in HDF5.
   const int voxels = geometry_.parameters().npoints;
@@ -322,26 +313,15 @@ void NEEnergyDensityEstimator::registerOperatorEstimator(hdf_archive& file)
         h5desc_.back().set_dimensions({fixed_->groupsize(group)}, ionOffset() + fixed_->first(group));
       }
 
-  // On restart, the sample count and field histories must end at the same block.
   sample_cursor_ = 0;
-  if (continuing)
-  {
-    std::vector<int> count_shape;
-    const std::string path = my_name_ + "/variables/nsamples";
-    const hsize_t blocks   = h5desc_.front().validateLayout(file);
-    const bool has_count   = file.getShape<std::uint64_t>(path, count_shape);
-    if ((has_count && (count_shape.size() != 2 || count_shape[1] != 1 || count_shape[0] != blocks)) ||
-        (!has_count && blocks != 0))
-      throw std::runtime_error("EnergyDensity: sample counts and measurement histories are out of sync");
-  }
 
-  writeVersionedMetadata(file, input_, schema_version, continuing, "cartesian_histogram");
+  writeVersionedMetadata(file, input_, schema_version, "cartesian_histogram");
   file.push(hdf_path(my_name_) / "output_metadata");
-  writeEnergyMetadata(file, continuing);
+  writeEnergyMetadata(file);
   file.pop();
 }
 
-void NEEnergyDensityEstimator::writeEnergyMetadata(hdf_archive& file, bool continuing)
+void NEEnergyDensityEstimator::writeEnergyMetadata(hdf_archive& file)
 {
   geometry_.writeMetadata(file);
   for (const auto* field : field_names)
@@ -357,15 +337,13 @@ void NEEnergyDensityEstimator::writeEnergyMetadata(hdf_archive& file, bool conti
   file.write(std::string("hamiltonian_per_particle_listeners"), "allocation");
   file.write(static_cast<int>(term_names_.size()), "hamiltonian_term_count");
 
-  // Preserve flags from earlier runs. A new file starts with every term marked absent.
   written_terms_.assign(term_presence_.size(), false);
   for (std::size_t i = 0; i < term_names_.size(); ++i)
   {
     file.push(hdf_path("hamiltonian_terms") / std::to_string(i), true);
     file.write(term_names_[i], "name");
-    if (!continuing)
-      for (const auto* field : term_fields)
-        writeInputBoolean(file, field, false);
+    for (const auto* field : term_fields)
+      writeInputBoolean(file, field, false);
     file.pop();
   }
 
@@ -390,12 +368,6 @@ void NEEnergyDensityEstimator::writeEnergyMetadata(hdf_archive& file, bool conti
       file.pop();
     }
   }
-}
-
-void NEEnergyDensityEstimator::resumeOutput(hdf_archive& file)
-{
-  OperatorEstBase::resumeOutput(file);
-  sample_cursor_ = ObservableHelper::getRecordCount(file, my_name_ + "/variables/nsamples");
 }
 
 void NEEnergyDensityEstimator::write(hdf_archive& file)

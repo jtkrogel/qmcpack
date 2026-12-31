@@ -27,7 +27,6 @@
 #include <cstdlib>
 #include <iomanip>
 #include "FakeRandom.h"
-#include "EstimatorAppendTest.h"
 
 namespace qmcplusplus
 {
@@ -377,7 +376,7 @@ TEST_CASE("StructureFactorEstimator::Accumulate", "[estimators]")
 }
 
 
-TEST_CASE("StructureFactor independent Fourier moments and species cross terms", "[estimators][sfgrid][estimator_append]")
+TEST_CASE("StructureFactor independent Fourier moments and species cross terms", "[estimators][sfgrid]")
 {
   if (OHMMS::Controller->rank() != 0) return;
   Lattice lattice;
@@ -485,18 +484,15 @@ TEST_CASE("StructureFactor independent Fourier moments and species cross terms",
     REQUIRE(file.readEntry(twist, twist_path));
     CHECK(twist == TinyVector<double, 3>(particles.getTwist()));
 
-    testing::checkCustomOutputAppend(estimator, file, {"spin_sk/species/0/0/value", "spin_sk/species/0/1/value",
-        "spin_sk/species/1/1/value", "spin_sk/rho/species/0/value", "spin_sk/rho/species/1/value"});
     CHECK_FALSE(file.is_group("spin_sk/sofk"));
     file.pop();
     file.close();
     REQUIRE(file.open("structure_factor_species.h5"));
-    const auto [power_shape, power] = testing::readAppendHistory(file, "parent/spin_sk/species/0/0/value");
-    const auto [pair_shape, cross] = testing::readAppendHistory(file, "parent/spin_sk/species/0/1/value");
-    const auto [rho_shape, rho] = testing::readAppendHistory(file, "parent/spin_sk/rho/species/0/value");
-    CHECK(power_shape == std::vector<int>{3, static_cast<int>(nk)});
-    CHECK(pair_shape == std::vector<int>{3, static_cast<int>(nk), 2});
-    CHECK(rho_shape == pair_shape);
+    std::vector<double> power, cross, rho;
+    const std::array<std::size_t, 3> complex_shape{2, nk, 2};
+    file.readSlabReshaped(power, std::array<std::size_t, 2>{2, nk}, "parent/spin_sk/species/0/0/value");
+    file.readSlabReshaped(cross, complex_shape, "parent/spin_sk/species/0/1/value");
+    file.readSlabReshaped(rho, complex_shape, "parent/spin_sk/rho/species/0/value");
     CHECK(power[0] == Approx(pairs[0][0].real() / 4));
     CHECK(power[nk] == Approx(power[0]));
     CHECK(cross[3] == Approx(pairs[1][1].imag() / 4));
@@ -505,7 +501,7 @@ TEST_CASE("StructureFactor independent Fourier moments and species cross terms",
   }
 }
 
-TEST_CASE("StructureFactor optional density and empty species do not require fixed sites or SK caches", "[estimators][sfgrid][estimator_append]")
+TEST_CASE("StructureFactor optional density and empty species do not require fixed sites or SK caches", "[estimators][sfgrid]")
 {
   if (OHMMS::Controller->rank() != 0) return;
   Lattice lattice;
@@ -535,15 +531,10 @@ TEST_CASE("StructureFactor optional density and empty species do not require fix
     CHECK(data[1] == Approx(1));
     CHECK(data[6] == 0);
     hdf_archive file;
-    REQUIRE(file.create("structure_factor_optional_append.h5"));
+    REQUIRE(file.create("structure_factor_optional.h5"));
     estimator.registerOperatorEstimator(file);
     estimator.write(file);
-    std::vector<std::string> paths{"optional_sk/species/0/0/value", "optional_sk/species/0/1/value",
-                                   "optional_sk/species/1/1/value"};
     CHECK(file.is_group("optional_sk/rho") == write_rho);
-    if (write_rho)
-      paths.insert(paths.end(), {"optional_sk/rho/species/0/value", "optional_sk/rho/species/1/value"});
-    testing::checkCustomOutputAppend(estimator, file, paths);
   }
 }
 

@@ -215,9 +215,6 @@ public:
    */
   virtual void write(hdf_archive& file);
 
-  /// Resume the registered histories under the unchanged-basis assumption.
-  virtual void resumeOutput(hdf_archive& file);
-
   /** Calls zero on every OperatorEstBase in refvector
    *
    *  like collect this is intended to be called with a refvector
@@ -265,24 +262,12 @@ protected:
   void writeVersionedMetadata(hdf_archive& file,
                               const INPUT& input,
                               int schema_version,
-                              bool continuing,
                               const std::string& representation) const
   {
-    if (continuing)
-    {
-      validateHistoryLayout(file);
-      if (output_particles_)
-        validateSpeciesMetadata(file, *output_particles_);
-    }
-
-    // Keep the original input snapshot when appending blocks to an existing instance.
     file.push(my_name_, true);
-    if (!continuing)
-    {
-      file.push("input", true);
-      input.writeHDF(file, false);
-      file.pop();
-    }
+    file.push("input", true);
+    input.writeHDF(file, false);
+    file.pop();
 
     writeOutputMetadata(file, schema_version, representation);
     file.pop();
@@ -291,9 +276,6 @@ protected:
   /// Write common metadata with the instance group open.
   void writeOutputMetadata(hdf_archive& file, int schema_version, const std::string& representation) const;
 
-  /// Require the same optional fixed particle set, species and positions on append.
-  void validateFixedSpecies(hdf_archive& file, const ParticleSet* fixed) const;
-
   /// With output_metadata open, write resolved context for the measured set.
   static void writeMeasurementCell(hdf_archive& file, const ParticleSet& particles);
 
@@ -301,20 +283,6 @@ protected:
   static void writeSpeciesMetadata(hdf_archive& file, const ParticleSet& particles, bool fixed = false);
 
   static void writeSpeciesProperties(hdf_archive& file, const SpeciesSet& species, int group, int population);
-
-  /// Return true for a matching history, false for a new instance, and throw on mismatch.
-  bool validateOutputIdentity(hdf_archive& file, int schema_version) const;
-  void validateHistoryLayout(hdf_archive& file) const;
-  void validateSpeciesMetadata(hdf_archive& file, const ParticleSet& particles, bool fixed = false) const;
-
-  template<class T>
-  void requireOutputField(hdf_archive& file, const std::string& field, const T& expected) const
-  {
-    T existing{};
-    if (!file.readEntry(existing, my_name_ + "/output_metadata/" + field) || !(existing == expected))
-      throw std::runtime_error(my_type_ + " " + my_name_ + ": changed output field " + field +
-                               " on continuation; use a new output series");
-  }
 
   /** Shallow copy constructor!
    *  This alows us to keep the default copy constructors for derived classes which

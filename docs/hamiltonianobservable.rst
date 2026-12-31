@@ -1693,8 +1693,6 @@ Metadata records the SPO lists and normalization factors per channel. The
 integration domain, measure, and sampling type (``integrator``) are common to
 the instance. Density sampling also records its proposal and the fixed
 rank-zero target/source reference configuration in ``proposal_reference``.
-Continuation assumes the selected basis is unchanged. An incompatible output
-shape, version or matrix convention requires a new series.
 
 Nexus inputs use ``onebodydensitymatrices(...,species_bases=[
 species_basis(species='u',sposets='spo_up'),
@@ -2425,11 +2423,10 @@ This group also identifies the selected particle set, wavefunction,
 Hamiltonian, simulation cell and boundary conditions, when available.
 Periodic simulations record the reduced simulation-cell twist. Full- and
 mixed-precision builds store twists as ``float64``, including 1RDM
-proposal reference twists. When a
-primitive cell can be identified from the orbitals, ``tile_matrix``
-relates it to the simulation cell. For an appended VMC/DMC history,
-``qmc_sections`` records half-open scalar-series block ranges for each
-method. Start a new series when continuing an incompatible layout.
+proposal reference twists. When a primitive cell can be identified from
+the orbitals, ``tile_matrix`` relates it to the simulation cell. The
+``qmc_method`` string identifies the driver that produced the data
+(``vmc`` or ``dmc``).
 
 The paths below are relative to ``/<instance>/`` in ``stat.h5``. Indices
 ``i`` and ``j`` start at zero. The first axis ``block`` counts Monte Carlo
@@ -2661,8 +2658,8 @@ zero-based. Raw coefficients
 act on native values before the effective output factors; normalized
 coefficients act on individually normalized contributors and already include
 those output factors. Each matrix channel stores its absolute ``basis_manifest``
-path. This metadata identifies the calculation basis; it does not export an
-orbital grid or compare basis contents across restarts.
+path. The manifest identifies the calculation basis without exporting the
+orbitals on a grid.
 
 For an explicitly selected rotated SPO set, the manifest describes the
 current coefficient rotation. A source expansion can include

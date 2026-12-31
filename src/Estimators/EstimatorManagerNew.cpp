@@ -10,7 +10,6 @@
 //////////////////////////////////////////////////////////////////////////////////////
 
 #include <cassert>
-#include <sstream>
 #include <fstream>
 #include <type_traits>
 #include <functional>
@@ -61,52 +60,6 @@ namespace qmcplusplus
 
 namespace
 {
-int scalarHistoryRecords(const std::filesystem::path& path)
-{
-  std::ifstream input(path, std::ios::binary);
-  if (!input)
-    return 0;
-
-  input.seekg(0, std::ios::end);
-  std::streamoff remaining = input.tellg();
-  if (remaining < 0)
-    throw std::runtime_error("cannot read scalar output extent");
-  std::string tail;
-
-  // Read only the final record, including records wider than one chunk.
-  while (remaining > 0)
-  {
-    const auto count = std::min<std::streamoff>(remaining, 4096);
-    remaining -= count;
-    std::string block(static_cast<std::size_t>(count), '\0');
-    input.seekg(remaining, std::ios::beg);
-    input.read(block.data(), static_cast<std::streamsize>(count));
-    if (!input)
-      throw std::runtime_error("cannot read scalar output history");
-    tail.insert(0, block);
-
-    const auto last = tail.find_last_not_of("\r\n \t");
-    if (last == std::string::npos)
-      continue;
-    const auto newline = tail.rfind('\n', last);
-    if (newline == std::string::npos && remaining > 0)
-      continue;
-
-    const auto first = newline == std::string::npos ? 0 : newline + 1;
-    std::istringstream fields(tail.substr(first, last - first + 1));
-    fields >> std::ws;
-    if (fields.peek() == '#')
-      return 0;
-
-    // Scalar records start at block zero. The next index is also the number of completed blocks.
-    long long index = -1;
-    if (!(fields >> index) || index < 0 || index >= std::numeric_limits<int>::max())
-      throw std::runtime_error("scalar output record index exceeds supported range");
-    return static_cast<int>(index + 1);
-  }
-  return 0;
-}
-
 bool ordinaryGroupName(const std::string& name)
 {
   return !name.empty() && name != "." && name != ".." && name.find('/') == std::string::npos &&
@@ -329,8 +282,7 @@ void EstimatorManagerNew::addHeader(std::ostream& o)
   o.setf(std::ios::right, std::ios::adjustfield);
 }
 
-/// Set up the current QMC section and resume any existing block histories.
-void EstimatorManagerNew::startDriverRun(const std::string& root_name, bool append, std::string_view method)
+void EstimatorManagerNew::startDriverRun(const std::string& root_name, const std::string& method)
 {
   if (root_name.empty())
     throw UniformCommunicateError("EstimatorManagerNew: output root name must be nonempty");
@@ -338,8 +290,6 @@ void EstimatorManagerNew::startDriverRun(const std::string& root_name, bool appe
   stopDriverRun();
   reset();
   RecordCount = 0;
-  qmc_method_ = method;
-  qmc_sections_.assign(operator_ests_.size(), -1);
   energyAccumulator.clear();
   varAccumulator.clear();
   BlockAverages.setValues(0.0);
@@ -360,12 +310,12 @@ void EstimatorManagerNew::startDriverRun(const std::string& root_name, bool appe
   }
 #endif
 
-  // Only rank zero opens the files. Propagate any failure before other ranks wait for the block index.
+  // Only rank zero opens the files. Report any failure to all ranks before starting the run.
   std::string io_error;
   if (my_comm_.rank() == 0)
     try
     {
-      openOutputFiles(root_name, append);
+      openOutputFiles(root_name, method);
     }
     catch (const std::exception& error)
     {
@@ -380,53 +330,31 @@ void EstimatorManagerNew::startDriverRun(const std::string& root_name, bool appe
     my_comm_.bcast(io_error);
     throw UniformCommunicateError("EstimatorManagerNew: " + io_error);
   }
-  my_comm_.bcast(RecordCount);
 }
 
-void EstimatorManagerNew::openOutputFiles(const std::string& root_name, bool append)
+void EstimatorManagerNew::openOutputFiles(const std::string& root_name, const std::string& method)
 {
-  const std::filesystem::path scalar_path = root_name + ".scalar.dat";
-  const std::filesystem::path stat_path   = root_name + ".stat.h5";
-  const bool continuing                   = append && std::filesystem::exists(stat_path);
-  const bool scalar_header =
-      !continuing || !std::filesystem::exists(scalar_path) || std::filesystem::file_size(scalar_path) == 0;
-
-  Archive = std::make_unique<std::ofstream>(scalar_path, continuing ? std::ios::app : std::ios::out);
+  const std::string scalar_path = root_name + ".scalar.dat";
+  Archive                       = std::make_unique<std::ofstream>(scalar_path);
   if (!*Archive)
-    throw std::runtime_error("cannot open scalar output " + scalar_path.string());
-  if (scalar_header)
-    addHeader(*Archive);
-  else
-    *Archive << std::scientific << std::right << std::setprecision(10);
+    throw std::runtime_error("cannot open scalar output " + scalar_path);
+  addHeader(*Archive);
 
-  h5desc.clear();
-  h_file            = std::make_unique<hdf_archive>();
-  const bool opened = continuing ? h_file->open(stat_path, H5F_ACC_RDWR) : h_file->create(stat_path);
-  if (!opened)
-    throw std::runtime_error("cannot open HDF output " + stat_path.string());
+  const std::string stat_path = root_name + ".stat.h5";
+  h_file                      = std::make_unique<hdf_archive>();
+  if (!h_file->create(stat_path))
+    throw std::runtime_error("cannot create HDF output " + stat_path);
 
   main_estimator_->registerObservables(h5desc, *h_file);
   for (auto& estimator : scalar_ests_)
     estimator->registerObservables(h5desc, *h_file);
   for (auto& estimator : operator_ests_)
-    estimator->registerOperatorEstimator(*h_file);
-
-  if (!continuing)
-    return;
-
-  // Without scalar HDF histories the last scalar.dat entry supplies the next block index.
-  if (h5desc.empty())
-    RecordCount = scalarHistoryRecords(scalar_path);
-  for (auto& descriptor : h5desc)
   {
-    const auto records = descriptor.resume(*h_file);
-    if (records > std::numeric_limits<int>::max())
-      throw std::runtime_error("existing output history exceeds supported record count");
-    RecordCount = std::max(RecordCount, static_cast<int>(records));
+    estimator->registerOperatorEstimator(*h_file);
+    const auto metadata = estimator->getMyName() + "/output_metadata";
+    if (!method.empty() && h_file->is_group(metadata))
+      h_file->write(method, metadata + "/qmc_method");
   }
-
-  for (auto& estimator : operator_ests_)
-    estimator->resumeOutput(*h_file);
 }
 
 void EstimatorManagerNew::stopDriverRun()
@@ -658,72 +586,12 @@ void EstimatorManagerNew::writeOperatorEstimators()
   static auto& timer = createGlobalTimer("OperatorEstimatorHDFWrite", timer_level_fine);
   ScopedTimer measured(timer);
 
-  if (my_comm_.rank() == 0)
+  if (my_comm_.rank() == 0 && h_file)
   {
-    if (h_file)
-    {
-      for (std::size_t index = 0; index < operator_ests_.size(); ++index)
-      {
-        auto& estimator = *operator_ests_[index];
-        estimator.write(*h_file);
-        if (!qmc_method_.empty())
-          writeQMCMethod(*h_file, estimator.getMyName(), qmc_sections_[index]);
-      }
-      h_file->flush();
-    }
+    for (auto& estimator : operator_ests_)
+      estimator->write(*h_file);
+    h_file->flush();
   }
-}
-
-void EstimatorManagerNew::writeQMCMethod(hdf_archive& file, const std::string& estimator_name, int& section) const
-{
-  const auto metadata = hdf_path(estimator_name) / "output_metadata";
-  if (!file.is_group(metadata.string()))
-    return;
-
-  if (section < 0)
-  {
-    file.push(metadata);
-    const bool has_sections = file.is_group("qmc_sections");
-    std::vector<std::string> method;
-    if (has_sections)
-      file.read(method, "qmc_method");
-    const bool same_method = method.empty() || method.front() == qmc_method_;
-    // Keep the label variable length because a continued series can span methods.
-    file.write(std::vector<std::string>{same_method ? qmc_method_ : "mixed"}, "qmc_method");
-
-    // Extend the previous section only when the method matches and the block ranges are contiguous.
-    file.push("qmc_sections", true);
-    int count = 0;
-    if (has_sections)
-      file.read(count, "count");
-    section = count;
-    if (count > 0)
-    {
-      std::string previous_method;
-      int previous_end           = -1;
-      const std::string previous = std::to_string(count - 1);
-      file.read(previous_method, previous + "/method");
-      file.read(previous_end, previous + "/block_end");
-      if (previous_method == qmc_method_ && previous_end == RecordCount)
-        --section;
-    }
-
-    if (section == count)
-    {
-      file.write(count + 1, "count");
-      file.push(std::to_string(section), true);
-      file.write(qmc_method_, "method");
-      file.write(RecordCount, "block_start");
-      file.pop();
-    }
-    file.pop();
-    file.pop();
-  }
-
-  // Store the exclusive upper bound of the section's block range.
-  file.push(metadata / "qmc_sections" / std::to_string(section));
-  file.write(RecordCount + 1, "block_end");
-  file.pop();
 }
 
 void EstimatorManagerNew::zeroOperatorEstimators()

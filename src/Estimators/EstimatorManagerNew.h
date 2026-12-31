@@ -87,13 +87,8 @@ public:
                            const QMCHamiltonian& H,
                            const PSPool& pset_pool);
 
-  /** Start the manager at the beginning of a driver run().
-   * Open files. Setting zeros.
-   * @param root_name root name for output files
-   *
-   * Replace reportHeader and reset functon.
-   */
-  void startDriverRun(const std::string& root_name, bool append = false, std::string_view method = {});
+  /// Reset block statistics and create new output files for this QMC method.
+  void startDriverRun(const std::string& root_name, const std::string& method = {});
 
   /** Stop the manager at the end of a driver run().
    * Flush/close files.
@@ -174,8 +169,8 @@ private:
    */
   void reset();
 
-  /// Open and, on continuation, resume the scalar and operator histories on rank zero.
-  void openOutputFiles(const std::string& root_name, bool append);
+  /// Register scalar and operator outputs on rank zero.
+  void openOutputFiles(const std::string& root_name, const std::string& method);
 
   /** add an Estimator
    * @param[in]    estimator New Estimator
@@ -224,15 +219,13 @@ private:
    *  Note that OperatorEstimator owns its own observable_helpers
    */
   void writeOperatorEstimators();
-  void writeQMCMethod(hdf_archive& file, const std::string& estimator_name, int& section) const;
+
   /** OperatorEstimators need to be zeroed out after the block is finished.
    */
   void zeroOperatorEstimators();
 
   ///number of records in a block
   int RecordCount;
-  std::string qmc_method_;
-  std::vector<int> qmc_sections_;
   ///index for the block weight PropertyCache(weightInd)
   int weightInd;
   ///index for the block cpu PropertyCache(cpuInd)

@@ -29,15 +29,12 @@
 #include <MinimalWaveFunctionPool.h>
 #include "Utilities/ProjectData.h"
 #include <stdio.h>
-#include <sstream>
-#include "Estimators/LocalEnergyEstimator.h"
 #include "EstimatorManagerCrowd.h"
 #include "FakeRandom.h"
 #include "Concurrency/OpenMP.h"
 #include <array>
 #include <algorithm>
 #include <fstream>
-#include <iterator>
 #include <filesystem>
 
 namespace qmcplusplus
@@ -424,7 +421,7 @@ TEST_CASE("EstimatorManagerNew rejects unsafe and colliding output names", "[est
   CHECK_FALSE(std::filesystem::exists("must_not_create_collision.stat.h5"));
 }
 
-TEST_CASE("EstimatorManagerNew restarts file records and closes each output", "[estimators][operator_contract]")
+TEST_CASE("EstimatorManagerNew resets block records and closes each output", "[estimators][operator_contract]")
 {
   QMCHamiltonian ham;
   EstimatorManagerNew manager(ham, *OHMMS::Controller);
@@ -471,218 +468,5 @@ TEST_CASE("EstimatorManagerNew restarts file records and closes each output", "[
     CHECK(index == 0);
   }
   CHECK(headers[0] == headers[1]);
-}
-
-TEST_CASE("EstimatorManagerNew appends or replaces scalar and operator histories",
-          "[estimators][operator_contract][estimator_append]")
-{
-  auto& comm             = *OHMMS::Controller;
-  const std::string root = "estimator_append_contract";
-  QMCHamiltonian ham;
-  FakeRandom<QMCTraits::FullPrecRealType> rng;
-  const auto configure = [&](EstimatorManagerNew& manager) {
-    testing::EstimatorManagerNewTestAccess access(manager);
-    access.addOperator(std::make_unique<WeightedObservable>("first_instance"));
-    access.addOperator(std::make_unique<WeightedObservable>("second_instance"));
-  };
-  const auto block = [&](EstimatorManagerNew& manager, double value) {
-    manager.startBlock(1);
-    testing::EstimatorManagerNewTestAccess access(manager);
-    auto operators = access.getOperatorEstimators();
-    for (int i = 0; i < operators.size(); ++i)
-    {
-      OperatorEstBase::MCPWalker walker(1);
-      walker.Weight                                             = i + 1;
-      walker.Properties(WalkerProperties::Indexes::LOCALENERGY) = value + comm.rank() + 100 * i;
-      operators[i].get().accumulate({walker}, {}, {}, {}, rng);
-    }
-    manager.stopBlock(1, 0, 1);
-  };
-  {
-    EstimatorManagerNew manager(ham, comm);
-    configure(manager);
-    manager.startDriverRun(root);
-    testing::EstimatorManagerNewTestAccess records(manager);
-    CHECK(records.getRecordCount() == 0);
-    block(manager, 2);
-    block(manager, 4);
-    CHECK(records.getRecordCount() == 2);
-    manager.stopDriverRun();
-    // Same-manager continuation must reconstruct its descriptors' cursors.
-    manager.startDriverRun(root, true);
-    CHECK(records.getRecordCount() == 2);
-    block(manager, 7);
-    CHECK(records.getRecordCount() == 3);
-    manager.stopDriverRun();
-  }
-  {
-    // A fresh manager models an independent restart with unchanged inputs.
-    EstimatorManagerNew manager(ham, comm);
-    configure(manager);
-    manager.startDriverRun(root, true);
-    testing::EstimatorManagerNewTestAccess records(manager);
-    CHECK(records.getRecordCount() == 3);
-    block(manager, 9);
-    CHECK(records.getRecordCount() == 4);
-    manager.stopDriverRun();
-  }
-  if (comm.rank() == 0)
-  {
-    hdf_archive file;
-    REQUIRE(file.open(root + ".stat.h5"));
-    Matrix<double> energy;
-    file.read(energy, "LocalEnergy/value");
-    REQUIRE(energy.rows() == 4);
-    const std::array<double, 4> values{{2, 4, 7, 9}};
-    for (int instance = 0; instance < 2; ++instance)
-    {
-      Matrix<double> history;
-      file.read(history, std::string(instance ? "second_instance" : "first_instance") + "/value");
-      REQUIRE(history.rows() == values.size());
-      REQUIRE(history.cols() == 2);
-      for (int row = 0; row < values.size(); ++row)
-      {
-        const double offset           = values[row] + 100 * instance;
-        const double rank_mean        = (comm.size() - 1) / 2.0;
-        const double rank_square_mean = (comm.size() - 1) * (2 * comm.size() - 1) / 6.0;
-        CHECK(history(row, 0) == Approx(offset + rank_mean));
-        CHECK(history(row, 1) == Approx(offset * offset + 2 * offset * rank_mean + rank_square_mean));
-      }
-    }
-    std::ifstream scalar(root + ".scalar.dat");
-    std::string line;
-    int headers = 0, rows = 0;
-    while (std::getline(scalar, line))
-      if (!line.empty() && line.front() == '#')
-        ++headers;
-      else if (!line.empty())
-      {
-        std::istringstream fields(line);
-        int index = -1;
-        fields >> index;
-        CHECK(index == rows++);
-      }
-    CHECK(headers == 1);
-    CHECK(rows == 4);
-  }
-
-  // Reopening the same series without append must discard both histories.
-  {
-    EstimatorManagerNew manager(ham, comm);
-    configure(manager);
-    manager.startDriverRun(root, false);
-    testing::EstimatorManagerNewTestAccess records(manager);
-    CHECK(records.getRecordCount() == 0);
-    block(manager, 11);
-    CHECK(records.getRecordCount() == 1);
-    manager.stopDriverRun();
-  }
-  if (comm.rank() == 0)
-  {
-    hdf_archive file;
-    REQUIRE(file.open(root + ".stat.h5"));
-    Matrix<double> history;
-    file.read(history, "first_instance/value");
-    REQUIRE(history.rows() == 1);
-    CHECK(history(0, 0) == Approx(11 + (comm.size() - 1) / 2.0));
-    file.read(history, "LocalEnergy/value");
-    CHECK(history.rows() == 1);
-  }
-}
-
-namespace
-{
-void checkAsciiOnlyAppend(int initial_blocks)
-{
-  auto& comm             = *OHMMS::Controller;
-  const std::string root = "ascii_only_append_" + std::to_string(initial_blocks);
-  QMCHamiltonian ham;
-  const auto block = [](EstimatorManagerNew& manager) {
-    manager.startBlock(1);
-    manager.stopBlock(1, 0, 1);
-  };
-  {
-    EstimatorManagerNew manager(ham, comm);
-    testing::EstimatorManagerNewTestAccess access(manager);
-    access.setMainEstimator(std::make_unique<LocalEnergyEstimator>(ham, false));
-    manager.startDriverRun(root);
-    CHECK(access.getRecordCount() == 0);
-    for (int i = 0; i < initial_blocks; ++i)
-      block(manager);
-    CHECK(access.getRecordCount() == initial_blocks);
-    manager.stopDriverRun();
-  }
-  std::string original;
-  if (comm.rank() == 0)
-  {
-    std::ifstream scalar(root + ".scalar.dat");
-    CHECK(scalar.good());
-    original.assign(std::istreambuf_iterator<char>(scalar), std::istreambuf_iterator<char>());
-    scalar.close();
-    if (initial_blocks > 0)
-    {
-      const auto last      = original.find_last_not_of("\r\n");
-      const auto newline   = last == std::string::npos ? std::string::npos : original.rfind('\n', last);
-      const auto first     = newline == std::string::npos ? 0 : newline + 1;
-      const auto index     = original.find_first_not_of(" \t", first);
-      const auto separator = index == std::string::npos ? std::string::npos : original.find_first_of(" \t", index);
-      CHECK(separator != std::string::npos);
-      if (separator != std::string::npos)
-      {
-        original.insert(separator, 6000, ' ');
-        std::ofstream widened(root + ".scalar.dat", std::ios::trunc);
-        CHECK(widened.good());
-        widened << original;
-        CHECK(widened.good());
-      }
-    }
-  }
-  {
-    EstimatorManagerNew manager(ham, comm);
-    testing::EstimatorManagerNewTestAccess access(manager);
-    access.setMainEstimator(std::make_unique<LocalEnergyEstimator>(ham, false));
-    manager.startDriverRun(root, true);
-    CHECK(access.getRecordCount() == initial_blocks);
-    block(manager);
-    CHECK(access.getRecordCount() == initial_blocks + 1);
-    manager.stopDriverRun();
-  }
-  // No further collectives follow the root-only archive assertions.
-  if (comm.rank() == 0)
-  {
-    hdf_archive file;
-    REQUIRE(file.open(root + ".stat.h5"));
-    CHECK_FALSE(file.is_group("LocalEnergy"));
-    std::ifstream scalar(root + ".scalar.dat");
-    REQUIRE(scalar.good());
-    const std::string contents{std::istreambuf_iterator<char>(scalar), std::istreambuf_iterator<char>()};
-    CHECK(contents.compare(0, original.size(), original) == 0);
-    std::istringstream lines(contents);
-    std::string line;
-    int headers = 0, rows = 0;
-    while (std::getline(lines, line))
-      if (!line.empty() && line.front() == '#')
-        ++headers;
-      else if (!line.empty())
-      {
-        std::istringstream fields(line);
-        int index = -1;
-        fields >> index;
-        CHECK(index == rows++);
-      }
-    CHECK(headers == 1);
-    CHECK(rows == initial_blocks + 1);
-  }
-}
-} // namespace
-
-TEST_CASE("EstimatorManagerNew ASCII-only append resumes valid history",
-          "[estimators][operator_contract][estimator_append]")
-{
-  for (const int blocks : {0, 2})
-  {
-    CAPTURE(blocks);
-    checkAsciiOnlyAppend(blocks);
-  }
 }
 } // namespace qmcplusplus

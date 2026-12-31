@@ -38,52 +38,6 @@ OperatorEstBase::OperatorEstBase(const OperatorEstBase& oth)
       walkers_weight_(0)
 {}
 
-bool OperatorEstBase::validateOutputIdentity(hdf_archive& file, int schema_version) const
-{
-  if (!file.is_group(my_name_))
-    return false;
-
-  const std::string metadata = my_name_ + "/output_metadata";
-  int existing_version       = -1;
-  std::string existing_name, existing_type;
-  if (!file.is_group(metadata) || !file.readEntry(existing_version, metadata + "/schema_version") ||
-      existing_version != schema_version ||
-      !file.readEntry(existing_type, metadata + "/type") || existing_type != my_type_ ||
-      !file.readEntry(existing_name, metadata + "/name") || existing_name != my_name_)
-    throw std::runtime_error(my_type_ + " " + my_name_ +
-                             ": incompatible output schema on continuation; use a new output series");
-  return true;
-}
-
-void OperatorEstBase::validateHistoryLayout(hdf_archive& file) const
-{
-  if (!output_wavefunction_.empty())
-    requireOutputField(file, "wavefunction", output_wavefunction_);
-  if (!output_hamiltonian_.empty())
-    requireOutputField(file, "hamiltonian", output_hamiltonian_);
-
-  if (output_particles_)
-  {
-    const auto& lattice = output_particles_->getLattice();
-    std::vector<std::string> boundaries;
-    for (int axis = 0; axis < QMCTraits::DIM; ++axis)
-      boundaries.emplace_back(lattice.BoxBConds[axis] ? "periodic" : "open");
-    requireOutputField(file, "simulation_boundary_conditions", boundaries);
-    if (lattice.getExplicitlyDefined() || lattice.SuperCellEnum != SUPERCELL_OPEN)
-      requireOutputField(file, "simulation_cell", lattice.R);
-    if (lattice.SuperCellEnum != SUPERCELL_OPEN)
-      requireOutputField(file, "twist", output_particles_->getTwist());
-  }
-
-  // All histories of this instance must resume at the same block.
-  if (h5desc_.empty())
-    return;
-  const hsize_t blocks = h5desc_.front().validateLayout(file);
-  for (std::size_t i = 1; i < h5desc_.size(); ++i)
-    if (h5desc_[i].validateLayout(file) != blocks)
-      throw std::runtime_error(my_type_ + " " + my_name_ + ": out-of-sync block histories");
-}
-
 void OperatorEstBase::writeOutputMetadata(hdf_archive& file,
                                           int schema_version,
                                           const std::string& representation) const
@@ -116,14 +70,6 @@ void OperatorEstBase::writeOutputMetadata(hdf_archive& file,
   file.pop();
 }
 
-void OperatorEstBase::validateFixedSpecies(hdf_archive& file, const ParticleSet* fixed) const
-{
-  if (file.is_group(my_name_ + "/output_metadata/fixed_species") != (fixed != nullptr))
-    throw std::runtime_error(my_type_ + " " + my_name_ + ": fixed particle set changed on continuation");
-  if (fixed)
-    validateSpeciesMetadata(file, *fixed, true);
-}
-
 void OperatorEstBase::writeMeasurementCell(hdf_archive& file, const ParticleSet& particles)
 {
   const auto& lattice           = particles.getLattice();
@@ -145,36 +91,6 @@ void OperatorEstBase::writeMeasurementCell(hdf_archive& file, const ParticleSet&
   {
     file.write(TinyVector<Real, QMCTraits::DIM>(particles.getTwist()), "twist");
     file.write(std::string("simulation_cell"), "twist_frame");
-  }
-}
-
-void OperatorEstBase::validateSpeciesMetadata(hdf_archive& file, const ParticleSet& particles, bool fixed) const
-{
-  const std::string species_path = fixed ? "fixed_species/" : "species/";
-  requireOutputField(file, fixed ? "fixed_particleset" : "particleset", std::string(particles.getName()));
-  if (file.is_group(my_name_ + "/output_metadata/" + species_path + std::to_string(particles.groups())))
-    throw std::runtime_error(my_type_ + " " + my_name_ + ": species count changed on continuation");
-
-  for (int group = 0; group < particles.groups(); ++group)
-  {
-    const auto path = species_path + std::to_string(group) + "/";
-    requireOutputField(file, path + "name", particles.getSpeciesSet().speciesName.at(group));
-    requireOutputField(file, path + "population", particles.groupsize(group));
-
-    // A fixed-site history identifies a particle by its position in the species slice.
-    if (fixed && particles.groupsize(group) > 0)
-    {
-      Matrix<Real> previous;
-      const auto dataset = my_name_ + "/output_metadata/" + path + "positions";
-      if (!file.readEntry(previous, dataset) || previous.rows() != particles.groupsize(group) ||
-          previous.cols() != QMCTraits::DIM)
-        throw std::runtime_error(my_type_ + " " + my_name_ + ": fixed position shape changed");
-
-      for (int p = particles.first(group); p < particles.last(group); ++p)
-        for (int axis = 0; axis < QMCTraits::DIM; ++axis)
-          if (previous(p - particles.first(group), axis) != particles.R[p][axis])
-            throw std::runtime_error(my_type_ + " " + my_name_ + ": fixed positions changed on continuation");
-    }
   }
 }
 
@@ -261,12 +177,6 @@ void OperatorEstBase::write(hdf_archive& file)
     return;
   for (auto& descriptor : h5desc_)
     descriptor.write(data_.data(), file);
-}
-
-void OperatorEstBase::resumeOutput(hdf_archive& file)
-{
-  for (auto& descriptor : h5desc_)
-    descriptor.resume(file);
 }
 
 void OperatorEstBase::packData(PooledData<Real>& buffer) const { buffer.add(data_.begin(), data_.end()); }

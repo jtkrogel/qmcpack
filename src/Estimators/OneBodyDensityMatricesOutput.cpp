@@ -397,8 +397,7 @@ struct OneBodyDensityMatrices::OutputChannel
   hdf_path path;
 };
 
-std::vector<OneBodyDensityMatrices::OutputChannel> OneBodyDensityMatrices::registerMatrixChannels(hdf_archive& file,
-                                                                                                  bool continuing)
+std::vector<OneBodyDensityMatrices::OutputChannel> OneBodyDensityMatrices::registerMatrixChannels()
 {
   const bool species_summed = input_.get_species_summed();
   std::vector<OutputChannel> channels;
@@ -410,13 +409,6 @@ std::vector<OneBodyDensityMatrices::OutputChannel> OneBodyDensityMatrices::regis
     const auto channel = species_summed ? hdf_path("sum") : hdf_path("species") / std::to_string(species);
     channels.push_back({species, channel});
     const auto& basis = bases_[species_basis_[species]];
-
-    if (continuing)
-    {
-      requireOutputField(file, channel.string() + "/block_count", static_cast<int>(basis.blockCount()));
-      requireOutputField(file, channel.string() + "/matrix_layout",
-                         std::string(basis.kpoint_layout ? "kpoint_blocks" : "dense"));
-    }
 
     for (std::size_t block = 0; block < basis.blockCount(); ++block)
     {
@@ -565,20 +557,7 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
                                                                    : "uniform_grid";
   const std::string domain     = all_space_density_ ? "all_space" : "finite_cell";
 
-  const bool continuing        = validateOutputIdentity(file, schema_version);
-  if (continuing)
-  {
-    requireOutputField(file, "matrix_convention", convention);
-    requireOutputField(file, "integrator", sampling);
-    requireOutputField(file, "integration_domain", domain);
-    requireOutputField(file, "sample_count", samples_);
-    if (integrator == Integrator::DENSITY)
-      requireOutputField(file, "density_fraction", density_fraction_);
-    if (file.is_group(my_name_ + "/output_metadata/sum") != species_summed)
-      throw std::runtime_error("OneBodyDensityMatrices: species summation changed on continuation");
-  }
-
-  const auto channels = registerMatrixChannels(file, continuing);
+  const auto channels = registerMatrixChannels();
 
   // Channel metadata points to the shared manifest by its absolute path, including any parent HDF group.
   auto instance_path = std::string("/") + file.group_path_as_string();
@@ -586,7 +565,7 @@ void OneBodyDensityMatrices::registerOperatorEstimator(hdf_archive& file)
     instance_path += '/';
   instance_path += my_name_;
 
-  writeVersionedMetadata(file, input_, schema_version, continuing, "orbital_basis");
+  writeVersionedMetadata(file, input_, schema_version, "orbital_basis");
   file.push(hdf_path(my_name_) / "output_metadata");
   const std::string measure = is_spinor_ ? "dr^3*ds/(2*pi)" : "dr^3";
   const std::string normalization =

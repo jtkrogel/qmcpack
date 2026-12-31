@@ -67,7 +67,6 @@ public:
 
   void registerOperatorEstimator(hdf_archive& file) override;
   void write(hdf_archive& file) override;
-  void resumeOutput(hdf_archive& file) override;
 
   using OperatorEstBase::zero;
   void zero() override;
@@ -80,7 +79,7 @@ private:
                                    const RefVector<MCPWalker>& walkers,
                                    std::size_t particles);
 
-  void writeEnergyMetadata(hdf_archive& file, bool continuing);
+  void writeEnergyMetadata(hdf_archive& file);
   void recordActiveTerms(const CrowdEnergyValues<Real>& reports, std::size_t active, std::size_t field);
   void evaluate(const ParticleSet& particles,
                 FullPrecReal weight,

@@ -236,7 +236,7 @@ private:
 
   struct OutputChannel;
   /// Validate existing channel layouts and register each dense or k-point value history.
-  std::vector<OutputChannel> registerMatrixChannels(hdf_archive& file, bool continuing);
+  std::vector<OutputChannel> registerMatrixChannels();
 
   /// The following writers expect the estimator's output_metadata group to be open.
   void writeOrbitalManifest(hdf_archive& file) const;

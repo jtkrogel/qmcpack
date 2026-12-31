@@ -395,10 +395,7 @@ void MomentumDistribution::registerOperatorEstimator(hdf_archive& file)
 {
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
   constexpr int schema_version = 0;
-  const bool continuing        = validateOutputIdentity(file, schema_version);
   const auto& kPoints          = grid_->cartesian;
-  if (continuing)
-    requireOutputField(file, "kpoints", kPoints);
 
   h5desc_.clear();
   for (size_t species = 0; species < populations_.size(); ++species)
@@ -407,7 +404,7 @@ void MomentumDistribution::registerOperatorEstimator(hdf_archive& file)
     h5desc_.back().set_dimensions({static_cast<int>(kPoints.size())}, species * kPoints.size());
   }
 
-  writeVersionedMetadata(file, input_, schema_version, continuing, "reciprocal_vector");
+  writeVersionedMetadata(file, input_, schema_version, "reciprocal_vector");
   file.push(hdf_path(my_name_) / "output_metadata");
   file.write(kPoints, "kpoints");
   file.write(std::vector<int>(kPoints.size(), 1), "kweights");

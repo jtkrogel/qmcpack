@@ -201,10 +201,7 @@ void SpinDensityNew::registerOperatorEstimator(hdf_archive& file)
 {
   // Bump when public paths, fields (required or optional), types, axes, encoding, units or conventions change.
   constexpr int schema_version = 0;
-  const bool continuing        = validateOutputIdentity(file, schema_version);
   const auto& parameters       = grid_.parameters();
-  if (continuing)
-    grid_.validateMetadata(file, my_name_, my_type_);
 
   h5desc_.clear();
   for (int species = 0; species < species_.size(); ++species)
@@ -213,7 +210,7 @@ void SpinDensityNew::registerOperatorEstimator(hdf_archive& file)
     h5desc_.back().set_dimensions({static_cast<int>(parameters.npoints)}, species * parameters.npoints);
   }
 
-  writeVersionedMetadata(file, input_, schema_version, continuing, "cartesian_histogram");
+  writeVersionedMetadata(file, input_, schema_version, "cartesian_histogram");
   file.push(hdf_path(my_name_) / "output_metadata");
   grid_.writeMetadata(file);
 
