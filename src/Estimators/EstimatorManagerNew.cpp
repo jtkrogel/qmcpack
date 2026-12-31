@@ -79,6 +79,7 @@ EstimatorManagerNew::EstimatorManagerNew(const QMCHamiltonian& ham, Communicate&
 
 int EstimatorManagerNew::addEstOperator(std::unique_ptr<OperatorEstBase> estimator)
 {
+  // Each instance owns one top-level HDF group. Instances of the same type can use different names.
   if (!estimator || !ordinaryGroupName(estimator->getMyName()))
     throw UniformCommunicateError("EstimatorManagerNew: an operator requires a nonempty ordinary HDF name");
   for (const auto& existing : operator_ests_)
@@ -167,6 +168,8 @@ void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
 {
   for (auto& est_input : emi.get_estimator_inputs())
   {
+    // These estimators size their arrays from a named set in the pool. During accumulation they
+    // receive the driver's walker particle sets, so species indices and populations must agree.
     if (const auto* energy = std::get_if<EnergyDensityInput>(&est_input))
       validateTarget(energy->get_name(), energy->get_dynamic(), pset, pset_pool);
     else if (const auto* structure = std::get_if<StructureFactorInput>(&est_input))
@@ -181,17 +184,15 @@ void EstimatorManagerNew::constructEstimators(EstimatorManagerInput&& emi,
           createEstimator<PerParticleHamiltonianLoggerInput>(est_input, my_comm_.rank()) ||
           createEstimator<EnergyDensityInput>(est_input, pset_pool, H) ||
           createEstimator<StructureFactorInput>(est_input, pset_pool) ||
-          // Estimators are preferred not modifying pset, twf, H during the constructor call
-          // PairCorrelation ported from legacy adds a distance table (DT) in pset.
-          // Thus, we remove const, namely altering pset.
-          // A potential clean solution is to create the needed DT inside the estimator
-          // if pset doesn't have one already. In this way, there will be no side effect
-          // when PairCorrelation is not used in the next QMC driver section.
+          // PairCorrelation adds its distance tables to the reference ParticleSet so that
+          // the walker copies inherit the same table indices.
           createEstimator<PairCorrelationInput>(est_input, pset_pool, const_cast<ParticleSet&>(pset))))
       throw UniformCommunicateError(std::string(error_tag_) +
                                     "cannot construct an estimator from estimator input object.");
   }
 
+  // Resolve the cell information once for all operator outputs. Report the primitive cell
+  // only when an integer tiling relates it to the fully periodic simulation cell.
   const auto& lattice       = pset.getLattice();
   const auto primitive_cell = !operator_ests_.empty() && lattice.SuperCellEnum == SUPERCELL_BULK
       ? orbital_source::findPrimitiveCell(twf.getSPOMap())
@@ -242,6 +243,7 @@ void EstimatorManagerNew::reset()
 
   max4ascii  = BlockAverages.size();
   FieldWidth = 20;
+  // All scalar column names are now known. Detect collisions before opening either output file.
   validateOperatorNames();
 }
 
@@ -287,6 +289,8 @@ void EstimatorManagerNew::startDriverRun(const std::string& root_name, const std
   if (root_name.empty())
     throw UniformCommunicateError("EstimatorManagerNew: output root name must be nonempty");
 
+  // A driver can reuse this manager. Release the previous files and descriptors before
+  // rebuilding the record layout and starting a fresh set of block statistics.
   stopDriverRun();
   reset();
   RecordCount = 0;
@@ -345,12 +349,15 @@ void EstimatorManagerNew::openOutputFiles(const std::string& root_name, const st
   if (!h_file->create(stat_path))
     throw std::runtime_error("cannot create HDF output " + stat_path);
 
+  // Scalar descriptors index the shared AverageCache. Each operator registers and writes
+  // its own datasets because it controls the layout of its accumulated data.
   main_estimator_->registerObservables(h5desc, *h_file);
   for (auto& estimator : scalar_ests_)
     estimator->registerObservables(h5desc, *h_file);
   for (auto& estimator : operator_ests_)
   {
     estimator->registerOperatorEstimator(*h_file);
+    // Diagnostics that write outside stat.h5 may have no metadata group.
     const auto metadata = estimator->getMyName() + "/output_metadata";
     if (!method.empty() && h_file->is_group(metadata))
       h_file->write(method, metadata + "/qmc_method");
@@ -396,6 +403,8 @@ void EstimatorManagerNew::stopBlock(unsigned long accept, unsigned long reject, 
 
 void EstimatorManagerNew::collectMainEstimators(const RefVector<ScalarEstimatorBase>& main_estimators)
 {
+  // The driver collects the main estimator first. Clear the shared record only here.
+  // addAccumulated uses each estimator's FirstIndex and clears its crowd accumulators.
   AverageCache = 0.0;
   for (ScalarEstimatorBase& est : main_estimators)
     est.addAccumulated(AverageCache.begin());
@@ -413,7 +422,8 @@ void EstimatorManagerNew::collectScalarEstimators(const std::vector<RefVector<Sc
 
 void EstimatorManagerNew::collectOperatorEstimators(std::vector<RefVector<OperatorEstBase>>& crowds)
 {
-  // Each crowd stores all its estimators. Collect one estimator across all crowds at a time.
+  // Crowd clones retain registration order, including distinct instances of the same type.
+  // Gather references at one index so collect() can combine the crowds without copying their arrays.
   crowd_operator_refs_.reserve(crowds.size());
   for (std::size_t estimator = 0; estimator < operator_ests_.size(); ++estimator)
   {
@@ -426,6 +436,7 @@ void EstimatorManagerNew::collectOperatorEstimators(std::vector<RefVector<Operat
     }
 
     operator_ests_[estimator]->collect(crowd_operator_refs_);
+    // Clear the crowd contributions now. The rank estimator keeps its sums for the MPI reduction.
     operator_ests_[estimator]->zero(crowd_operator_refs_);
   }
   crowd_operator_refs_.clear();
@@ -447,6 +458,8 @@ void EstimatorManagerNew::reduceBlockData()
 
   my_comm_.reduce_in_place(reduce_buffer.data(), reduce_buffer.size());
 
+  // A rank may contribute zero weight. Only rank zero has the global sum, and all ranks
+  // must agree to proceed before entering the operator reductions.
   bool valid_weight = true;
   if (my_comm_.rank() == 0)
     valid_weight = qmcplusplus::isfinite(reduce_buffer[n1 + weightInd]) && reduce_buffer[n1 + weightInd] > 0;
@@ -470,6 +483,8 @@ void EstimatorManagerNew::reduceBlockData()
 
 void EstimatorManagerNew::makeBlockAverages(unsigned long accepts, unsigned long rejects)
 {
+  // Ranks can attempt different numbers of moves. Form the ratio from global counts
+  // so each attempted move contributes equally, independent of walker weight.
   TinyVector<std::uint64_t, 2> total(accepts, rejects);
   my_comm_.allreduce(total);
 
@@ -478,18 +493,18 @@ void EstimatorManagerNew::makeBlockAverages(unsigned long accepts, unsigned long
   // A measured block may contain no attempted moves. Its acceptance is defined as zero.
   PropertyCache[acceptRatioInd] = attempts > 0 ? FullPrecRealType(total[0]) / attempts : 0;
 
-  //add the block average to summarize
+  // The run summary assumes the first two columns hold <E> and <E^2>. It weights blocks equally
+  // and broadcasts rank zero's results in getApproximateEnergyVariance().
   energyAccumulator(AverageCache[0]);
   varAccumulator(AverageCache[1]);
 }
 
 void EstimatorManagerNew::writeScalarH5()
 {
-  //Do not assume h_file is valid
+  // All ranks reach this point, but only rank zero owns the output files.
   if (h_file)
   {
     for (int o = 0; o < h5desc.size(); ++o)
-      // cheating here, remove SquaredAverageCache from API
       h5desc[o].write(AverageCache.data(), *h_file);
     h_file->flush();
   }
@@ -536,6 +551,8 @@ void EstimatorManagerNew::reduceOperatorEstimators()
   for (std::size_t iop = 0; iop < operator_ests_.size(); ++iop)
   {
     auto& estimator = *operator_ests_[iop];
+    // Counter and payload sizes must agree across ranks even when a rank has no walkers.
+    // Counters such as EnergyDensity's sample count are independent of the weight below.
     reduceOperatorCounters(estimator);
 
     const std::size_t payload_size = estimator.getFullDataSize();
@@ -562,6 +579,7 @@ void EstimatorManagerNew::reduceOperatorEstimators()
     my_comm_.reduce(operator_send_buffer_.data(), operator_recv_buffer_.data(), size, 0);
     if (my_comm_.rank() == 0)
     {
+      // unpackData advances the buffer cursor past the estimator's data to the trailing weight.
       estimator.unpackData(operator_recv_buffer_);
       operator_recv_buffer_.get(reduced_operator_weights_[iop]);
       const auto reduced_weight = reduced_operator_weights_[iop];
@@ -575,6 +593,8 @@ void EstimatorManagerNew::reduceOperatorEstimators()
   if (!valid_weight)
     throw UniformCommunicateError("EstimatorManagerNew: operator block has no finite positive global walker weight");
 
+  // Normalize each measured operator by the weight it accumulated. A zero entry here
+  // marks a diagnostic that skipped the weighted reduction.
   if (my_comm_.rank() == 0)
     for (std::size_t iop = 0; iop < operator_ests_.size(); ++iop)
       if (reduced_operator_weights_[iop] > 0)

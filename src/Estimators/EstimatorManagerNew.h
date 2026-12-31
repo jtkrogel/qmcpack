@@ -39,9 +39,10 @@ class EstimatorManagerNewTestAccess;
 } // namespace testing
 
 
-/** Class to manage a set of ScalarEstimators
- * As a manager, this class handles the aggregation of data from crowds, MPI ranks and I/O logics.
- * The actually per-crowd data accumulation is done by EstimatorManagerCrowd.
+/** Manage scalar and operator estimators on one MPI rank.
+ *  EstimatorManagerCrowd accumulates walker contributions in crowd-local clones.
+ *  At the end of each block the driver collects those contributions here, then
+ *  calls stopBlock() to reduce across ranks and write the results on rank zero.
  */
 class EstimatorManagerNew
 {
@@ -64,22 +65,9 @@ public:
    */
   int addEstOperator(std::unique_ptr<OperatorEstBase> op_est);
 
-  /** construct estimators from already parsed input.
-   *
-   *  \param[in]  emi      EstimatorManagerInput consisting of merged global and local estimator
-   *                       definitions. Moved from!
-   *  \param[in]  H        Fully Constructed Golden Hamiltonian.
-   *  \param[in]  pset     The electron or equiv. pset
-   *  \param[in]  twf      The fully constructed TrialWaveFunction.
-   *  \param[in]  ps_pool  Global particle set map since some estimators expect to be able to get
-   *                       arbitrary psets by string
-   *
-   *                       ps_pool is non const due exclusively to
-   *                       PairCorrelationEstimator which can
-   *                       add distance tables and/or change distance
-   *                       table modes.  It expects this to propagate
-   *                       all the way to the walker particle sets it
-   *                       will receive during accumulation.
+  /** Construct the rank estimators from merged global and section inputs.
+   *  The driver supplies the reference particle set, wavefunction and Hamiltonian.
+   *  Estimators that select particle sets by name resolve them through pset_pool.
    */
   void constructEstimators(EstimatorManagerInput&& emi,
                            const ParticleSet& pset_primary,
@@ -100,37 +88,19 @@ public:
    */
   void startBlock(int steps);
 
-  /** unified: stop a block
-   * @param accept acceptance rate of this block
-   * \param[in] accept
-   * \param[in] reject
-   * \param[in] block_weight
+  /** Complete the block after collecting all crowds on this rank.
+   *  accept and reject count attempted moves by outcome. block_weight is the
+   *  sum of walker weights over all measurements on this rank.
    */
   void stopBlock(unsigned long accept, unsigned long reject, FullPrecRealType block_weight);
 
-  /** At end of block collect the main scalar estimators for the entire rank
-   *
-   *  One per crowd over multiple walkers
-   */
+  /// Start the rank's scalar record with the main estimator from each crowd.
   void collectMainEstimators(const RefVector<ScalarEstimatorBase>& scalar_estimators);
 
-  /** Deals with possible free form scalar estimators
-   *
-   *  \param[in] scalar_ests - vector of each crowds vector of references to their OperatorEstimators.
-   *             Still looking for actual use case.
-   */
+  /// Add the remaining scalar columns to the same record, with scalar_ests indexed by crowd then estimator.
   void collectScalarEstimators(const std::vector<RefVector<ScalarEstimatorBase>>& scalar_ests);
 
-  /** Reduces OperatorEstimator data from Crowds to the manager's OperatorEstimator data
-   *
-   *  \param[in] op_ests - vector of each crowds vector of references to their OperatorEstimators.
-   *
-   *  A particular OperatorEstimators reduction via a call to collect may be straight forward
-   *  if the crowd context OperatorEstimator holds a copy of the estimator data structure
-   *  or more complex if it just collects for instance a list of writes to locations
-   *  in the data structure.
-   *  As a side effect of the method all op_ests passed have there accumulated data zeroed.
-   */
+  /// Combine the crowd clones of each operator into its rank estimator and clear the clones.
   void collectOperatorEstimators(std::vector<RefVector<OperatorEstBase>>& op_ests);
 
   /** get the average of per-block energy and variance of all the blocks
@@ -149,15 +119,11 @@ public:
   bool areThereListeners() const;
 
 private:
-  /** Construct estimator of type matching the underlying EstimatorInput type Consumer
-   *  and push its its unique_ptr onto operator_ests_
-   */
+  /// Transfer a matching input to its operator estimator and register the instance.
   template<typename EstInputType, typename... Args>
   bool createEstimator(EstimatorInput& input, Args&&... args);
 
-  /** Construct scalar estimator of type matching the underlying ScalarEstimatorInput type Consumer
-   *  and push its its unique_ptr onto operator_ests_
-   */
+  /// A matching scalar input either selects the main estimator or adds columns to the record.
   template<typename EstInputType, typename... Args>
   bool createScalarEstimator(ScalarEstimatorInput& input, Args&&... args);
 
@@ -198,18 +164,9 @@ private:
   /// write scalars to scalar.dat and h5
   void writeScalarH5();
 
-  /** do the rank wise reduction of the OperatorEstimators
-   *
-   *  Why do this here?
-   *  1. Operator estimators don't know about the concurrency model
-   *  2. EstimatorManager owns the resources:
-   *       send & receive buffers
-   *  3. The operation is generic as long as OperatorEstimator satisfies
-   *     the requirement that get_data_ref() returns a reference to
-   *     std::vector<Real>
-   *
-   *  Implementation makes the assumption that sending each OperatorEstimator
-   *  separately is the correct memory use vs. mpi message balance.
+  /** Reduce one operator at a time so the manager can reuse the same buffers.
+   *  Each operator defines the layout through getFullDataSize(), packData() and
+   *  unpackData(). The manager supplies the MPI calls and the global weight.
    */
   void reduceOperatorEstimators();
   /// Reduce integral counters separately from weighted observables.
@@ -224,7 +181,7 @@ private:
    */
   void zeroOperatorEstimators();
 
-  ///number of records in a block
+  /// Index of the next block in this run.
   int RecordCount;
   ///index for the block weight PropertyCache(weightInd)
   int weightInd;
@@ -252,7 +209,7 @@ private:
   Vector<FullPrecRealType> AverageCache;
   ///cached block averages of properties, e.g. BlockCPU
   Vector<FullPrecRealType> PropertyCache;
-  // Scratch capacity is retained across blocks; complex operator payloads use interleaved reals.
+  // Reuse scratch storage across blocks. Complex operator data use interleaved real and imaginary parts.
   std::vector<FullPrecRealType> scalar_reduce_buffer_;
   PooledData<FullPrecRealType> operator_send_buffer_;
   PooledData<FullPrecRealType> operator_recv_buffer_;
@@ -267,19 +224,11 @@ private:
   RecordNamedProperty<FullPrecRealType> BlockProperties;
   /// main estimator i.e. some version of a local energy estimator.
   UPtr<ScalarEstimatorBase> main_estimator_;
-  /** non main scalar estimators collecting simple scalars, are there any?
-   *  with the removal of collectables these don't seem used or needed.
-   */
+  /// Additional scalar estimators in column order after the main estimator.
   UPtrVector<ScalarEstimatorBase> scalar_ests_;
-  ///convenient descriptors for hdf5
+  /// Descriptors for scalar fields in AverageCache.
   std::vector<ObservableHelper> h5desc;
-  /** OperatorEst Observables
-   *
-   * since the operator estimators are also a closed set at compile time
-   * they could be treated just like the inputs.
-   * However the idea of a shared interface is much more straight forward for
-   * them.
-   */
+  /// Rank estimators in the same order as their clones in each crowd.
   UPtrVector<OperatorEstBase> operator_ests_;
 
   ///block timer
