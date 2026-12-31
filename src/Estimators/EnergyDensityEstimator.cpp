@@ -32,19 +32,24 @@ NEEnergyDensityEstimator::NEEnergyDensityEstimator(const EnergyDensityInput& inp
     : OperatorEstBase(locality, input.get_name(), std::string(EnergyDensityInput::type_tag)),
       input_(input),
       dynamic_(getParticleSet(pool, input.get_dynamic())),
-      fixed_(input.get_static().empty() ? nullptr : &getParticleSet(pool, input.get_static())),
-      geometry_(input.get_geometry(), dynamic_.getLattice()),
-      field_stride_(static_cast<std::size_t>(geometry_.parameters().npoints) + 1),
-      species_stride_(field_names.size() * field_stride_),
-      ion_count_(fixed_ ? fixed_->getTotalNum() : 0)
+      geometry_(input.get_geometry(), dynamic_.getLattice())
 {
   if (locality != DataLocality::crowd)
     throw UniformCommunicateError("EnergyDensity: only crowd accumulation is supported");
+
+  if (!input.get_static().empty())
+    fixed_ = &getParticleSet(pool, input.get_static());
+
   if (dynamic_.getSpeciesSet().size() != dynamic_.groups() || dynamic_.groups() == 0 ||
       (dynamic_.isSpinor() && dynamic_.groups() != 1))
     throw UniformCommunicateError("EnergyDensity: invalid dynamic species layout");
   if (fixed_ && fixed_->getSpeciesSet().size() != fixed_->groups())
     throw UniformCommunicateError("EnergyDensity: invalid fixed species layout");
+
+  // Each field has one bin per voxel and one for particles outside the grid.
+  field_stride_   = static_cast<std::size_t>(geometry_.parameters().npoints) + 1;
+  species_stride_ = field_names.size() * field_stride_;
+  ion_count_      = fixed_ ? fixed_->getTotalNum() : 0;
 
   // The reduction buffer also needs one entry for the total walker weight.
   const auto limit = static_cast<std::size_t>(std::numeric_limits<int>::max()) - 1;

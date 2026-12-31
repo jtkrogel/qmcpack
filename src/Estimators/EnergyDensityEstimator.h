@@ -95,12 +95,12 @@ private:
 
   EnergyDensityInput input_;
   const ParticleSet& dynamic_;
-  const ParticleSet* fixed_;
+  const ParticleSet* fixed_ = nullptr;
   RectilinearGrid geometry_;
 
-  const std::size_t field_stride_; // Number of voxels plus the outside bin.
-  const std::size_t species_stride_;
-  const std::size_t ion_count_;
+  std::size_t field_stride_;
+  std::size_t species_stride_;
+  std::size_t ion_count_;
 
   std::size_t sample_cursor_  = 0;
   std::uint64_t sample_count_ = 0;
